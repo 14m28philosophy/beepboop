@@ -1,0 +1,181 @@
+export type ChatMode = 'daily' | 'gmc';
+
+export type AvatarColorId =
+  | 'purple'
+  | 'violet'
+  | 'indigo'
+  | 'rose'
+  | 'emerald'
+  | 'sky';
+
+export interface Attachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  dataUrl: string;
+  textContent?: string;
+  durationSec?: number;
+  kind: 'image' | 'video' | 'audio' | 'text';
+}
+
+export interface ReplyReference {
+  id: string;
+  senderName: string;
+  contentSnippet: string;
+  attachmentKind?: Attachment['kind'];
+}
+
+export interface CallLogMetadata {
+  event: 'started' | 'ended';
+  actorName: string;
+  durationSec?: number;
+  participantCount?: number;
+}
+
+export interface BotChartPoint {
+  label: string;
+  value: number;
+  detail?: string;
+}
+
+export interface BotChartData {
+  title: string;
+  subtitle?: string;
+  type: 'bar' | 'donut' | 'line';
+  unitLabel?: string;
+  data: BotChartPoint[];
+}
+
+export type MrBotMemberActionKind =
+  | 'verify'
+  | 'unverify'
+  | 'make_admin'
+  | 'remove_admin'
+  | 'mute'
+  | 'unmute'
+  | 'remove'
+  | 'ban';
+
+export type MrBotAction =
+  | {
+      type: 'delete_messages';
+      messageIds: string[];
+      reason?: string;
+    }
+  | {
+      type: 'moderate_member';
+      targetId: string;
+      targetName: string;
+      action: MrBotMemberActionKind;
+      mutedUntil?: number | null;
+      muteLabel?: string;
+      reason?: string;
+    };
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: number;
+  editedAt?: number;
+  senderId?: string;
+  senderName?: string;
+  senderRoleTitle?: string;
+  senderAvatarColor?: AvatarColorId;
+  senderVerified?: boolean;
+  attachments?: Attachment[];
+  replyTo?: ReplyReference;
+  callLog?: CallLogMetadata;
+  chart?: BotChartData;
+}
+
+export interface MemberProfile {
+  id: string;
+  fullName: string;
+  roleTitle: string;
+  bio: string;
+  email?: string;
+  hasPassword?: boolean;
+  avatarColor: AvatarColorId;
+  isFounder: boolean;
+  isAdmin?: boolean;
+  verified: boolean;
+  joinedAt: number;
+  nameChangePending?: boolean;
+  nameChangeApproved?: boolean;
+  isMuted?: boolean;
+  mutedUntil?: number | null;
+  muteLabel?: string;
+  muteReason?: string;
+  mutedBySystem?: boolean;
+}
+
+export interface NameChangeRequest {
+  id: string;
+  memberId: string;
+  currentName: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  createdAt: number;
+  resolvedAt?: number;
+}
+
+export type NotificationType =
+  | 'call'
+  | 'abuse_warning'
+  | 'name_approved'
+  | 'name_rejected'
+  | 'account_update';
+
+export interface AppNotification {
+  id: string;
+  memberId: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  createdAt: number;
+  read: boolean;
+}
+
+export interface CallParticipant {
+  memberId: string;
+  fullName: string;
+  roleTitle: string;
+  avatarColor: AvatarColorId;
+  isFounder: boolean;
+  verified: boolean;
+  muted: boolean;
+  speaking: boolean;
+  noiseGuard: boolean;
+  joinedAt: number;
+}
+
+export interface IncomingCallAlert {
+  initiatorId: string;
+  initiatorName: string;
+  startedAt: number;
+}
+
+export interface TypingMember {
+  memberId: string;
+  fullName: string;
+  avatarColor: AvatarColorId;
+}
+
+export interface CommunityStatusResponse {
+  initialized: boolean;
+  memberCount: number;
+}
+
+export interface CommunityJoinResponse {
+  token: string;
+  member: MemberProfile;
+  communityCode: string;
+  members: MemberProfile[];
+  messages: ChatMessage[];
+  onlineMemberIds: string[];
+  callParticipants: CallParticipant[];
+  callStartedAt: number | null;
+  notifications: AppNotification[];
+  nameRequests?: NameChangeRequest[];
+}

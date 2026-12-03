@@ -1,0 +1,581 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 3: Primitive Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSignedInAndVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCodeHash(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]+$');
+    }
+
+    function isBannedUser() {
+      return isSignedIn() && exists(/databases/$(database)/documents/bannedUsers/$(request.auth.uid));
+    }
+
+    function hasMemberDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/members/$(request.auth.uid));
+    }
+
+    function memberDoc() {
+      return get(/databases/$(database)/documents/members/$(request.auth.uid)).data;
+    }
+
+    function isActiveMember() {
+      return isSignedInAndVerified() && hasMemberDoc() && !isBannedUser();
+    }
+
+    function isFounder() {
+      return isActiveMember() && memberDoc().isFounder == true;
+    }
+
+    function isAdmin() {
+      return isActiveMember() && (memberDoc().isAdmin == true || memberDoc().isFounder == true);
+    }
+
+    function isActiveVerifiedMember() {
+      return isActiveMember() && (
+        memberDoc().isFounder == true ||
+        memberDoc().isAdmin == true ||
+        memberDoc().verified == true
+      );
+    }
+
+    function isFounderUid(uid) {
+      return isValidId(uid)
+        && exists(/databases/$(database)/documents/community/meta)
+        && get(/databases/$(database)/documents/community/meta).data.founderUid == uid;
+    }
+
+    function isCallerMutedNow() {
+      let m = memberDoc();
+      return m.isMuted == true && (
+        m.muteIsTimed == false ||
+        request.time.toMillis() < m.mutedUntil
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 2 & 4: Validation Blueprints (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidCommunityMeta(data) {
+      return data.keys().hasAll(['initialized', 'founderUid', 'founderName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['initialized', 'founderUid', 'founderName', 'createdAt', 'updatedAt'])
+        && data.initialized is bool
+        && data.initialized == true
+        && isValidId(data.founderUid)
+        && data.founderName is string && data.founderName.size() >= 2 && data.founderName.size() <= 50
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityInvite(data) {
+      return data.keys().hasAll(['code', 'codeHash', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'codeHash', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.code is string && data.code.size() >= 4 && data.code.size() <= 32 && data.code.matches('^[A-Z0-9\\-]+$')
+        && isValidCodeHash(data.codeHash)
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityCodeEntry(data) {
+      return data.keys().hasAll(['codeHash', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['codeHash', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidCodeHash(data.codeHash)
+        && data.active is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberProfile(data) {
+      return data.keys().hasAll([
+          'id', 'fullName', 'roleTitle', 'bio', 'avatarColor',
+          'isFounder', 'isAdmin', 'verified', 'inviteCodeHash',
+          'nameChangePending', 'nameChangeApproved',
+          'isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem',
+          'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'fullName', 'roleTitle', 'bio', 'avatarColor',
+          'isFounder', 'isAdmin', 'verified', 'inviteCodeHash',
+          'nameChangePending', 'nameChangeApproved',
+          'isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem',
+          'joinedAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 50
+        && data.roleTitle in ['Community Founder', 'Community Admin', 'Member']
+        && data.bio is string && data.bio.size() <= 120
+        && data.avatarColor == 'purple'
+        && data.isFounder is bool
+        && data.isAdmin is bool
+        && data.verified is bool
+        && isValidCodeHash(data.inviteCodeHash)
+        && data.nameChangePending is bool
+        && data.nameChangeApproved is bool
+        && data.isMuted is bool
+        && data.mutedUntil is int && data.mutedUntil >= 0
+        && data.muteIsTimed is bool
+        && data.muteLabel is string && data.muteLabel.size() <= 80
+        && data.muteReason is string && data.muteReason.size() <= 160
+        && data.mutedBySystem is bool
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp
+        && (
+          (data.isFounder == true && data.isAdmin == false && data.verified == true && data.roleTitle == 'Community Founder') ||
+          (data.isFounder == false && data.isAdmin == true && data.verified == true && data.roleTitle == 'Community Admin') ||
+          (data.isFounder == false && data.isAdmin == false && data.roleTitle == 'Member')
+        );
+    }
+
+    function isValidMemberPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'memberId', 'type', 'title', 'message', 'read', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'memberId', 'type', 'title', 'message', 'read', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.memberId)
+        && data.type in ['call', 'abuse_warning', 'name_approved', 'name_rejected', 'account_update']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 500
+        && data.read is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll([
+          'id', 'role', 'content', 'senderId', 'senderName',
+          'senderRoleTitle', 'senderAvatarColor', 'senderVerified',
+          'attachments', 'editedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'role', 'content', 'senderId', 'senderName',
+          'senderRoleTitle', 'senderAvatarColor', 'senderVerified',
+          'attachments', 'replyTo', 'callLog', 'chart',
+          'editedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.role in ['user', 'assistant']
+        && data.content is string && data.content.size() <= 4000
+        && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && data.senderRoleTitle is string && data.senderRoleTitle.size() >= 1 && data.senderRoleTitle.size() <= 60
+        && data.senderAvatarColor == 'purple'
+        && data.senderVerified is bool
+        && data.attachments is list && data.attachments.size() <= 6
+        && (data.attachments.size() == 0 || data.attachments[0] is map)
+        && (!('replyTo' in data) || data.replyTo is map)
+        && (!('callLog' in data) || data.callLog is map)
+        && (!('chart' in data) || data.chart is map)
+        && data.editedAtMs is int && data.editedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNameRequest(data) {
+      return data.keys().hasAll(['id', 'memberId', 'currentName', 'status', 'resolvedAtMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'memberId', 'currentName', 'status', 'resolvedAtMs', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.memberId)
+        && data.currentName is string && data.currentName.size() >= 2 && data.currentName.size() <= 50
+        && data.status in ['pending', 'accepted', 'rejected']
+        && data.resolvedAtMs is int && data.resolvedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBannedUser(data) {
+      return data.keys().hasAll(['uid', 'bannedBy', 'reason', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'bannedBy', 'reason', 'createdAt'])
+        && isValidId(data.uid)
+        && isValidId(data.bannedBy)
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    match /community/meta {
+      allow get: if isSignedInAndVerified();
+      allow list: if false;
+      allow create: if isSignedInAndVerified()
+        && isValidCommunityMeta(incoming())
+        && !exists(/databases/$(database)/documents/community/meta)
+        && incoming().founderUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/members/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/community/invite);
+      allow update, delete: if false;
+    }
+
+    match /community/invite {
+      allow get: if isActiveVerifiedMember();
+      allow list: if false;
+      allow create: if isSignedInAndVerified()
+        && isValidCommunityInvite(incoming())
+        && !exists(/databases/$(database)/documents/community/meta)
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/community/meta)
+        && existsAfter(/databases/$(database)/documents/communityCodes/$(incoming().codeHash));
+      allow update: if isFounder()
+        && isValidCommunityInvite(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'codeHash', 'updatedBy', 'updatedAt'])
+        && existsAfter(/databases/$(database)/documents/communityCodes/$(incoming().codeHash));
+      allow delete: if false;
+    }
+
+    match /communityCodes/{codeHash} {
+      allow get: if isSignedInAndVerified() && isValidCodeHash(codeHash) && !isBannedUser();
+      allow list: if false;
+      allow create: if isSignedInAndVerified()
+        && isValidCodeHash(codeHash)
+        && isValidCommunityCodeEntry(incoming())
+        && incoming().codeHash == codeHash
+        && incoming().active == true
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (!exists(/databases/$(database)/documents/community/meta) && existsAfter(/databases/$(database)/documents/community/meta)) ||
+          isFounder()
+        );
+      allow update: if isFounder()
+        && isValidCodeHash(codeHash)
+        && isValidCommunityCodeEntry(incoming())
+        && incoming().codeHash == existing().codeHash
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']);
+      allow delete: if isFounder() && isValidCodeHash(codeHash);
+    }
+
+    match /members/{memberId} {
+      allow get: if isSignedInAndVerified()
+        && isValidId(memberId)
+        && (memberId == request.auth.uid || isActiveMember());
+
+      allow list: if isActiveMember();
+
+      allow create: if isSignedInAndVerified()
+        && isValidId(memberId)
+        && isValidMemberProfile(incoming())
+        && memberId == request.auth.uid
+        && incoming().id == request.auth.uid
+        && !isBannedUser()
+        && incoming().nameChangePending == false
+        && incoming().nameChangeApproved == false
+        && incoming().isMuted == false
+        && incoming().mutedUntil == 0
+        && incoming().muteIsTimed == false
+        && incoming().muteLabel == ''
+        && incoming().muteReason == ''
+        && incoming().mutedBySystem == false
+        && incoming().joinedAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/members/$(memberId)/private/info)
+        && (
+          // Path A: First-ever Founder creating the community
+          (
+            !exists(/databases/$(database)/documents/community/meta)
+            && incoming().isFounder == true
+            && incoming().isAdmin == false
+            && incoming().verified == true
+            && incoming().roleTitle == 'Community Founder'
+            && existsAfter(/databases/$(database)/documents/community/meta)
+            && existsAfter(/databases/$(database)/documents/community/invite)
+            && existsAfter(/databases/$(database)/documents/communityCodes/$(incoming().inviteCodeHash))
+          )
+          ||
+          // Path B: Subsequent member joining with valid active invite code
+          (
+            exists(/databases/$(database)/documents/community/meta)
+            && incoming().isFounder == false
+            && incoming().isAdmin == false
+            && incoming().verified == false
+            && incoming().roleTitle == 'Member'
+            && exists(/databases/$(database)/documents/communityCodes/$(incoming().inviteCodeHash))
+            && get(/databases/$(database)/documents/communityCodes/$(incoming().inviteCodeHash)).data.active == true
+          )
+        );
+
+      allow update: if isActiveMember()
+        && isValidId(memberId)
+        && isValidMemberProfile(incoming())
+        && incoming().id == existing().id
+        && incoming().isFounder == existing().isFounder
+        && incoming().inviteCodeHash == existing().inviteCodeHash
+        && incoming().joinedAt == existing().joinedAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Self bio edit (and 1-time approved name edit)
+          (
+            memberId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'bio', 'nameChangeApproved', 'nameChangePending', 'updatedAt'])
+            && (
+              (incoming().fullName == existing().fullName && incoming().nameChangeApproved == existing().nameChangeApproved && incoming().nameChangePending == existing().nameChangePending) ||
+              (existing().nameChangeApproved == true && incoming().nameChangeApproved == false && incoming().nameChangePending == false)
+            )
+          )
+          ||
+          // Action 2: Self submits name change request
+          (
+            memberId == request.auth.uid
+            && existing().nameChangeApproved == false
+            && incoming().nameChangePending == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['nameChangePending', 'updatedAt'])
+          )
+          ||
+          // Action 3: Self audio-call automatic mute for unverified member
+          (
+            memberId == request.auth.uid
+            && existing().isFounder == false
+            && existing().isAdmin == false
+            && existing().verified == false
+            && incoming().isMuted == true
+            && incoming().mutedBySystem == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem', 'updatedAt'])
+          )
+          ||
+          // Action 4: Founder resolves name-change request on non-founder members
+          (
+            isFounder()
+            && memberId != request.auth.uid
+            && existing().isFounder == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['nameChangePending', 'nameChangeApproved', 'updatedAt'])
+          )
+          ||
+          // Action 5: Verified/Admin/Founder moderation & role actions (including @MrBot tools) on other non-founder members
+          (
+            isActiveVerifiedMember()
+            && memberId != request.auth.uid
+            && existing().isFounder == false
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['isAdmin', 'verified', 'roleTitle', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem', 'updatedAt'])
+            )
+          )
+        );
+
+      allow delete: if isActiveVerifiedMember()
+        && isValidId(memberId)
+        && memberId != request.auth.uid
+        && existing().isFounder == false;
+
+      match /private/{docId} {
+        allow get: if isSignedInAndVerified()
+          && isValidId(memberId)
+          && docId == 'info'
+          && (memberId == request.auth.uid || isAdmin());
+        allow list: if false;
+        allow create: if isSignedInAndVerified()
+          && isValidId(memberId)
+          && docId == 'info'
+          && memberId == request.auth.uid
+          && isValidMemberPrivateInfo(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/members/$(memberId));
+        allow update: if isSignedInAndVerified()
+          && isValidId(memberId)
+          && docId == 'info'
+          && memberId == request.auth.uid
+          && isValidMemberPrivateInfo(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if isFounder() && isValidId(memberId) && docId == 'info';
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isSignedInAndVerified()
+          && isValidId(memberId)
+          && isValidId(notificationId)
+          && memberId == request.auth.uid;
+        allow list: if isSignedInAndVerified()
+          && isValidId(memberId)
+          && memberId == request.auth.uid
+          && resource.data.memberId == request.auth.uid;
+        allow create: if isActiveMember()
+          && isValidId(memberId)
+          && isValidId(notificationId)
+          && isValidNotification(incoming())
+          && incoming().id == notificationId
+          && incoming().memberId == memberId
+          && incoming().read == false
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            incoming().type == 'call' ||
+            (incoming().type == 'abuse_warning' && (memberId == request.auth.uid || (isActiveVerifiedMember() && !isFounderUid(memberId)))) ||
+            (incoming().type in ['name_approved', 'name_rejected'] && isFounder()) ||
+            (incoming().type == 'account_update' && isActiveVerifiedMember() && !isFounderUid(memberId))
+          );
+        allow update: if isSignedInAndVerified()
+          && isValidId(memberId)
+          && isValidId(notificationId)
+          && memberId == request.auth.uid
+          && isValidNotification(incoming())
+          && incoming().id == existing().id
+          && incoming().memberId == existing().memberId
+          && incoming().type == existing().type
+          && incoming().title == existing().title
+          && incoming().message == existing().message
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
+        allow delete: if isSignedInAndVerified()
+          && isValidId(memberId)
+          && isValidId(notificationId)
+          && (memberId == request.auth.uid || isFounder());
+      }
+    }
+
+    match /messages/{messageId} {
+      allow get: if isActiveMember() && isValidId(messageId);
+      allow list: if isActiveMember();
+
+      allow create: if isActiveMember()
+        && isValidId(messageId)
+        && isValidMessage(incoming())
+        && incoming().id == messageId
+        && incoming().editedAtMs == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().role == 'user'
+            && !isCallerMutedNow()
+            && incoming().senderId == request.auth.uid
+            && incoming().senderVerified == memberDoc().verified
+          )
+          ||
+          (
+            incoming().role == 'assistant'
+            && (
+              (incoming().senderId == '__system__' && ('callLog' in incoming() || isFounder())) ||
+              (incoming().senderId == '__guard__') ||
+              (incoming().senderId == '__mrbot__' && isActiveVerifiedMember())
+            )
+          )
+        );
+
+      allow update: if isActiveMember()
+        && isValidId(messageId)
+        && isValidMessage(incoming())
+        && existing().role == 'user'
+        && existing().senderId == request.auth.uid
+        && !isCallerMutedNow()
+        && incoming().id == existing().id
+        && incoming().role == existing().role
+        && incoming().senderId == existing().senderId
+        && incoming().senderName == existing().senderName
+        && incoming().senderRoleTitle == existing().senderRoleTitle
+        && incoming().senderAvatarColor == existing().senderAvatarColor
+        && incoming().senderVerified == existing().senderVerified
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'editedAtMs', 'updatedAt']);
+
+      allow delete: if isActiveMember()
+        && isValidId(messageId)
+        && (
+          existing().senderId == request.auth.uid ||
+          existing().role == 'assistant' ||
+          isFounder() ||
+          (isActiveVerifiedMember() && !isFounderUid(existing().senderId))
+        );
+    }
+
+    match /nameRequests/{requestId} {
+      allow get: if isActiveMember()
+        && isValidId(requestId)
+        && (isFounder() || resource.data.memberId == request.auth.uid);
+      allow list: if isActiveMember()
+        && (isFounder() || resource.data.memberId == request.auth.uid);
+      allow create: if isActiveMember()
+        && isValidId(requestId)
+        && isValidNameRequest(incoming())
+        && incoming().id == requestId
+        && incoming().memberId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().resolvedAtMs == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isFounder()
+        && isValidId(requestId)
+        && isValidNameRequest(incoming())
+        && existing().status == 'pending'
+        && incoming().status in ['accepted', 'rejected']
+        && incoming().id == existing().id
+        && incoming().memberId == existing().memberId
+        && incoming().currentName == existing().currentName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedAtMs', 'updatedAt']);
+      allow delete: if isFounder() && isValidId(requestId);
+    }
+
+    match /bannedUsers/{uid} {
+      allow get: if isSignedInAndVerified()
+        && isValidId(uid)
+        && (uid == request.auth.uid || isFounder());
+      allow list: if false;
+      allow create: if isActiveVerifiedMember()
+        && isValidId(uid)
+        && uid != request.auth.uid
+        && !isFounderUid(uid)
+        && isValidBannedUser(incoming())
+        && incoming().uid == uid
+        && incoming().bannedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

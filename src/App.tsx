@@ -1,0 +1,2511 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import {
+  ArrowDown,
+  AtSign,
+  Menu,
+  Phone,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import chatBackdropDark from './assets/images/chat_backdrop_dark_1796303945875.jpg';
+import chatBackdropLight from './assets/images/chat_backdrop_light_1796303945889.jpg';
+import { CommunityEntryGate } from './components/CommunityEntryGate';
+import { CommunityRulesPage } from './components/CommunityRulesPage';
+import { Composer } from './components/Composer';
+import { DocumentPreviewModal } from './components/DocumentPreviewModal';
+import { MediaPreviewModal } from './components/MediaPreviewModal';
+import { MemberActionModal, MemberActionType } from './components/MemberActionModal';
+import { MessageItem } from './components/MessageItem';
+import { NotificationsModal } from './components/NotificationsModal';
+import { Sidebar } from './components/Sidebar';
+import { BeepBoopIcon } from './components/BeepBoopIcon';
+import { ScreenshotPrivacyShield } from './components/ScreenshotPrivacyShield';
+import { MrBotAvatar } from './components/MrBotAvatar';
+import { VerifiedBadge } from './components/VerifiedBadge';
+import {
+  IncomingCallOverlay,
+  VoiceCallAudioMixer,
+  VoiceCallBanner,
+  VoiceCallPage,
+} from './components/VoiceCallPanel';
+import { WelcomeHero } from './components/WelcomeHero';
+import { useFirebase } from './contexts/FirebaseContext';
+import { auth } from './firebase';
+import { getAvatarColorClass, getFirstLetter } from './data/communityProfiles';
+import { CallSignalPayload, useVoiceCall } from './hooks/useVoiceCall';
+import {
+  applySelfAudioMute,
+  checkBannedReason,
+  deleteChatMessage,
+  fetchOwnMemberAndEmail,
+  makeId,
+  markNotificationDone,
+  performMemberAction,
+  pushNotification,
+  removeNotification,
+  resolveNameChangeRequest,
+  rotateCommunityCode,
+  saveAssistantChatMessage,
+  saveUserChatMessage,
+  subscribeCommunityInvite,
+  subscribeMembers,
+  subscribeMessages,
+  subscribeNameRequests,
+  subscribeNotifications,
+  subscribeOwnMember,
+  updateChatMessageContent,
+} from './services/communityFirestore';
+import {
+  AppNotification,
+  Attachment,
+  BotChartData,
+  CallParticipant,
+  ChatMessage,
+  IncomingCallAlert,
+  MemberProfile,
+  MrBotAction,
+  NameChangeRequest,
+  ReplyReference,
+  TypingMember,
+} from './types/chat';
+import { playIncomingRingPulse } from './utils/callSounds';
+
+const THEME_STORAGE_KEY = 'beepboop_theme_v2';
+
+function buildReplySnippet(msg: ChatMessage): string {
+  if (msg.content.trim()) return msg.content.trim().slice(0, 120);
+  const firstAtt = msg.attachments?.[0];
+  if (!firstAtt) return 'Message';
+  if (firstAtt.kind === 'image') return `Photo · ${firstAtt.name}`;
+  if (firstAtt.kind === 'video') return `Video · ${firstAtt.name}`;
+  if (firstAtt.kind === 'audio') return 'Voice message';
+  return `Document · ${firstAtt.name}`;
+}
+
+async function compressImageDataUrl(
+  rawDataUrl: string,
+  maxDim = 1280,
+  quality = 0.8
+): Promise<string> {
+  if (rawDataUrl.length <= 450_000) return rawDataUrl;
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const targetW = Math.max(1, Math.round(img.width * ratio));
+      const targetH = Math.max(1, Math.round(img.height * ratio));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(rawDataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      let out = canvas.toDataURL('image/jpeg', quality);
+      if (out.length > 650_000) {
+        out = canvas.toDataURL('image/jpeg', 0.6);
+      }
+      resolve(out.length < rawDataUrl.length ? out : rawDataUrl);
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
+  });
+}
+
+function buildClientAnalyticsSnapshot(params: {
+  members: MemberProfile[];
+  messages: ChatMessage[];
+  onlineMemberIds: string[];
+  callParticipants: CallParticipant[];
+  callStartedAt: number | null;
+  nameRequests: NameChangeRequest[];
+}) {
+  const {
+    members,
+    messages,
+    onlineMemberIds,
+    callParticipants,
+    callStartedAt,
+    nameRequests,
+  } = params;
+
+  const onlineSet = new Set(onlineMemberIds);
+  const callSet = new Set(callParticipants.map((p) => p.memberId));
+  const now = Date.now();
+  const isMutedCheck = (m: MemberProfile) =>
+    Boolean(m.isMuted && (m.mutedUntil == null || now < m.mutedUntil));
+
+  const founderIdSet = new Set(
+    members.filter((m) => m.isFounder).map((m) => m.id)
+  );
+
+  const statsMap = new Map<
+    string,
+    {
+      id: string;
+      fullName: string;
+      roleTitle: string;
+      verified: boolean;
+      isFounder: boolean;
+      isAdmin: boolean;
+      isOnline: boolean;
+      inCall: boolean;
+      isMuted: boolean;
+      messageCount: number;
+      wordCount: number;
+      charCount: number;
+      voiceNoteCount: number;
+      mediaCount: number;
+      documentCount: number;
+      replyCount: number;
+      lastMessageAt: string | null;
+    }
+  >();
+
+  for (const m of members) {
+    statsMap.set(m.id, {
+      id: m.id,
+      fullName: m.fullName,
+      roleTitle: m.roleTitle,
+      verified: Boolean(m.verified),
+      isFounder: Boolean(m.isFounder),
+      isAdmin: Boolean(m.isAdmin),
+      isOnline: onlineSet.has(m.id),
+      inCall: callSet.has(m.id),
+      isMuted: isMutedCheck(m),
+      messageCount: 0,
+      wordCount: 0,
+      charCount: 0,
+      voiceNoteCount: 0,
+      mediaCount: 0,
+      documentCount: 0,
+      replyCount: 0,
+      lastMessageAt: null,
+    });
+  }
+
+  let totalUserMessages = 0;
+  let totalAssistantMessages = 0;
+  let totalCallLogEvents = 0;
+  const dailyMap = new Map<string, number>();
+
+  for (const msg of messages) {
+    if (msg.callLog) {
+      totalCallLogEvents += 1;
+      continue;
+    }
+    if (msg.role === 'assistant') {
+      totalAssistantMessages += 1;
+      continue;
+    }
+
+    totalUserMessages += 1;
+    const dayKey = new Date(msg.createdAt).toISOString().slice(0, 10);
+    dailyMap.set(dayKey, (dailyMap.get(dayKey) || 0) + 1);
+
+    const key = msg.senderId || `name:${msg.senderName || 'Member'}`;
+    let entry = statsMap.get(key);
+    if (!entry) {
+      entry = {
+        id: msg.senderId || '',
+        fullName: msg.senderName || 'Former Member',
+        roleTitle: msg.senderRoleTitle || 'Member',
+        verified: Boolean(msg.senderVerified),
+        isFounder: false,
+        isAdmin: false,
+        isOnline: false,
+        inCall: false,
+        isMuted: false,
+        messageCount: 0,
+        wordCount: 0,
+        charCount: 0,
+        voiceNoteCount: 0,
+        mediaCount: 0,
+        documentCount: 0,
+        replyCount: 0,
+        lastMessageAt: null,
+      };
+      statsMap.set(key, entry);
+    }
+
+    entry.messageCount += 1;
+    const text = (msg.content || '').trim();
+    if (text) {
+      entry.wordCount += text.split(/\s+/).filter(Boolean).length;
+      entry.charCount += text.length;
+    }
+    if (msg.replyTo) entry.replyCount += 1;
+    if (Array.isArray(msg.attachments)) {
+      for (const att of msg.attachments) {
+        if (att.kind === 'audio') entry.voiceNoteCount += 1;
+        else if (att.kind === 'image' || att.kind === 'video') entry.mediaCount += 1;
+        else entry.documentCount += 1;
+      }
+    }
+    entry.lastMessageAt = new Date(msg.createdAt).toISOString();
+  }
+
+  const memberStats = Array.from(statsMap.values()).sort(
+    (a, b) =>
+      b.messageCount - a.messageCount ||
+      b.wordCount - a.wordCount ||
+      a.fullName.localeCompare(b.fullName)
+  );
+
+  const dailyMessageCounts = Array.from(dailyMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-14)
+    .map(([date, messageCount]) => ({ date, messageCount }));
+
+  const recentConversation = messages
+    .filter((m) => !m.callLog)
+    .slice(-60)
+    .map((m) => ({
+      id: m.id,
+      senderId: m.senderId || '',
+      senderName:
+        m.role === 'assistant' ? m.senderName || 'BeepBoop' : m.senderName || 'Member',
+      senderIsFounder: Boolean(
+        m.role === 'user' && m.senderId && founderIdSet.has(m.senderId)
+      ),
+      role: m.role,
+      time: new Date(m.createdAt).toISOString(),
+      snippet: (m.content || '').trim().slice(0, 320),
+      ...(m.replyTo?.id ? { replyToTargetId: m.replyTo.id } : {}),
+      attachments: (m.attachments || []).map((a) => `${a.kind}:${a.name}`),
+    }));
+
+  const verifiedMembersCount = members.filter(
+    (m) => m.verified || m.isFounder || m.isAdmin
+  ).length;
+  const mutedMembersCount = members.filter(isMutedCheck).length;
+  const onlineMemberNames = members
+    .filter((m) => onlineSet.has(m.id))
+    .map((m) => m.fullName);
+
+  return {
+    generatedAt: new Date().toISOString(),
+    appOverview: {
+      appName: 'BeepBoop',
+      totalMembers: members.length,
+      verifiedMembersCount,
+      unverifiedMembersCount: Math.max(0, members.length - verifiedMembersCount),
+      onlineMembersCount: onlineMemberNames.length,
+      onlineMemberNames,
+      mutedMembersCount,
+      totalUserMessages,
+      totalAssistantMessages,
+      totalCallLogEvents,
+      callActive: callParticipants.length > 0,
+      callDurationSec: callStartedAt
+        ? Math.max(0, Math.round((Date.now() - callStartedAt) / 1000))
+        : 0,
+      callParticipantNames: callParticipants.map((p) => p.fullName),
+      pendingNameRequestsCount: nameRequests.filter((r) => r.status === 'pending').length,
+      appStructureAndFeatures: [
+        'Real-time Google Login & permanent Firestore accounts (Founder auto-assigned first with Group Code creation; subsequent users join as Members via the Group Code).',
+        'Group Chat View: real-time Firestore messaging, swipe/button reply, @mention counter, edit/delete, voice notes, photo/video/document attachments & fullscreen preview, plus @MrBot verified-only assistant.',
+        'Voice Call Room Page: WebRTC group audio call room with mute/unmute, speaker view, ping members to join, Founder End Call for Everyone, and seamless switch back to chat.',
+        'Sidebar: Online & All Members directory (Founder can Verify, Make Admin, Timed Mute via AI duration parser, Remove, or Permanent Ban) and Founder-managed Group Code behind cubical blur.',
+        'Profile Edit & Locked Name Change: bio updates anytime; changing display name requires submitting a request to the Founder.',
+        'Community Rules Page & Notifications Bell Modal: group standards, Founder Name Change Requests inbox, call invites, and moderation alerts.',
+      ],
+    },
+    memberStats,
+    dailyMessageCounts,
+    recentConversation,
+  };
+}
+
+export default function App() {
+  const { firebaseUser, authReady, signOutFirebase, getIdToken } = useFirebase();
+
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    return saved === 'light' ? 'light' : 'dark';
+  });
+
+  const [restoringSession, setRestoringSession] = useState(true);
+  const [memberProfile, setMemberProfile] = useState<MemberProfile | null>(null);
+  const [communityCode, setCommunityCode] = useState<string>('');
+  const [members, setMembers] = useState<MemberProfile[]>([]);
+  const [onlineMemberIds, setOnlineMemberIds] = useState<string[]>([]);
+  const [callParticipants, setCallParticipants] = useState<CallParticipant[]>([]);
+  const [callStartedAt, setCallStartedAt] = useState<number | null>(null);
+  const [incomingCall, setIncomingCall] = useState<IncomingCallAlert | null>(null);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [nameRequests, setNameRequests] = useState<NameChangeRequest[]>([]);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [selectedMemberForAction, setSelectedMemberForAction] =
+    useState<MemberProfile | null>(null);
+  const [gateNotice, setGateNotice] = useState<string | null>(null);
+  const [muteClockMs, setMuteClockMs] = useState(() => Date.now());
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [unreadReplyIds, setUnreadReplyIds] = useState<string[]>([]);
+
+  const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const [botMode, setBotMode] = useState(false);
+  const [isModerating, setIsModerating] = useState(false);
+
+  const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
+  const [activeView, setActiveView] = useState<'chat' | 'rules' | 'call'>('chat');
+  const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
+  const [previewMedia, setPreviewMedia] = useState<Attachment | null>(null);
+
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [voiceDurationSec, setVoiceDurationSec] = useState(0);
+  const [typingMembers, setTypingMembers] = useState<TypingMember[]>([]);
+  const [moderationNotice, setModerationNotice] = useState<string | null>(null);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
+  const [isScrolledUp, setIsScrolledUp] = useState(false);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const wsReconnectRef = useRef<number | null>(null);
+  const mainScrollRef = useRef<HTMLElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const moderationTimerRef = useRef<number | null>(null);
+  const infoTimerRef = useRef<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const typingIdleTimerRef = useRef<number | null>(null);
+  const lastTypingSentAtRef = useRef<number>(0);
+  const isLocallyTypingRef = useRef<boolean>(false);
+  const messagesInitializedRef = useRef<boolean>(false);
+  const knownMessageIdsRef = useRef<Set<string>>(new Set());
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
+  const voiceDiscardRef = useRef<boolean>(false);
+  const voiceTimerRef = useRef<number | null>(null);
+  const voiceStartedAtRef = useRef<number>(0);
+  const replyingToRef = useRef<ChatMessage | null>(null);
+  const memberProfileRef = useRef<MemberProfile | null>(null);
+  const membersRef = useRef<MemberProfile[]>([]);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  const onlineMemberIdsRef = useRef<string[]>([]);
+  const callParticipantsRef = useRef<CallParticipant[]>([]);
+  const callStartedAtRef = useRef<number | null>(null);
+  const nameRequestsRef = useRef<NameChangeRequest[]>([]);
+
+  const handleCallSignalRef = useRef<
+    (fromMemberId: string, signal: CallSignalPayload) => Promise<void>
+  >(async () => {});
+  const forceLeaveCallRef = useRef<() => void>(() => {});
+  const leaveCallRef = useRef<() => void>(() => {});
+  const inCallRef = useRef<boolean>(false);
+  const firestoreUnsubsRef = useRef<Array<() => void>>([]);
+
+  useEffect(() => {
+    replyingToRef.current = replyingTo;
+  }, [replyingTo]);
+
+  useEffect(() => {
+    memberProfileRef.current = memberProfile;
+  }, [memberProfile]);
+
+  useEffect(() => {
+    membersRef.current = members;
+  }, [members]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    onlineMemberIdsRef.current = onlineMemberIds;
+  }, [onlineMemberIds]);
+
+  useEffect(() => {
+    callParticipantsRef.current = callParticipants;
+  }, [callParticipants]);
+
+  useEffect(() => {
+    callStartedAtRef.current = callStartedAt;
+  }, [callStartedAt]);
+
+  useEffect(() => {
+    nameRequestsRef.current = nameRequests;
+  }, [nameRequests]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const existingIds = new Set(messages.map((m) => m.id));
+    setUnreadReplyIds((prev) => {
+      const next = prev.filter((id) => existingIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [messages]);
+
+  useEffect(() => {
+    return () => {
+      if (moderationTimerRef.current) window.clearTimeout(moderationTimerRef.current);
+      if (infoTimerRef.current) window.clearTimeout(infoTimerRef.current);
+      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+      if (typingIdleTimerRef.current) window.clearTimeout(typingIdleTimerRef.current);
+      if (voiceTimerRef.current) window.clearInterval(voiceTimerRef.current);
+      if (wsReconnectRef.current) window.clearTimeout(wsReconnectRef.current);
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      wsRef.current?.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, typingMembers.length]);
+
+  const { replyCountByTargetId, latestReplyIdByTargetId } = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const latest: Record<string, string> = {};
+    for (const msg of messages) {
+      if (msg.replyTo?.id) {
+        counts[msg.replyTo.id] = (counts[msg.replyTo.id] || 0) + 1;
+        latest[msg.replyTo.id] = msg.id;
+      }
+    }
+    return { replyCountByTargetId: counts, latestReplyIdByTargetId: latest };
+  }, [messages]);
+
+  const showModerationNotice = useCallback((notice: string) => {
+    setModerationNotice(notice);
+    if (moderationTimerRef.current) {
+      window.clearTimeout(moderationTimerRef.current);
+    }
+    moderationTimerRef.current = window.setTimeout(() => {
+      setModerationNotice(null);
+      moderationTimerRef.current = null;
+    }, 6500);
+  }, []);
+
+  const showInfoNotice = useCallback((notice: string) => {
+    setInfoNotice(notice);
+    if (infoTimerRef.current) {
+      window.clearTimeout(infoTimerRef.current);
+    }
+    infoTimerRef.current = window.setTimeout(() => {
+      setInfoNotice(null);
+      infoTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  const sendWsMessage = useCallback((payload: unknown): boolean => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    ws.send(JSON.stringify(payload));
+    return true;
+  }, []);
+
+  const resetCommunitySessionState = useCallback(() => {
+    leaveCallRef.current();
+    wsRef.current?.close();
+    wsRef.current = null;
+    setMemberProfile(null);
+    setCommunityCode('');
+    setMembers([]);
+    setMessages([]);
+    setOnlineMemberIds([]);
+    setCallParticipants([]);
+    setCallStartedAt(null);
+    setIncomingCall(null);
+    setTypingMembers([]);
+    setUnreadReplyIds([]);
+    setNotifications([]);
+    setNameRequests([]);
+    setNotificationsOpen(false);
+    setSelectedMemberForAction(null);
+    setReplyingTo(null);
+    setEditingProfile(false);
+    setBotMode(false);
+    setActiveView('chat');
+    messagesInitializedRef.current = false;
+    knownMessageIdsRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    if (!memberProfile?.isMuted || typeof memberProfile.mutedUntil !== 'number' || memberProfile.mutedUntil <= 0) {
+      return;
+    }
+    setMuteClockMs(Date.now());
+    const id = window.setInterval(() => setMuteClockMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [memberProfile?.isMuted, memberProfile?.mutedUntil]);
+
+  const isCurrentlyMuted = useMemo(() => {
+    if (!memberProfile?.isMuted) return false;
+    if (typeof memberProfile.mutedUntil === 'number' && memberProfile.mutedUntil > 0) {
+      return muteClockMs < memberProfile.mutedUntil;
+    }
+    return true;
+  }, [memberProfile?.isMuted, memberProfile?.mutedUntil, muteClockMs]);
+
+  const isExemptFromAudioModeration = Boolean(
+    memberProfile?.isFounder || memberProfile?.verified || memberProfile?.isAdmin
+  );
+
+  const canUseBot = Boolean(
+    memberProfile?.verified || memberProfile?.isFounder || memberProfile?.isAdmin
+  );
+
+  useEffect(() => {
+    if (!canUseBot && botMode) {
+      setBotMode(false);
+    }
+  }, [botMode, canUseBot]);
+
+  const handleAudioAbuseDetected = useCallback(async () => {
+    const me = memberProfileRef.current;
+    if (!me) return;
+    try {
+      await applySelfAudioMute(me.id);
+      sendWsMessage({
+        type: 'member:refresh',
+        member: { ...me, isMuted: true, mutedUntil: null },
+      });
+      showModerationNotice(
+        'Abusive speech detected during voice call — you were muted for call and chat.'
+      );
+    } catch {
+      // Ignore duplicate mute errors
+    }
+  }, [sendWsMessage, showModerationNotice]);
+
+  const handleCallPingNotifications = useCallback((targetMemberId?: string) => {
+    const me = memberProfileRef.current;
+    if (!me) return;
+    if (targetMemberId && targetMemberId !== me.id) {
+      void pushNotification({
+        memberId: targetMemberId,
+        type: 'call',
+        title: 'Call Invitation',
+        message: `${me.fullName} is calling you to join the live audio call.`,
+      }).catch(() => {});
+    }
+  }, []);
+
+  const voiceCall = useVoiceCall({
+    currentMemberId: memberProfile?.id || null,
+    getIdToken,
+    serverMuted: isCurrentlyMuted,
+    isExemptFromAudioModeration,
+    callParticipants,
+    serverCallStartedAt: callStartedAt,
+    sendWsMessage,
+    onErrorNotice: showInfoNotice,
+    onAudioAbuseDetected: handleAudioAbuseDetected,
+    onPingMember: handleCallPingNotifications,
+  });
+
+  useEffect(() => {
+    handleCallSignalRef.current = voiceCall.handleCallSignal;
+    forceLeaveCallRef.current = voiceCall.forceLeaveOnHostEnd;
+    leaveCallRef.current = voiceCall.leaveCall;
+    inCallRef.current = voiceCall.inCall;
+  }, [
+    voiceCall.forceLeaveOnHostEnd,
+    voiceCall.handleCallSignal,
+    voiceCall.inCall,
+    voiceCall.leaveCall,
+  ]);
+
+  useEffect(() => {
+    if (!incomingCall || voiceCall.inCall || callParticipants.length === 0) {
+      if (incomingCall && (voiceCall.inCall || callParticipants.length === 0)) {
+        setIncomingCall(null);
+      }
+      return;
+    }
+
+    playIncomingRingPulse();
+    let pulses = 1;
+    const id = window.setInterval(() => {
+      if (pulses >= 8) {
+        window.clearInterval(id);
+        return;
+      }
+      pulses += 1;
+      playIncomingRingPulse();
+    }, 2800);
+
+    return () => window.clearInterval(id);
+  }, [callParticipants.length, incomingCall, voiceCall.inCall]);
+
+  const trackIncomingReply = useCallback((incoming: ChatMessage) => {
+    const me = memberProfileRef.current;
+    if (!me || incoming.senderId === me.id) return;
+
+    const lowerContent = incoming.content.toLowerCase();
+    const mentionsMe = Boolean(
+      me.fullName && lowerContent.includes(`@${me.fullName.toLowerCase()}`)
+    );
+
+    if (incoming.replyTo || mentionsMe) {
+      setUnreadReplyIds((prev) =>
+        prev.includes(incoming.id) ? prev : [...prev, incoming.id]
+      );
+    }
+  }, []);
+
+  // Automatically restore permanent Firestore profile whenever Google Auth is active
+  useEffect(() => {
+    if (!authReady) {
+      setRestoringSession(true);
+      return;
+    }
+
+    if (!firebaseUser) {
+      resetCommunitySessionState();
+      setRestoringSession(false);
+      return;
+    }
+
+    let cancelled = false;
+    setRestoringSession(true);
+
+    const loadProfile = async () => {
+      try {
+        if (!auth.currentUser || auth.currentUser.uid !== firebaseUser.uid) {
+          return;
+        }
+        const banReason = await checkBannedReason(firebaseUser.uid);
+        if (cancelled) return;
+        if (banReason) {
+          resetCommunitySessionState();
+          setGateNotice(banReason);
+          return;
+        }
+
+        if (!auth.currentUser || auth.currentUser.uid !== firebaseUser.uid) {
+          return;
+        }
+        const existing = await fetchOwnMemberAndEmail(firebaseUser.uid);
+        if (cancelled) return;
+        if (existing) {
+          setGateNotice(null);
+          setMemberProfile(existing);
+        } else {
+          setMemberProfile(null);
+        }
+      } catch {
+        if (!cancelled) {
+          setMemberProfile(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setRestoringSession(false);
+        }
+      }
+    };
+
+    void loadProfile();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser?.uid, resetCommunitySessionState]);
+
+  // Firestore Real-time Subscriptions for authenticated community members
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !memberProfile?.id || !auth.currentUser) return;
+
+    const uid = memberProfile.id;
+    messagesInitializedRef.current = false;
+    knownMessageIdsRef.current.clear();
+
+    const unsubOwn = subscribeOwnMember(uid, (updated) => {
+      if (!updated) {
+        if (!auth.currentUser || auth.currentUser.uid !== uid) {
+          return;
+        }
+        void (async () => {
+          let banMsg = 'Your account was removed from this BeepBoop community.';
+          try {
+            const foundBan = await checkBannedReason(uid);
+            if (foundBan) banMsg = foundBan;
+          } catch {
+            // Keep default message
+          }
+          resetCommunitySessionState();
+          setGateNotice(banMsg);
+        })();
+        return;
+      }
+      setMemberProfile((prev) => ({
+        ...updated,
+        email: prev?.email ?? firebaseUser.email ?? undefined,
+      }));
+    });
+
+    const unsubMembers = subscribeMembers((list) => {
+      setMembers(list);
+    });
+
+    const unsubMessages = subscribeMessages((nextMessages) => {
+      setMessages(nextMessages);
+      if (!messagesInitializedRef.current) {
+        messagesInitializedRef.current = true;
+        knownMessageIdsRef.current = new Set(nextMessages.map((m) => m.id));
+        return;
+      }
+      for (const m of nextMessages) {
+        if (!knownMessageIdsRef.current.has(m.id)) {
+          knownMessageIdsRef.current.add(m.id);
+          trackIncomingReply(m);
+        }
+      }
+    });
+
+    const unsubNotifications = subscribeNotifications(uid, (list) => {
+      setNotifications(list);
+    });
+
+    const unsubNameRequests = subscribeNameRequests(
+      uid,
+      memberProfile.isFounder,
+      (list) => {
+        setNameRequests(list);
+      }
+    );
+
+    const groupUnsubs = [
+      unsubOwn,
+      unsubMembers,
+      unsubMessages,
+      unsubNotifications,
+      unsubNameRequests,
+    ];
+    firestoreUnsubsRef.current.push(...groupUnsubs);
+
+    return () => {
+      firestoreUnsubsRef.current = firestoreUnsubsRef.current.filter(
+        (fn) => !groupUnsubs.includes(fn)
+      );
+      groupUnsubs.forEach((fn) => fn());
+    };
+  }, [
+    authReady,
+    firebaseUser,
+    memberProfile?.id,
+    memberProfile?.isFounder,
+    resetCommunitySessionState,
+    trackIncomingReply,
+  ]);
+
+  // Subscribe to Community Group Code ONLY for verified profiles (enforced by Firestore Rules)
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !memberProfile?.id || !auth.currentUser) return;
+    const isVerified = Boolean(
+      memberProfile.verified || memberProfile.isFounder || memberProfile.isAdmin
+    );
+    if (!isVerified) {
+      setCommunityCode('');
+      return;
+    }
+
+    const unsubInvite = subscribeCommunityInvite((code) => {
+      setCommunityCode(code);
+    });
+    firestoreUnsubsRef.current.push(unsubInvite);
+
+    return () => {
+      firestoreUnsubsRef.current = firestoreUnsubsRef.current.filter(
+        (fn) => fn !== unsubInvite
+      );
+      unsubInvite();
+    };
+  }, [
+    authReady,
+    firebaseUser,
+    memberProfile?.id,
+    memberProfile?.verified,
+    memberProfile?.isFounder,
+    memberProfile?.isAdmin,
+  ]);
+
+  // Keep WebSocket server informed when member's role/name/mute state changes in Firestore
+  useEffect(() => {
+    if (!memberProfile) return;
+    sendWsMessage({ type: 'member:refresh', member: memberProfile });
+  }, [
+    memberProfile?.id,
+    memberProfile?.fullName,
+    memberProfile?.roleTitle,
+    memberProfile?.verified,
+    memberProfile?.isAdmin,
+    memberProfile?.isMuted,
+    memberProfile?.mutedUntil,
+    sendWsMessage,
+  ]);
+
+  // Ephemeral WebSocket connection for online presence, typing indicators, and WebRTC voice signaling
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !memberProfile?.id) {
+      wsRef.current?.close();
+      wsRef.current = null;
+      return;
+    }
+
+    let disposed = false;
+
+    const connect = async () => {
+      if (disposed) return;
+      const idToken = await getIdToken();
+      if (!idToken || disposed || !memberProfileRef.current) return;
+
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        const currentMember = memberProfileRef.current;
+        if (!currentMember) {
+          ws.close();
+          return;
+        }
+        ws.send(
+          JSON.stringify({
+            type: 'auth',
+            token: idToken,
+            member: currentMember,
+          })
+        );
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(String(event.data)) as Record<string, unknown>;
+          switch (data.type) {
+            case 'sync': {
+              if (Array.isArray(data.onlineMemberIds)) {
+                setOnlineMemberIds(data.onlineMemberIds as string[]);
+              }
+              if (Array.isArray(data.callParticipants)) {
+                setCallParticipants(data.callParticipants as CallParticipant[]);
+              }
+              setCallStartedAt(
+                typeof data.callStartedAt === 'number' ? data.callStartedAt : null
+              );
+              if (Array.isArray(data.typingMembers)) {
+                setTypingMembers(data.typingMembers as TypingMember[]);
+              }
+              break;
+            }
+            case 'presence:update': {
+              if (Array.isArray(data.onlineMemberIds)) {
+                setOnlineMemberIds(data.onlineMemberIds as string[]);
+              }
+              break;
+            }
+            case 'chat:typing': {
+              if (Array.isArray(data.typingMembers)) {
+                setTypingMembers(data.typingMembers as TypingMember[]);
+              }
+              break;
+            }
+            case 'call:participants': {
+              if (Array.isArray(data.participants)) {
+                const list = data.participants as CallParticipant[];
+                setCallParticipants(list);
+                if (list.length === 0) {
+                  setIncomingCall(null);
+                }
+              }
+              setCallStartedAt(
+                typeof data.callStartedAt === 'number' ? data.callStartedAt : null
+              );
+              break;
+            }
+            case 'call:ring': {
+              const initiatorId =
+                typeof data.initiatorId === 'string' ? data.initiatorId : '';
+              const initiatorName =
+                typeof data.initiatorName === 'string' ? data.initiatorName : 'Member';
+              const startedAt =
+                typeof data.startedAt === 'number' ? data.startedAt : Date.now();
+              if (
+                initiatorId &&
+                initiatorId !== memberProfileRef.current?.id &&
+                !inCallRef.current
+              ) {
+                setIncomingCall({ initiatorId, initiatorName, startedAt });
+              }
+              break;
+            }
+            case 'call:ended': {
+              setIncomingCall(null);
+              setCallStartedAt(null);
+              const reason = typeof data.reason === 'string' ? data.reason : '';
+              const endedBy =
+                typeof data.endedBy === 'string' ? data.endedBy : 'Founder';
+              if (reason === 'host_ended') {
+                forceLeaveCallRef.current();
+                setActiveView((prev) => (prev === 'call' ? 'chat' : prev));
+                showInfoNotice(`${endedBy} ended the group audio call.`);
+              }
+              break;
+            }
+            case 'call:signal': {
+              const fromMemberId =
+                typeof data.fromMemberId === 'string' ? data.fromMemberId : '';
+              const signal = data.signal as CallSignalPayload | undefined;
+              if (fromMemberId && signal) {
+                void handleCallSignalRef.current(fromMemberId, signal);
+              }
+              break;
+            }
+            case 'call:record_log': {
+              const eventType = data.event === 'ended' ? 'ended' : 'started';
+              const logId =
+                typeof data.logId === 'string' && data.logId ? data.logId : makeId();
+              const actorName =
+                typeof data.actorName === 'string' ? data.actorName : 'Member';
+              const durationSec =
+                typeof data.durationSec === 'number' ? data.durationSec : undefined;
+              const participantCount =
+                typeof data.participantCount === 'number'
+                  ? data.participantCount
+                  : undefined;
+
+              void saveAssistantChatMessage({
+                id: logId,
+                senderId: '__system__',
+                senderName: 'BeepBoop',
+                senderRoleTitle: 'Community System',
+                content:
+                  eventType === 'started'
+                    ? `${actorName} started a group audio call`
+                    : 'Group audio call ended',
+                callLog: {
+                  event: eventType,
+                  actorName,
+                  durationSec,
+                  participantCount,
+                },
+              }).catch(() => {});
+
+              if (eventType === 'started') {
+                const me = memberProfileRef.current;
+                for (const m of membersRef.current) {
+                  if (m.id !== me?.id) {
+                    void pushNotification({
+                      memberId: m.id,
+                      type: 'call',
+                      title: 'Group Audio Call Started',
+                      message: `${actorName} started a group audio call in BeepBoop.`,
+                    }).catch(() => {});
+                  }
+                }
+              }
+              break;
+            }
+            case 'call:force_mute': {
+              const reason =
+                typeof data.reason === 'string'
+                  ? data.reason
+                  : 'You were muted for call and chat.';
+              showModerationNotice(reason);
+              break;
+            }
+            default:
+              break;
+          }
+        } catch {
+          // Ignore malformed WS payloads
+        }
+      };
+
+      ws.onclose = (ev) => {
+        if (wsRef.current === ws) {
+          wsRef.current = null;
+        }
+        if (disposed || ev.code === 4001 || ev.code === 4002) return;
+        wsReconnectRef.current = window.setTimeout(() => {
+          void connect();
+        }, 1800);
+      };
+    };
+
+    void connect();
+
+    return () => {
+      disposed = true;
+      if (wsReconnectRef.current) {
+        window.clearTimeout(wsReconnectRef.current);
+        wsReconnectRef.current = null;
+      }
+      wsRef.current?.close();
+      wsRef.current = null;
+    };
+  }, [authReady, firebaseUser, getIdToken, memberProfile?.id, showInfoNotice, showModerationNotice]);
+
+  const jumpToMessageById = useCallback((messageId: string) => {
+    const el = document.getElementById(`msg-${messageId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    setHighlightedMessageId(messageId);
+    if (highlightTimerRef.current) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMessageId((curr) => (curr === messageId ? null : curr));
+      highlightTimerRef.current = null;
+    }, 3000);
+
+    setUnreadReplyIds((prev) => prev.filter((id) => id !== messageId));
+  }, []);
+
+  const handleJumpToNextReply = useCallback(() => {
+    if (unreadReplyIds.length === 0) return;
+    jumpToMessageById(unreadReplyIds[0]);
+  }, [jumpToMessageById, unreadReplyIds]);
+
+  const handleJumpToLatestReply = useCallback(
+    (targetMessageId: string) => {
+      const replyId = latestReplyIdByTargetId[targetMessageId];
+      if (replyId) {
+        jumpToMessageById(replyId);
+      }
+    },
+    [jumpToMessageById, latestReplyIdByTargetId]
+  );
+
+  const handleChatScroll = () => {
+    const el = mainScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setIsScrolledUp(distanceFromBottom > 120);
+  };
+
+  const handleAddAttachments = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const nextList: Attachment[] = [];
+
+    for (const file of Array.from(files).slice(0, 5)) {
+      const isVideo = file.type.startsWith('video/');
+      const isImage = file.type.startsWith('image/');
+      const isAudio = file.type.startsWith('audio/');
+      const maxBinaryBytes = isImage ? 6 * 1024 * 1024 : 580 * 1024;
+      if (file.size > maxBinaryBytes) {
+        showInfoNotice(
+          isImage
+            ? `${file.name} is larger than 6 MB.`
+            : `${file.name} exceeds the 580 KB attachment limit for Firestore storage.`
+        );
+        continue;
+      }
+
+      if (isImage || isVideo || isAudio) {
+        const rawDataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.readAsDataURL(file);
+        });
+        if (!rawDataUrl) continue;
+
+        const finalDataUrl = isImage
+          ? await compressImageDataUrl(rawDataUrl)
+          : rawDataUrl;
+
+        if (finalDataUrl.length > 780_000) {
+          showInfoNotice(`${file.name} is still too large after compression.`);
+          continue;
+        }
+
+        nextList.push({
+          id: makeId(),
+          name: file.name,
+          mimeType:
+            isImage && finalDataUrl.startsWith('data:image/jpeg')
+              ? 'image/jpeg'
+              : file.type,
+          size: file.size,
+          dataUrl: finalDataUrl,
+          kind: isVideo ? 'video' : isAudio ? 'audio' : 'image',
+        });
+      } else {
+        const textContent = await file.text();
+        nextList.push({
+          id: makeId(),
+          name: file.name,
+          mimeType: file.type || 'text/plain',
+          size: file.size,
+          dataUrl: '',
+          textContent: textContent.slice(0, 40000),
+          kind: 'text',
+        });
+      }
+    }
+
+    setAttachments((prev) => [...prev, ...nextList].slice(0, 6));
+  };
+
+  const makeReplyReference = useCallback(
+    (target: ChatMessage | null): ReplyReference | undefined => {
+      if (!target) return undefined;
+      const attachmentKind = target.attachments?.[0]?.kind;
+      return {
+        id: target.id,
+        senderName:
+          target.role === 'assistant'
+            ? target.senderName || 'BeepBoop'
+            : target.senderName || 'Member',
+        contentSnippet: buildReplySnippet(target),
+        ...(attachmentKind ? { attachmentKind } : {}),
+      };
+    },
+    []
+  );
+
+  const stopLocalTypingSignal = useCallback(() => {
+    if (typingIdleTimerRef.current) {
+      window.clearTimeout(typingIdleTimerRef.current);
+      typingIdleTimerRef.current = null;
+    }
+    if (isLocallyTypingRef.current) {
+      isLocallyTypingRef.current = false;
+      sendWsMessage({ type: 'chat:typing', isTyping: false });
+    }
+  }, [sendWsMessage]);
+
+  const dispatchChatMessage = useCallback(
+    async (
+      content: string,
+      msgAttachments?: Attachment[],
+      replyRef?: ReplyReference,
+      invokeBot = false
+    ): Promise<boolean> => {
+      const me = memberProfileRef.current;
+      if (!me) return false;
+
+      if (
+        me.isMuted &&
+        (me.mutedUntil == null || me.mutedUntil <= 0 || Date.now() < me.mutedUntil)
+      ) {
+        showModerationNotice(
+          me.muteLabel
+            ? `You are muted (${me.muteLabel}) and cannot send messages.`
+            : 'You are currently muted and cannot send messages.'
+        );
+        return false;
+      }
+
+      const trimmed = content.trim().slice(0, 4000);
+      const mentionsMrBot = /(?:^|\s)@mrbot\b/i.test(trimmed);
+      const canInvokeBot = Boolean(me.verified || me.isFounder || me.isAdmin);
+      const wantsBot = invokeBot || mentionsMrBot;
+
+      if (wantsBot && !canInvokeBot) {
+        showModerationNotice('Only verified profiles can command @MrBot.');
+        return false;
+      }
+
+      const finalContent =
+        invokeBot && !mentionsMrBot
+          ? trimmed
+            ? `@MrBot ${trimmed}`
+            : '@MrBot'
+          : trimmed;
+
+      if (!finalContent && (!msgAttachments || msgAttachments.length === 0)) {
+        return false;
+      }
+
+      stopLocalTypingSignal();
+      setIsModerating(true);
+
+      try {
+        const idToken = await getIdToken();
+
+        if (finalContent && idToken) {
+          try {
+            const modRes = await fetch('/api/moderate', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({ text: finalContent }),
+            });
+            if (modRes.ok) {
+              const modResult = (await modRes.json()) as {
+                isAbusive?: boolean;
+                language?: string;
+              };
+              if (modResult.isAbusive) {
+                const langLabel =
+                  modResult.language && modResult.language !== 'Auto-detected'
+                    ? ` (${modResult.language})`
+                    : '';
+                await saveAssistantChatMessage({
+                  id: makeId(),
+                  senderId: '__guard__',
+                  senderName: 'BeepBoop',
+                  senderRoleTitle: 'AI Safety Guard',
+                  content: `Abusive language detected${langLabel} — ${me.fullName}'s message was automatically blocked to protect BeepBoop.`,
+                });
+                await pushNotification({
+                  memberId: me.id,
+                  type: 'abuse_warning',
+                  title: 'Personal Moderation Warning',
+                  message: `Your message was automatically blocked for abusive language${langLabel}. Please keep BeepBoop respectful.`,
+                });
+                showModerationNotice(
+                  `Abusive language detected${langLabel} — your message was automatically blocked.`
+                );
+                return true;
+              }
+            }
+          } catch {
+            // Allow if moderation endpoint is temporarily unreachable
+          }
+        }
+
+        const msgId = makeId();
+        await saveUserChatMessage({
+          id: msgId,
+          sender: me,
+          content: finalContent,
+          attachments: msgAttachments,
+          replyTo: replyRef,
+        });
+
+        if (wantsBot && canInvokeBot && idToken) {
+          const outgoingAudio = (msgAttachments || [])
+            .filter(
+              (att) =>
+                att.kind === 'audio' && typeof att.dataUrl === 'string' && att.dataUrl.length > 0
+            )
+            .map((att) => ({
+              name: att.name,
+              mimeType: att.mimeType,
+              dataUrl: att.dataUrl,
+              durationSec: att.durationSec,
+            }));
+
+          const replyAudio =
+            outgoingAudio.length === 0 && replyRef?.id
+              ? (messagesRef.current.find((m) => m.id === replyRef.id)?.attachments || [])
+                  .filter(
+                    (att) =>
+                      att.kind === 'audio' &&
+                      typeof att.dataUrl === 'string' &&
+                      att.dataUrl.length > 0
+                  )
+                  .map((att) => ({
+                    name: att.name,
+                    mimeType: att.mimeType,
+                    dataUrl: att.dataUrl,
+                    durationSec: att.durationSec,
+                  }))
+              : [];
+
+          const audioAttachments = outgoingAudio.length > 0 ? outgoingAudio : replyAudio;
+          const cleanedPrompt = finalContent
+            .replace(/(?:^|\s)@mrbot\b[:,\s-]*/gi, ' ')
+            .trim();
+          const queryText =
+            cleanedPrompt ||
+            (audioAttachments.length > 0
+              ? ''
+              : 'Give a quick overview of BeepBoop community activity right now.');
+          const replySnippet =
+            finalContent === '@MrBot' && outgoingAudio.length > 0
+              ? '@MrBot · Voice message'
+              : finalContent.slice(0, 140) ||
+                (outgoingAudio.length > 0 ? '@MrBot · Voice message' : '@MrBot');
+
+          const replyTargetMsg = replyRef?.id
+            ? messagesRef.current.find((m) => m.id === replyRef.id)
+            : undefined;
+          const founderIdsSnapshot = new Set(
+            membersRef.current.filter((m) => m.isFounder).map((m) => m.id)
+          );
+          const replyTarget = replyTargetMsg
+            ? {
+                id: replyTargetMsg.id,
+                senderId: replyTargetMsg.senderId || '',
+                senderName:
+                  replyTargetMsg.senderName ||
+                  (replyTargetMsg.role === 'assistant' ? 'BeepBoop' : 'Member'),
+                senderIsFounder: Boolean(
+                  replyTargetMsg.role === 'user' &&
+                    replyTargetMsg.senderId &&
+                    founderIdsSnapshot.has(replyTargetMsg.senderId)
+                ),
+                role: replyTargetMsg.role,
+                snippet: (replyTargetMsg.content || '').trim().slice(0, 320),
+              }
+            : undefined;
+
+          sendWsMessage({ type: 'chat:bot_typing', isTyping: true });
+          void (async () => {
+            try {
+              const snapshot = buildClientAnalyticsSnapshot({
+                members: membersRef.current,
+                messages: messagesRef.current,
+                onlineMemberIds: onlineMemberIdsRef.current,
+                callParticipants: callParticipantsRef.current,
+                callStartedAt: callStartedAtRef.current,
+                nameRequests: nameRequestsRef.current,
+              });
+              const res = await fetch('/api/mrbot', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify({
+                  queryText,
+                  ...(audioAttachments.length > 0 ? { audioAttachments } : {}),
+                  ...(replyTarget ? { replyTarget } : {}),
+                  requester: {
+                    id: me.id,
+                    fullName: me.fullName,
+                    roleTitle: me.roleTitle,
+                    isFounder: me.isFounder,
+                    verified: me.verified,
+                    isAdmin: me.isAdmin,
+                  },
+                  snapshot,
+                }),
+              });
+              if (res.ok) {
+                const botResult = (await res.json()) as {
+                  reply?: string;
+                  chart?: BotChartData;
+                  actions?: MrBotAction[];
+                };
+
+                if (Array.isArray(botResult.actions) && botResult.actions.length > 0) {
+                  const activeFounders = new Set(
+                    membersRef.current.filter((m) => m.isFounder).map((m) => m.id)
+                  );
+                  const memberCopyMap = new Map(
+                    membersRef.current.map((m) => [m.id, { ...m }])
+                  );
+                  let actionErrors = 0;
+
+                  for (const botAction of botResult.actions) {
+                    if (botAction.type === 'delete_messages') {
+                      for (const targetMsgId of botAction.messageIds) {
+                        const msgObj = messagesRef.current.find(
+                          (m) => m.id === targetMsgId
+                        );
+                        if (
+                          msgObj &&
+                          msgObj.role === 'user' &&
+                          msgObj.senderId &&
+                          activeFounders.has(msgObj.senderId)
+                        ) {
+                          continue;
+                        }
+                        try {
+                          await deleteChatMessage(targetMsgId);
+                        } catch {
+                          actionErrors += 1;
+                        }
+                      }
+                    } else if (botAction.type === 'moderate_member') {
+                      const targetMember = memberCopyMap.get(botAction.targetId);
+                      if (
+                        !targetMember ||
+                        targetMember.isFounder ||
+                        targetMember.id === me.id
+                      ) {
+                        continue;
+                      }
+                      try {
+                        await performMemberAction({
+                          actor: me,
+                          target: targetMember,
+                          action: botAction.action,
+                          mutedUntil: botAction.mutedUntil,
+                          muteLabel: botAction.muteLabel,
+                        });
+                        if (botAction.action === 'remove_admin') {
+                          targetMember.isAdmin = false;
+                          targetMember.roleTitle = 'Member';
+                        } else if (botAction.action === 'make_admin') {
+                          targetMember.isAdmin = true;
+                          targetMember.verified = true;
+                          targetMember.roleTitle = 'Community Admin';
+                        } else if (botAction.action === 'verify') {
+                          targetMember.verified = true;
+                        } else if (botAction.action === 'unverify') {
+                          targetMember.verified = false;
+                        }
+                        if (botAction.action === 'ban' || botAction.action === 'remove') {
+                          sendWsMessage({
+                            type: 'member:kicked',
+                            targetId: targetMember.id,
+                          });
+                        } else if (botAction.action === 'mute') {
+                          sendWsMessage({
+                            type: 'call:mute_member',
+                            targetId: targetMember.id,
+                            mutedUntil: botAction.mutedUntil,
+                            muteLabel: botAction.muteLabel,
+                            reason:
+                              botAction.reason ||
+                              'Muted for call and chat by Community moderation',
+                          });
+                        }
+                      } catch {
+                        actionErrors += 1;
+                      }
+                    }
+                  }
+
+                  if (actionErrors > 0) {
+                    showInfoNotice(
+                      'Some @MrBot actions could not be completed due to permissions.'
+                    );
+                  }
+                }
+
+                if (botResult.reply) {
+                  await saveAssistantChatMessage({
+                    id: makeId(),
+                    senderId: '__mrbot__',
+                    senderName: 'MrBot',
+                    senderRoleTitle: 'Verified AI Assistant',
+                    content: botResult.reply,
+                    replyTo: {
+                      id: msgId,
+                      senderName: me.fullName,
+                      contentSnippet: replySnippet,
+                    },
+                    chart: botResult.chart,
+                  });
+                }
+              } else {
+                const errPayload = (await res.json().catch(() => ({}))) as {
+                  error?: string;
+                };
+                if (audioAttachments.length > 0 || errPayload.error) {
+                  showInfoNotice(
+                    errPayload.error ||
+                      'Unable to process your @MrBot request right now.'
+                  );
+                }
+              }
+            } catch {
+              if (audioAttachments.length > 0) {
+                showInfoNotice('Unable to send your voice message to @MrBot right now.');
+              }
+            } finally {
+              sendWsMessage({ type: 'chat:bot_typing', isTyping: false });
+            }
+          })();
+        }
+
+        return true;
+      } catch (err) {
+        showInfoNotice(
+          err instanceof Error ? err.message : 'Unable to send message right now.'
+        );
+        return false;
+      } finally {
+        setIsModerating(false);
+      }
+    },
+    [getIdToken, sendWsMessage, showInfoNotice, showModerationNotice, stopLocalTypingSignal]
+  );
+
+  const handleInputChange = useCallback(
+    (nextVal: string) => {
+      setInput(nextVal);
+      if (!memberProfileRef.current) return;
+
+      if (!nextVal.trim()) {
+        stopLocalTypingSignal();
+        return;
+      }
+
+      const now = Date.now();
+      if (!isLocallyTypingRef.current || now - lastTypingSentAtRef.current > 1800) {
+        isLocallyTypingRef.current = true;
+        lastTypingSentAtRef.current = now;
+        sendWsMessage({ type: 'chat:typing', isTyping: true });
+      }
+
+      if (typingIdleTimerRef.current) {
+        window.clearTimeout(typingIdleTimerRef.current);
+      }
+      typingIdleTimerRef.current = window.setTimeout(() => {
+        stopLocalTypingSignal();
+      }, 2600);
+    },
+    [sendWsMessage, stopLocalTypingSignal]
+  );
+
+  const sendMessage = () => {
+    const text = input.trim();
+    if (!text && attachments.length === 0) return;
+    if (!memberProfile || isModerating) return;
+
+    const replyRef = makeReplyReference(replyingTo);
+    const outgoingAttachments = attachments.length > 0 ? [...attachments] : undefined;
+
+    void dispatchChatMessage(
+      text,
+      outgoingAttachments,
+      replyRef,
+      canUseBot && botMode
+    ).then((ok) => {
+      if (ok) {
+        setInput('');
+        setAttachments([]);
+        setReplyingTo(null);
+      }
+    });
+  };
+
+  const cleanupVoiceRecorder = useCallback(() => {
+    if (voiceTimerRef.current) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current = null;
+    mediaRecorderRef.current = null;
+    setIsRecordingVoice(false);
+    setVoiceDurationSec(0);
+  }, []);
+
+  const startVoiceRecording = async () => {
+    if (isRecordingVoice || !memberProfile || (canUseBot && botMode)) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showInfoNotice('Voice recording is not supported in this browser.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      mediaStreamRef.current = stream;
+      voiceChunksRef.current = [];
+      voiceDiscardRef.current = false;
+
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+          ? 'audio/mp4'
+          : '';
+
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          voiceChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const shouldDiscard = voiceDiscardRef.current;
+        const chunks = [...voiceChunksRef.current];
+        const recordedSec = Math.max(
+          1,
+          Math.round((Date.now() - voiceStartedAtRef.current) / 1000)
+        );
+        const recMime = recorder.mimeType || 'audio/webm';
+        cleanupVoiceRecorder();
+
+        if (shouldDiscard || chunks.length === 0) return;
+
+        const blob = new Blob(chunks, { type: recMime });
+        if (blob.size > 580 * 1024) {
+          showInfoNotice('Voice message is too long for database storage (limit ~580 KB).');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          if (!dataUrl) return;
+          const activeReply = makeReplyReference(replyingToRef.current);
+          const voiceAttachment: Attachment = {
+            id: makeId(),
+            name: `voice-message-${Date.now()}.webm`,
+            mimeType: recMime,
+            size: blob.size,
+            dataUrl,
+            durationSec: recordedSec,
+            kind: 'audio',
+          };
+          void dispatchChatMessage('', [voiceAttachment], activeReply).then((ok) => {
+            if (ok) setReplyingTo(null);
+          });
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      mediaRecorderRef.current = recorder;
+      voiceStartedAtRef.current = Date.now();
+      setVoiceDurationSec(0);
+      setIsRecordingVoice(true);
+
+      voiceTimerRef.current = window.setInterval(() => {
+        setVoiceDurationSec(
+          Math.max(0, Math.floor((Date.now() - voiceStartedAtRef.current) / 1000))
+        );
+      }, 400);
+
+      recorder.start();
+    } catch {
+      cleanupVoiceRecorder();
+      showInfoNotice('Microphone permission is required to record voice messages.');
+    }
+  };
+
+  const stopAndSendVoiceRecording = () => {
+    const rec = mediaRecorderRef.current;
+    if (!rec || rec.state === 'inactive') {
+      cleanupVoiceRecorder();
+      return;
+    }
+    voiceDiscardRef.current = false;
+    rec.stop();
+  };
+
+  const cancelVoiceRecording = () => {
+    const rec = mediaRecorderRef.current;
+    voiceDiscardRef.current = true;
+    if (!rec || rec.state === 'inactive') {
+      cleanupVoiceRecorder();
+      return;
+    }
+    rec.stop();
+  };
+
+  const handleDeleteMessage = useCallback(
+    (messageId: string) => {
+      void deleteChatMessage(messageId)
+        .then(() => {
+          setUnreadReplyIds((prev) => prev.filter((id) => id !== messageId));
+        })
+        .catch((err) => {
+          showInfoNotice(
+            err instanceof Error ? err.message : 'Unable to delete message.'
+          );
+        });
+    },
+    [showInfoNotice]
+  );
+
+  const handleEditMessage = useCallback(
+    (messageId: string, nextContent: string) => {
+      const me = memberProfileRef.current;
+      if (!me) return;
+      const trimmed = nextContent.trim().slice(0, 4000);
+      const target = messagesRef.current.find((m) => m.id === messageId);
+      if (!target) return;
+
+      const isVoiceOnly =
+        Boolean(target.attachments?.length) &&
+        target.attachments!.every((a) => a.kind === 'audio') &&
+        !target.content.trim();
+      if (isVoiceOnly) return;
+
+      if (!trimmed && !(target.attachments && target.attachments.length > 0)) {
+        return;
+      }
+      if (trimmed === target.content) return;
+
+      void (async () => {
+        try {
+          const idToken = await getIdToken();
+          if (trimmed && idToken) {
+            const modRes = await fetch('/api/moderate', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({ text: trimmed }),
+            });
+            if (modRes.ok) {
+              const modResult = (await modRes.json()) as {
+                isAbusive?: boolean;
+                language?: string;
+              };
+              if (modResult.isAbusive) {
+                const langLabel =
+                  modResult.language && modResult.language !== 'Auto-detected'
+                    ? ` (${modResult.language})`
+                    : '';
+                await deleteChatMessage(messageId);
+                await saveAssistantChatMessage({
+                  id: makeId(),
+                  senderId: '__guard__',
+                  senderName: 'BeepBoop',
+                  senderRoleTitle: 'AI Safety Guard',
+                  content: `Abusive language detected${langLabel} — ${me.fullName}'s edited message was automatically deleted.`,
+                });
+                await pushNotification({
+                  memberId: me.id,
+                  type: 'abuse_warning',
+                  title: 'Personal Moderation Warning',
+                  message: `Your edited message was automatically deleted for abusive language${langLabel}.`,
+                });
+                showModerationNotice(
+                  `Abusive language detected${langLabel} — your edited message was automatically deleted.`
+                );
+                return;
+              }
+            }
+          }
+
+          await updateChatMessageContent(messageId, trimmed);
+        } catch (err) {
+          showInfoNotice(
+            err instanceof Error ? err.message : 'Unable to edit message.'
+          );
+        }
+      })();
+    },
+    [getIdToken, showInfoNotice, showModerationNotice]
+  );
+
+  const handleRegenerateCode = useCallback(async () => {
+    if (!memberProfile?.isFounder) return;
+    try {
+      const nextCode = await rotateCommunityCode({ founderUid: memberProfile.id });
+      setCommunityCode(nextCode);
+      showInfoNotice(`New Community Code active: ${nextCode}`);
+    } catch (err) {
+      showInfoNotice(
+        err instanceof Error ? err.message : 'Could not generate a new Community Code.'
+      );
+    }
+  }, [memberProfile?.id, memberProfile?.isFounder, showInfoNotice]);
+
+  const handleLogout = useCallback(async () => {
+    stopLocalTypingSignal();
+    const activeUnsubs = [...firestoreUnsubsRef.current];
+    firestoreUnsubsRef.current = [];
+    activeUnsubs.forEach((fn) => fn());
+    resetCommunitySessionState();
+    setGateNotice(null);
+    await signOutFirebase();
+  }, [resetCommunitySessionState, signOutFirebase, stopLocalTypingSignal]);
+
+  const handleMarkNotificationDone = useCallback(
+    async (notifId: string) => {
+      if (!memberProfile) return;
+      try {
+        await markNotificationDone(memberProfile.id, notifId);
+      } catch {
+        // Ignore transient update failure
+      }
+    },
+    [memberProfile]
+  );
+
+  const handleRemoveNotification = useCallback(
+    async (notifId: string) => {
+      if (!memberProfile) return;
+      try {
+        await removeNotification(memberProfile.id, notifId);
+      } catch {
+        // Ignore transient deletion failure
+      }
+    },
+    [memberProfile]
+  );
+
+  const handleResolveNameRequest = useCallback(
+    async (requestId: string, decision: 'accept' | 'reject') => {
+      const reqItem = nameRequestsRef.current.find((r) => r.id === requestId);
+      if (!reqItem) {
+        showInfoNotice('Pending request not found.');
+        return;
+      }
+      try {
+        await resolveNameChangeRequest({ request: reqItem, decision });
+        showInfoNotice(
+          decision === 'accept'
+            ? 'Name change request accepted.'
+            : 'Name change request rejected.'
+        );
+      } catch (err) {
+        showInfoNotice(
+          err instanceof Error ? err.message : 'Could not process request.'
+        );
+      }
+    },
+    [showInfoNotice]
+  );
+
+  const handleMemberAction = useCallback(
+    async (
+      targetId: string,
+      action: MemberActionType,
+      durationText?: string
+    ) => {
+      if (!memberProfile) return;
+      const target = membersRef.current.find((m) => m.id === targetId);
+      if (!target) {
+        showInfoNotice('Member not found.');
+        return;
+      }
+
+      try {
+        let mutedUntil: number | null | undefined;
+        let muteLabel: string | undefined;
+
+        if (action === 'mute') {
+          const idToken = await getIdToken();
+          if (idToken) {
+            try {
+              const parseRes = await fetch('/api/parse-mute-duration', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify({ durationText: durationText || '' }),
+              });
+              if (parseRes.ok) {
+                const parsed = (await parseRes.json()) as {
+                  mutedUntil?: number | null;
+                  label?: string;
+                };
+                mutedUntil = parsed.mutedUntil ?? null;
+                muteLabel = parsed.label || 'Until unmuted';
+              }
+            } catch {
+              // Fallback to indefinite mute
+            }
+          }
+        }
+
+        await performMemberAction({
+          actor: memberProfile,
+          target,
+          action,
+          mutedUntil,
+          muteLabel,
+        });
+
+        if (action === 'ban' || action === 'remove') {
+          sendWsMessage({ type: 'member:kicked', targetId });
+        } else if (action === 'mute') {
+          sendWsMessage({
+            type: 'call:mute_member',
+            targetId,
+            mutedUntil,
+            muteLabel,
+            reason: 'Muted for call and chat by Community moderation',
+          });
+        }
+
+        const labelMap: Record<MemberActionType, string> = {
+          verify: 'Member verified and given Community Code access.',
+          unverify: 'Verification removed from member.',
+          make_admin: 'Member promoted to Community Admin.',
+          remove_admin: 'Admin role removed from member.',
+          mute: muteLabel
+            ? `Member muted (${muteLabel}).`
+            : 'Member muted for call and chat.',
+          unmute: 'Member unmuted for call and chat.',
+          remove: 'Member removed from the community.',
+          ban: 'Member permanently banned and removed.',
+        };
+        showInfoNotice(labelMap[action]);
+      } catch (err) {
+        showInfoNotice(
+          err instanceof Error ? err.message : 'Could not update member.'
+        );
+      }
+    },
+    [getIdToken, memberProfile, sendWsMessage, showInfoNotice]
+  );
+
+  const handleStartOrOpenCall = useCallback(() => {
+    setIncomingCall(null);
+    setActiveView('call');
+    if (!voiceCall.inCall && !voiceCall.isConnecting) {
+      void voiceCall.joinCall();
+    }
+  }, [voiceCall]);
+
+  const handleNotificationClick = useCallback(
+    (notif: AppNotification) => {
+      if (!notif.read) {
+        void handleMarkNotificationDone(notif.id);
+      }
+      if (notif.type === 'name_approved') {
+        setNotificationsOpen(false);
+        setEditingProfile(true);
+      } else if (notif.type === 'call') {
+        setNotificationsOpen(false);
+        handleStartOrOpenCall();
+      }
+    },
+    [handleMarkNotificationDone, handleStartOrOpenCall]
+  );
+
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const handleEndCall = useCallback(() => {
+    voiceCall.leaveCall();
+    setActiveView('chat');
+  }, [voiceCall]);
+
+  const handleEndCallForEveryone = useCallback(() => {
+    voiceCall.endCallForEveryone();
+    setActiveView('chat');
+  }, [voiceCall]);
+
+  const onlineInvitees = useMemo(() => {
+    if (!memberProfile) return [];
+    const inCallIds = new Set(callParticipants.map((p) => p.memberId));
+    const onlineSet = new Set(onlineMemberIds);
+    return members.filter(
+      (m) =>
+        m.id !== memberProfile.id &&
+        onlineSet.has(m.id) &&
+        !inCallIds.has(m.id)
+    );
+  }, [callParticipants, memberProfile, members, onlineMemberIds]);
+
+  const activeOtherTypers = useMemo(() => {
+    if (!memberProfile) return [];
+    return typingMembers.filter((m) => m.memberId !== memberProfile.id);
+  }, [memberProfile, typingMembers]);
+
+  const activeTargetMember = useMemo(() => {
+    if (!selectedMemberForAction) return null;
+    return members.find((m) => m.id === selectedMemberForAction.id) || null;
+  }, [members, selectedMemberForAction]);
+
+  const appContent = !memberProfile ? (
+    restoringSession ? (
+      <div className="min-h-screen w-screen flex items-center justify-center bg-gradient-to-br from-[#DFD3F6] via-[#D6C7F3] to-[#C9B4EE] dark:from-[#1A1030] dark:via-[#21143B] dark:to-[#140B26] text-[#210F3F] dark:text-[#F5EEFF]">
+        <div className="flex flex-col items-center gap-3">
+          <BeepBoopIcon
+            size={44}
+            variant="emblem"
+            className="text-purple-700 dark:text-purple-200 animate-pulse"
+          />
+          <p className="text-sm font-medium text-purple-800 dark:text-purple-200">
+            Restoring your BeepBoop account…
+          </p>
+        </div>
+      </div>
+    ) : (
+      <div className="min-h-screen w-screen flex flex-col">
+        <CommunityEntryGate
+          initialProfile={null}
+          initialNotice={gateNotice}
+          onEntered={(member) => {
+            setGateNotice(null);
+            setMemberProfile(member);
+          }}
+        />
+      </div>
+    )
+  ) : (
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#DDD0F4] dark:bg-[#1E1336] text-[#210F3F] dark:text-[#F5EEFF] transition-colors duration-300">
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Left Sidebar: Shareable Community Code + Live Members */}
+        <Sidebar
+          isOpenMobile={sidebarMobileOpen}
+          onCloseMobile={() => setSidebarMobileOpen(false)}
+          theme={theme}
+          activeView={activeView}
+          memberProfile={memberProfile}
+          members={members}
+          onlineMemberIds={onlineMemberIds}
+          callParticipants={callParticipants}
+          communityCode={communityCode}
+          unreadNotificationCount={unreadNotificationCount}
+          onOpenNotifications={() => setNotificationsOpen(true)}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onOpenRules={() => setActiveView('rules')}
+          onEditProfile={() => setEditingProfile(true)}
+          onRegenerateCode={() => void handleRegenerateCode()}
+          onSelectMember={(member) => setSelectedMemberForAction(member)}
+          onLogout={() => void handleLogout()}
+        />
+
+        {/* Main Workspace */}
+        <div className="flex-1 min-w-0 h-full flex flex-col relative overflow-hidden chat-pattern-backdrop">
+          {/* High-quality theme-responsive architectural silk backdrop + optical scrim */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none"
+          >
+            <img
+              src={theme === 'dark' ? chatBackdropDark : chatBackdropLight}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover object-center opacity-85 dark:opacity-90 transition-opacity duration-500"
+            />
+            <div className="absolute inset-0 chat-backdrop-texture bg-gradient-to-b from-[#EDE6FC]/26 via-[#E4DAF9]/16 to-[#D7C7F5]/30 dark:from-[#1B1032]/28 dark:via-[#1E1336]/18 dark:to-[#140B26]/36" />
+          </div>
+
+          {/* Always-mounted remote audio mixer so audio keeps playing while chatting */}
+          <VoiceCallAudioMixer
+            inCall={voiceCall.inCall}
+            speakerMuted={voiceCall.speakerMuted}
+            remoteStreams={voiceCall.remoteStreams}
+          />
+
+          {/* Incoming Group Call Ring Overlay for online members not yet in call */}
+          <IncomingCallOverlay
+            incomingCall={incomingCall}
+            inCall={voiceCall.inCall}
+            isConnecting={voiceCall.isConnecting}
+            participants={callParticipants}
+            onJoin={handleStartOrOpenCall}
+            onDecline={() => setIncomingCall(null)}
+          />
+
+          {activeView === 'call' ? (
+            <VoiceCallPage
+              inCall={voiceCall.inCall}
+              isConnecting={voiceCall.isConnecting}
+              isMuted={voiceCall.isMuted}
+              serverMuted={isCurrentlyMuted}
+              speakerMuted={voiceCall.speakerMuted}
+              noiseGuard={voiceCall.noiseGuard}
+              isFounder={memberProfile.isFounder}
+              callElapsedSec={voiceCall.callElapsedSec}
+              currentMemberId={memberProfile.id}
+              communityCode={communityCode}
+              participants={callParticipants}
+              onlineInvitees={onlineInvitees}
+              audioLevels={voiceCall.audioLevels}
+              onJoinCall={() => void voiceCall.joinCall()}
+              onLeaveCall={handleEndCall}
+              onEndCallForEveryone={handleEndCallForEveryone}
+              onBackToChat={() => setActiveView('chat')}
+              onRingMember={voiceCall.ringMember}
+              onToggleMute={voiceCall.toggleMute}
+              onToggleSpeakerMute={voiceCall.toggleSpeakerMute}
+              onToggleNoiseGuard={voiceCall.toggleNoiseGuard}
+            />
+          ) : (
+            <>
+              <header className="relative z-20 px-4 sm:px-6 py-2.5 border-b border-white/45 dark:border-purple-200/15 bg-white/24 dark:bg-[#190F30]/32 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_4px_24px_-8px_rgba(91,33,182,0.14)] flex items-center justify-between gap-4 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSidebarMobileOpen(true)}
+                    aria-label="Open community directory"
+                    className="lg:hidden p-2 rounded-xl text-purple-900 dark:text-purple-100 hover:bg-white/35 dark:hover:bg-purple-500/20 cursor-pointer shrink-0 transition-colors"
+                  >
+                    <Menu className="w-4 h-4" />
+                  </button>
+
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <BeepBoopIcon
+                      size={34}
+                      variant="emblem"
+                      className="text-purple-700 dark:text-purple-200"
+                    />
+
+                    <div className="flex flex-col leading-tight min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-semibold text-sm text-[#210F3F] dark:text-white whitespace-nowrap shrink-0">
+                          BeepBoop
+                        </span>
+                        <VerifiedBadge size={16} />
+                      </div>
+                      <span className="text-[11px] font-medium tracking-wide text-[#442874] dark:text-purple-200/90 whitespace-nowrap truncate">
+                        Community Chat
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveView('rules')}
+                  title="Protected Community Chat"
+                  aria-label="Protected Community Chat — View community safety rules"
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-full text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/12 transition-colors shrink-0 cursor-pointer"
+                >
+                  <ShieldCheck className="w-[18px] h-[18px] stroke-[2.2]" />
+                </button>
+              </header>
+
+              {/* Slim single-line call banner with quick mute/speaker controls while chatting */}
+              <VoiceCallBanner
+                inCall={voiceCall.inCall}
+                isConnecting={voiceCall.isConnecting}
+                isMuted={voiceCall.isMuted}
+                serverMuted={isCurrentlyMuted}
+                speakerMuted={voiceCall.speakerMuted}
+                callElapsedSec={voiceCall.callElapsedSec}
+                participants={callParticipants}
+                onOpenCallPage={() => setActiveView('call')}
+                onJoinCall={handleStartOrOpenCall}
+                onToggleMute={voiceCall.toggleMute}
+                onToggleSpeakerMute={voiceCall.toggleSpeakerMute}
+                onLeaveCall={handleEndCall}
+              />
+
+              {activeView === 'rules' ? (
+                <CommunityRulesPage
+                  isFounder={memberProfile.isFounder}
+                  nameRequests={nameRequests}
+                  onResolveNameRequest={handleResolveNameRequest}
+                  onBackToChat={() => setActiveView('chat')}
+                  onEditProfile={() => setEditingProfile(true)}
+                />
+              ) : (
+                <>
+                  {/* Scrollable Chat Viewport + Floating @ Reply Tracker & Animated Arrow */}
+                  <div className="relative z-10 flex-1 min-h-0 flex flex-col">
+                    <main
+                      ref={mainScrollRef}
+                      onScroll={handleChatScroll}
+                      className="flex-1 overflow-y-auto overflow-x-hidden"
+                    >
+                      {messages.length === 0 && activeOtherTypers.length === 0 ? (
+                        <WelcomeHero memberProfile={memberProfile} />
+                      ) : (
+                        <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+                          {messages.map((msg) => (
+                            <MessageItem
+                              key={msg.id}
+                              message={msg}
+                              currentMemberId={memberProfile.id}
+                              canFounderModerate={memberProfile.isFounder}
+                              replyCount={replyCountByTargetId[msg.id] || 0}
+                              isHighlighted={msg.id === highlightedMessageId}
+                              onReplyMessage={(m) => setReplyingTo(m)}
+                              onJumpToMessage={jumpToMessageById}
+                              onJumpToLatestReply={handleJumpToLatestReply}
+                              onEditMessage={handleEditMessage}
+                              onDeleteMessage={handleDeleteMessage}
+                              onPreviewDocument={(att) => setPreviewAttachment(att)}
+                              onPreviewMedia={(att) => setPreviewMedia(att)}
+                            />
+                          ))}
+
+                          {/* Unboxed 3-bubble popping indicator directly beneath typing member's name */}
+                          {activeOtherTypers.map((typer) => {
+                            const isBotTyper =
+                              typer.memberId === '__mrbot__' ||
+                              typer.fullName === 'MrBot';
+                            return (
+                              <motion.div
+                                key={typer.memberId}
+                                initial={{ opacity: 0, y: 6 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: 6 }}
+                                transition={{ duration: 0.18 }}
+                                className="flex items-start gap-3 w-full"
+                              >
+                                {isBotTyper ? (
+                                  <div className="shrink-0 mt-0.5">
+                                    <MrBotAvatar size={34} />
+                                  </div>
+                                ) : (
+                                  <div
+                                    className={`w-8 h-8 rounded-full ${getAvatarColorClass(
+                                      typer.avatarColor
+                                    )} font-semibold text-xs flex items-center justify-center shrink-0 mt-0.5`}
+                                  >
+                                    {getFirstLetter(typer.fullName)}
+                                  </div>
+                                )}
+
+                                <div className="min-w-0 space-y-1">
+                                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#210F3F] dark:text-white">
+                                    <span>{typer.fullName}</span>
+                                    {isBotTyper && (
+                                      <VerifiedBadge variant="ai" size={15} />
+                                    )}
+                                  </div>
+
+                                <div
+                                  className="flex items-center gap-2.5 pt-0.5"
+                                  aria-label={`${typer.fullName} is typing`}
+                                >
+                                  {[0, 1, 2].map((idx) => (
+                                    <span
+                                      key={idx}
+                                      className="relative flex items-center justify-center w-2.5 h-2.5"
+                                    >
+                                      <span
+                                        style={{ animationDelay: `${idx * 0.24}s` }}
+                                        className="typing-bubble-ring absolute inset-0 rounded-full border border-purple-500/75 dark:border-purple-300/80"
+                                      />
+                                      <span
+                                        style={{ animationDelay: `${idx * 0.24}s` }}
+                                        className="typing-bubble-dot w-2.5 h-2.5 rounded-full bg-purple-600 dark:bg-purple-300"
+                                      />
+                                    </span>
+                                  ))}
+                                </div>
+                                </div>
+                              </motion.div>
+                            );
+                          })}
+
+                          <div ref={messagesEndRef} className="h-4" />
+                        </div>
+                      )}
+                    </main>
+
+                    {/* Bottom-Right Floating @ Reply Counter + Circle-Free Animated Scroll-to-Bottom Arrow */}
+                    {(unreadReplyIds.length > 0 || isScrolledUp) && (
+                      <div className="pointer-events-none absolute bottom-3 right-4 sm:right-6 z-20 flex flex-col items-center gap-2.5">
+                        {unreadReplyIds.length > 0 && (
+                          <motion.button
+                            type="button"
+                            initial={{ opacity: 0, scale: 0.85 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.85 }}
+                            onClick={handleJumpToNextReply}
+                            aria-label={`Jump to unread reply (${unreadReplyIds.length} remaining)`}
+                            title={`Jump to next reply (${unreadReplyIds.length})`}
+                            className="pointer-events-auto relative w-11 h-11 rounded-full border border-purple-400/45 dark:border-purple-300/30 bg-[#EAE2FB] dark:bg-[#34225B] text-[#210F3F] dark:text-white shadow-lg hover:bg-purple-300/70 dark:hover:bg-[#432C75] flex items-center justify-center transition-colors cursor-pointer"
+                          >
+                            <AtSign className="w-5 h-5" />
+                            <span className="absolute -top-2 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-purple-600 dark:bg-purple-400 text-white dark:text-[#190F30] text-[11px] font-bold tabular-nums flex items-center justify-center shadow-sm">
+                              {unreadReplyIds.length}
+                            </span>
+                          </motion.button>
+                        )}
+
+                        {isScrolledUp && (
+                          <motion.button
+                            type="button"
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: 6 }}
+                            onClick={() =>
+                              messagesEndRef.current?.scrollIntoView({
+                                behavior: 'smooth',
+                                block: 'end',
+                              })
+                            }
+                            aria-label="Scroll to latest messages"
+                            title="Scroll to bottom"
+                            className="pointer-events-auto p-1.5 text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white transition-colors cursor-pointer drop-shadow-[0_2px_8px_rgba(124,58,237,0.45)]"
+                          >
+                            <motion.div
+                              animate={{ y: [0, 5, 0] }}
+                              transition={{
+                                duration: 1.35,
+                                repeat: Infinity,
+                                ease: 'easeInOut',
+                              }}
+                            >
+                              <ArrowDown className="w-6 h-6 stroke-[2.4]" />
+                            </motion.div>
+                          </motion.button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <AnimatePresence>
+                    {infoNotice && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 8 }}
+                        transition={{ duration: 0.2 }}
+                        role="status"
+                        className="relative z-20 w-full max-w-4xl mx-auto px-4 sm:px-6 pb-2"
+                      >
+                        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-purple-400/40 dark:border-purple-300/25 bg-[#EAE2FB] dark:bg-[#312056] text-[#210F3F] dark:text-purple-100 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Phone className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 shrink-0" />
+                            <span className="truncate">{infoNotice}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setInfoNotice(null)}
+                            aria-label="Dismiss notice"
+                            className="p-1 rounded-lg hover:bg-purple-400/20 transition-colors cursor-pointer shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  <AnimatePresence>
+                    {moderationNotice && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 8 }}
+                        transition={{ duration: 0.2 }}
+                        role="alert"
+                        className="relative z-20 w-full max-w-4xl mx-auto px-4 sm:px-6 pb-2"
+                      >
+                        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-red-500/40 bg-red-500/15 text-red-800 dark:text-red-200 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <BeepBoopIcon
+                              size={18}
+                              variant="plain"
+                              className="text-red-700 dark:text-red-200"
+                            />
+                            <span className="inline-flex items-center gap-1 font-semibold shrink-0">
+                              <span>BeepBoop</span>
+                              <VerifiedBadge size={13} />
+                            </span>
+                            <span aria-hidden="true" className="opacity-60">
+                              ·
+                            </span>
+                            <span className="truncate">{moderationNotice}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setModerationNotice(null)}
+                            aria-label="Dismiss moderation alert"
+                            className="p-1 rounded-lg hover:bg-red-500/20 transition-colors cursor-pointer shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  {/* Chatting Box */}
+                  <Composer
+                    input={input}
+                    onInputChange={handleInputChange}
+                    attachments={attachments}
+                    onAddAttachments={handleAddAttachments}
+                    onRemoveAttachment={(id) =>
+                      setAttachments((prev) => prev.filter((a) => a.id !== id))
+                    }
+                    replyingTo={replyingTo}
+                    onCancelReply={() => setReplyingTo(null)}
+                    isModerating={isModerating}
+                    isRecordingVoice={isRecordingVoice}
+                    voiceDurationSec={voiceDurationSec}
+                    onStartVoiceRecording={startVoiceRecording}
+                    onStopAndSendVoiceRecording={stopAndSendVoiceRecording}
+                    onCancelVoiceRecording={cancelVoiceRecording}
+                    inCall={voiceCall.inCall}
+                    callActive={callParticipants.length > 0}
+                    isConnectingCall={voiceCall.isConnecting}
+                    isMuted={isCurrentlyMuted}
+                    mutedUntil={memberProfile.mutedUntil ?? null}
+                    muteLabel={memberProfile.muteLabel ?? null}
+                    muteReason={memberProfile.muteReason ?? null}
+                    onCallClick={handleStartOrOpenCall}
+                    onSend={sendMessage}
+                    onPreviewDocument={(att) => setPreviewAttachment(att)}
+                    onPreviewMedia={(att) => setPreviewMedia(att)}
+                    canUseBot={canUseBot}
+                    botMode={canUseBot && botMode}
+                    onToggleBotMode={() =>
+                      setBotMode((prev) => {
+                        const next = !prev;
+                        if (next && isRecordingVoice) {
+                          cancelVoiceRecording();
+                        }
+                        return next;
+                      })
+                    }
+                  />
+                </>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Dedicated Document Previewer Modal */}
+        <DocumentPreviewModal
+          attachment={previewAttachment}
+          onClose={() => setPreviewAttachment(null)}
+        />
+
+        {/* Fullscreen Zoomable Media Previewer Modal */}
+        <MediaPreviewModal
+          attachment={previewMedia}
+          onClose={() => setPreviewMedia(null)}
+        />
+
+        {/* Edit Profile Modal */}
+        {editingProfile && (
+          <CommunityEntryGate
+            initialProfile={memberProfile}
+            isModal={true}
+            onMemberUpdated={(updatedMember) => {
+              setMemberProfile(updatedMember);
+              setMembers((prev) =>
+                prev.map((m) => (m.id === updatedMember.id ? updatedMember : m))
+              );
+            }}
+            onProfileUpdated={(updatedMember) => {
+              setMemberProfile(updatedMember);
+              setMembers((prev) =>
+                prev.map((m) => (m.id === updatedMember.id ? updatedMember : m))
+              );
+              setEditingProfile(false);
+            }}
+            onCancel={() => setEditingProfile(false)}
+          />
+        )}
+
+        {/* Notifications Modal */}
+        <NotificationsModal
+          isOpen={notificationsOpen}
+          notifications={notifications}
+          onClose={() => setNotificationsOpen(false)}
+          onMarkDone={(id) => void handleMarkNotificationDone(id)}
+          onRemoveNotification={(id) => void handleRemoveNotification(id)}
+          onNotificationClick={handleNotificationClick}
+        />
+
+        {/* Member Moderation & Role Controls Modal */}
+        <MemberActionModal
+          targetMember={activeTargetMember}
+          viewerProfile={memberProfile}
+          onClose={() => setSelectedMemberForAction(null)}
+          onAction={handleMemberAction}
+        />
+      </div>
+    </div>
+  );
+
+  return (
+    <ScreenshotPrivacyShield
+      enabled={Boolean(memberProfile) && activeView === 'chat'}
+    >
+      {appContent}
+    </ScreenshotPrivacyShield>
+  );
+}

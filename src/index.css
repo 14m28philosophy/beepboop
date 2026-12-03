@@ -1,0 +1,310 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  :root {
+    --surface-canvas: #DDD0F4;
+    --surface-elevated: #E8DFFA;
+    --surface-subtle: #D2C2F0;
+    --border-hairline: rgba(91, 33, 182, 0.22);
+    --text-primary: #210F3F;
+    --text-secondary: #442874;
+    --text-muted: #5F4293;
+    --accent-daily: #6D28D9;
+    --accent-gmc: #7C3AED;
+  }
+
+  .dark {
+    --surface-canvas: #1E1336;
+    --surface-elevated: #281A46;
+    --surface-subtle: #332258;
+    --border-hairline: rgba(196, 181, 253, 0.18);
+    --text-primary: #F5EEFF;
+    --text-secondary: #D9CBFA;
+    --text-muted: #B29CE6;
+    --accent-daily: #A78BFA;
+    --accent-gmc: #8B5CF6;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* Custom subtle lavender scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(139, 92, 246, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(139, 92, 246, 0.45);
+}
+
+/* Bespoke seamless lavender chat wallpaper fallback & subtle texture overlay */
+.chat-pattern-backdrop {
+  background-color: #ddd0f4;
+  background-image: linear-gradient(180deg, #e7defb 0%, #ddd0f4 52%, #d3c2ef 100%);
+}
+
+.dark .chat-pattern-backdrop {
+  background-color: #1e1336;
+  background-image: linear-gradient(180deg, #22153d 0%, #1e1336 52%, #170d2c 100%);
+}
+
+.chat-backdrop-texture {
+  background-image:
+    radial-gradient(circle at 18% 12%, rgba(255, 255, 255, 0.34) 0%, transparent 48%),
+    radial-gradient(circle at 82% 82%, rgba(124, 58, 237, 0.12) 0%, transparent 54%),
+    radial-gradient(rgba(91, 33, 182, 0.08) 0.75px, transparent 0.75px);
+  background-size: 100% 100%, 100% 100%, 24px 24px;
+}
+
+.dark .chat-backdrop-texture {
+  background-image:
+    radial-gradient(circle at 18% 12%, rgba(167, 139, 250, 0.12) 0%, transparent 48%),
+    radial-gradient(circle at 82% 82%, rgba(109, 40, 217, 0.16) 0%, transparent 54%),
+    radial-gradient(rgba(221, 214, 254, 0.06) 0.75px, transparent 0.75px);
+  background-size: 100% 100%, 100% 100%, 24px 24px;
+}
+
+/* Luxury GMC gold shimmer animation (compositor-safe transform/opacity) */
+@keyframes gmc-sweep {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.6;
+  }
+  100% {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+
+.gmc-shimmer-line {
+  animation: gmc-sweep 3.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* Markdown prose refinements */
+.prose-gama {
+  line-height: 1.68;
+  font-size: 0.95rem;
+}
+
+.prose-gama p {
+  margin-top: 0.65em;
+  margin-bottom: 0.65em;
+}
+
+.prose-gama p:first-child {
+  margin-top: 0;
+}
+
+.prose-gama p:last-child {
+  margin-bottom: 0;
+}
+
+.prose-gama h1,
+.prose-gama h2,
+.prose-gama h3 {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-top: 1.25em;
+  margin-bottom: 0.5em;
+}
+
+.prose-gama h1 {
+  font-size: 1.35rem;
+}
+
+.prose-gama h2 {
+  font-size: 1.15rem;
+}
+
+.prose-gama h3 {
+  font-size: 1.02rem;
+}
+
+.prose-gama ul,
+.prose-gama ol {
+  margin-top: 0.5em;
+  margin-bottom: 0.75em;
+  padding-left: 1.35em;
+}
+
+.prose-gama ul {
+  list-style-type: disc;
+}
+
+.prose-gama ol {
+  list-style-type: decimal;
+}
+
+.prose-gama li {
+  margin-top: 0.28em;
+  margin-bottom: 0.28em;
+}
+
+.prose-gama table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 1em;
+  margin-bottom: 1em;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.prose-gama th,
+.prose-gama td {
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  text-align: left;
+}
+
+.prose-gama th {
+  font-weight: 600;
+}
+
+.prose-gama blockquote {
+  padding: 0.5rem 1rem;
+  margin: 0.75rem 0;
+  border-radius: 0.5rem;
+  background: rgba(148, 163, 184, 0.08);
+  font-style: italic;
+}
+
+@keyframes reply-sparkle-sweep {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateX(120%) skewX(-18deg);
+    opacity: 0.35;
+  }
+  75% {
+    transform: translateX(-40%) skewX(-18deg);
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateX(130%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes reply-soft-flush {
+  0% {
+    box-shadow: 0 0 0 0 rgba(168, 85, 247, 0);
+  }
+  18% {
+    box-shadow: 0 0 0 2px rgba(192, 132, 252, 0.55), 0 0 22px 2px rgba(168, 85, 247, 0.28);
+  }
+  42% {
+    box-shadow: 0 0 0 1px rgba(216, 180, 254, 0.35), 0 0 12px 1px rgba(168, 85, 247, 0.14);
+  }
+  68% {
+    box-shadow: 0 0 0 2px rgba(192, 132, 252, 0.5), 0 0 24px 2px rgba(168, 85, 247, 0.26);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(168, 85, 247, 0);
+  }
+}
+
+.reply-bubble-glitter {
+  animation: reply-soft-flush 3s ease-in-out forwards;
+}
+
+.reply-bubble-glitter-sweep {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(216, 180, 254, 0.16) 35%,
+    rgba(243, 232, 255, 0.36) 50%,
+    rgba(216, 180, 254, 0.16) 65%,
+    transparent 100%
+  );
+  animation: reply-sparkle-sweep 3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes typing-bubble-pop {
+  0%, 100% {
+    transform: translateY(0) scale(0.68);
+    opacity: 0.45;
+  }
+  28% {
+    transform: translateY(-4px) scale(1.22);
+    opacity: 1;
+  }
+  44% {
+    transform: translateY(-2px) scale(0.5);
+    opacity: 0.25;
+  }
+  60% {
+    transform: translateY(0) scale(0.75);
+    opacity: 0.55;
+  }
+}
+
+@keyframes typing-bubble-ring {
+  0%, 20% {
+    transform: scale(0.7);
+    opacity: 0;
+  }
+  30% {
+    transform: scale(1.1);
+    opacity: 0.7;
+  }
+  52%, 100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+.typing-bubble-dot {
+  animation: typing-bubble-pop 1.35s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.typing-bubble-ring {
+  animation: typing-bubble-ring 1.35s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gmc-shimmer-line,
+  .reply-bubble-glitter,
+  .reply-bubble-glitter-sweep,
+  .typing-bubble-dot,
+  .typing-bubble-ring {
+    animation: none;
+  }
+}
+
+@media print {
+  body {
+    display: none !important;
+  }
+}

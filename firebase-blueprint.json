@@ -1,0 +1,501 @@
+{
+  "entities": {
+    "CommunityMeta": {
+      "title": "CommunityMeta",
+      "description": "Singleton metadata indicating whether the BeepBoop community has been initialized and identifying the Community Founder.",
+      "type": "object",
+      "properties": {
+        "initialized": {
+          "type": "boolean",
+          "description": "True once the Founder creates the community."
+        },
+        "founderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the Community Founder."
+        },
+        "founderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 50,
+          "description": "Display name of the Community Founder."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the community was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when metadata was last updated."
+        }
+      },
+      "required": ["initialized", "founderUid", "founderName", "createdAt", "updatedAt"]
+    },
+    "CommunityInvite": {
+      "title": "CommunityInvite",
+      "description": "Active group invite code readable only by the Founder and verified community members.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Uppercase alphanumeric Community Code."
+        },
+        "codeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$",
+          "description": "SHA-256 hex digest of the Community Code."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the Founder who created or rotated the code."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": ["code", "codeHash", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "CommunityCodeEntry": {
+      "title": "CommunityCodeEntry",
+      "description": "Hash-indexed code entry enabling exact-match validation without exposing codes to unverified users.",
+      "type": "object",
+      "properties": {
+        "codeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$",
+          "description": "SHA-256 hex digest matching document ID."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this code is currently valid for new member entry."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the Founder who created the code."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["codeHash", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MemberProfileDoc": {
+      "title": "MemberProfileDoc",
+      "description": "Public community directory profile for a verified Google-authenticated user (PII isolated in private subcollection).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the member."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 50,
+          "description": "Member display name."
+        },
+        "roleTitle": {
+          "type": "string",
+          "enum": ["Community Founder", "Community Admin", "Member"],
+          "description": "Derived community role title."
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Short member bio."
+        },
+        "avatarColor": {
+          "type": "string",
+          "enum": ["purple"],
+          "description": "Avatar theme color."
+        },
+        "isFounder": {
+          "type": "boolean",
+          "description": "True only for the initial Community Founder."
+        },
+        "isAdmin": {
+          "type": "boolean",
+          "description": "True if promoted to Community Admin by the Founder."
+        },
+        "verified": {
+          "type": "boolean",
+          "description": "True if verified by Founder/Admin or is Founder."
+        },
+        "inviteCodeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$",
+          "description": "SHA-256 hash of the invite code used to join or created by Founder."
+        },
+        "nameChangePending": {
+          "type": "boolean",
+          "description": "Whether a name change approval request is pending."
+        },
+        "nameChangeApproved": {
+          "type": "boolean",
+          "description": "Whether a one-time name edit is currently unlocked."
+        },
+        "isMuted": {
+          "type": "boolean",
+          "description": "Whether the member is muted in chat and calls."
+        },
+        "mutedUntil": {
+          "type": "integer",
+          "description": "Epoch milliseconds until mute expires, or 0 when unmuted/indefinite."
+        },
+        "muteIsTimed": {
+          "type": "boolean",
+          "description": "True if mutedUntil represents an expiration timestamp."
+        },
+        "muteLabel": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Human-readable mute duration label."
+        },
+        "muteReason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Reason for active mute."
+        },
+        "mutedBySystem": {
+          "type": "boolean",
+          "description": "True if muted automatically by audio/text moderation."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the member joined."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile update."
+        }
+      },
+      "required": [
+        "id",
+        "fullName",
+        "roleTitle",
+        "bio",
+        "avatarColor",
+        "isFounder",
+        "isAdmin",
+        "verified",
+        "inviteCodeHash",
+        "nameChangePending",
+        "nameChangeApproved",
+        "isMuted",
+        "mutedUntil",
+        "muteIsTimed",
+        "muteLabel",
+        "muteReason",
+        "mutedBySystem",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "MemberPrivateInfo": {
+      "title": "MemberPrivateInfo",
+      "description": "Isolated PII document storing the member's verified Google email.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "AppNotificationDoc": {
+      "title": "AppNotificationDoc",
+      "description": "Per-member notification item for calls, moderation alerts, and name-request outcomes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["call", "abuse_warning", "name_approved", "name_rejected", "account_update"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "memberId", "type", "title", "message", "read", "createdAt", "updatedAt"]
+    },
+    "ChatMessageDoc": {
+      "title": "ChatMessageDoc",
+      "description": "Group chat message, assistant response, or call log entry persisted in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 4000
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "senderRoleTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "senderAvatarColor": {
+          "type": "string",
+          "enum": ["purple"]
+        },
+        "senderVerified": {
+          "type": "boolean"
+        },
+        "attachments": {
+          "type": "array",
+          "description": "Bounded list (max 6) of message attachments."
+        },
+        "replyTo": {
+          "type": "object",
+          "description": "Optional reply reference metadata."
+        },
+        "callLog": {
+          "type": "object",
+          "description": "Optional call lifecycle log metadata."
+        },
+        "chart": {
+          "type": "object",
+          "description": "Optional MrBot chart data."
+        },
+        "editedAtMs": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "content",
+        "senderId",
+        "senderName",
+        "senderRoleTitle",
+        "senderAvatarColor",
+        "senderVerified",
+        "attachments",
+        "editedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NameChangeRequestDoc": {
+      "title": "NameChangeRequestDoc",
+      "description": "Member request to unlock one-time display name editing, resolved by the Founder.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "currentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 50
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"]
+        },
+        "resolvedAtMs": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "memberId", "currentName", "status", "resolvedAtMs", "createdAt", "updatedAt"]
+    },
+    "BannedUserDoc": {
+      "title": "BannedUserDoc",
+      "description": "Permanent ban record preventing a banned Google account from rejoining.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bannedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "bannedBy", "reason", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/community/meta": {
+      "schema": { "$ref": "#/entities/CommunityMeta" },
+      "description": "Singleton community initialization & Founder identity metadata."
+    },
+    "/community/invite": {
+      "schema": { "$ref": "#/entities/CommunityInvite" },
+      "description": "Active Community Code accessible only to Founder and verified members."
+    },
+    "/communityCodes/{codeHash}": {
+      "schema": { "$ref": "#/entities/CommunityCodeEntry" },
+      "description": "SHA-256 hash-keyed invite verification document."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/MemberProfileDoc" },
+      "description": "Community member profile documents."
+    },
+    "/members/{memberId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/MemberPrivateInfo" },
+      "description": "PII-isolated private account info (email)."
+    },
+    "/members/{memberId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotificationDoc" },
+      "description": "Member-scoped notifications."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageDoc" },
+      "description": "Real-time community chat messages."
+    },
+    "/nameRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/NameChangeRequestDoc" },
+      "description": "Pending and resolved member name-change approval requests."
+    },
+    "/bannedUsers/{uid}": {
+      "schema": { "$ref": "#/entities/BannedUserDoc" },
+      "description": "Permanent ban registry."
+    }
+  }
+}

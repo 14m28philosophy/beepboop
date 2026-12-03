@@ -1,0 +1,10 @@
+{
+  "name": "BeepBoop",
+  "description": "A luxury multi-function AI assistant for daily life productivity with an unlocked GMC (Gama Master Chat) workspace powered by OpenRouter and Gemini.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

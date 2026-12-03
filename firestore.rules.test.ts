@@ -1,0 +1,123 @@
+/**
+ * Phase 0 Payload-First Security Test Suite ("Dirty Dozen")
+ * Verifies every adversarial payload against BeepBoop's Firestore security invariants.
+ * Designed for @firebase/rules-unit-testing against Firestore Emulator.
+ */
+export const DIRTY_DOZEN_PAYLOADS = [
+  {
+    name: '1. Unauthenticated read of invite code',
+    auth: null,
+    operation: 'get',
+    path: '/community/invite',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '2. Unverified Google email signup attempt',
+    auth: { uid: 'user_unverified', token: { email_verified: false } },
+    operation: 'create',
+    path: '/members/user_unverified',
+    payload: { id: 'user_unverified', fullName: 'Spoof User', roleTitle: 'Member' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '3. Self-assigned Founder escalation after meta exists',
+    auth: { uid: 'attacker_uid', token: { email_verified: true } },
+    operation: 'create',
+    path: '/members/attacker_uid',
+    payload: {
+      id: 'attacker_uid',
+      fullName: 'Fake Founder',
+      roleTitle: 'Community Founder',
+      isFounder: true,
+      isAdmin: false,
+      verified: true,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '4. Member self-promotion to Admin/Verified on update',
+    auth: { uid: 'member_uid', token: { email_verified: true } },
+    operation: 'update',
+    path: '/members/member_uid',
+    payload: { isAdmin: true, verified: true, roleTitle: 'Community Admin' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '5. Joining with invalid or deactivated Community Code hash',
+    auth: { uid: 'new_uid', token: { email_verified: true } },
+    operation: 'create',
+    path: '/members/new_uid',
+    payload: {
+      id: 'new_uid',
+      fullName: 'Code Bypass',
+      roleTitle: 'Member',
+      inviteCodeHash: '0'.repeat(64),
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '6. Shadow ghost field injection on member creation',
+    auth: { uid: 'ghost_uid', token: { email_verified: true } },
+    operation: 'create',
+    path: '/members/ghost_uid',
+    payload: { id: 'ghost_uid', fullName: 'Ghost', shadowRole: 'superadmin' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '7. Unverified member attempting to read /community/invite or list /communityCodes',
+    auth: { uid: 'unverified_member_uid', token: { email_verified: true } },
+    operation: 'get',
+    path: '/community/invite',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '8. Cross-user PII read on /members/{otherUid}/private/info',
+    auth: { uid: 'member_a', token: { email_verified: true } },
+    operation: 'get',
+    path: '/members/member_b/private/info',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '9. Spoofed senderId or senderVerified badge on message creation',
+    auth: { uid: 'unverified_member_uid', token: { email_verified: true } },
+    operation: 'create',
+    path: '/messages/msg_spoof',
+    payload: {
+      id: 'msg_spoof',
+      role: 'user',
+      content: 'Spoofed verified message',
+      senderId: 'founder_uid',
+      senderVerified: true,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '10. Muted member attempting to post in /messages',
+    auth: { uid: 'muted_member_uid', token: { email_verified: true } },
+    operation: 'create',
+    path: '/messages/msg_muted',
+    payload: {
+      id: 'msg_muted',
+      role: 'user',
+      content: 'Bypassing mute',
+      senderId: 'muted_member_uid',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '11. Locked name change bypass without Founder approval',
+    auth: { uid: 'member_uid', token: { email_verified: true } },
+    operation: 'update',
+    path: '/members/member_uid',
+    payload: { fullName: 'Unauthorized Rename' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '12. Terminal nameRequest tamper & forged timestamp',
+    auth: { uid: 'member_uid', token: { email_verified: true } },
+    operation: 'update',
+    path: '/nameRequests/req_1',
+    payload: { status: 'accepted', updatedAt: new Date(0) },
+    expected: 'PERMISSION_DENIED',
+  },
+] as const;
