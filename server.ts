@@ -554,60 +554,77 @@ async function parseMuteDurationWithAI(rawText: string): Promise<{
 
 async function moderateCallAudioChunk(
   base64Data: string,
-  mimeType: string
-): Promise<{ isAbusive: boolean; transcript?: string; language?: string }> {
+  mimeType: string,
+  options?: {
+    checkFounderTarget?: boolean;
+    founderName?: string;
+  }
+): Promise<{
+  isAbusive: boolean;
+  targetedFounder?: boolean;
+  transcript?: string;
+  language?: string;
+}> {
   const geminiClient = getGeminiClient();
-  if (!geminiClient || !base64Data) {
+  const openRouterKey = getOpenRouterKey();
+  if (!base64Data) {
     return { isAbusive: false };
   }
 
   let transcript = '';
-  try {
-    const audioPart = {
-      inlineData: {
-        mimeType,
-        data: base64Data,
-      },
-    };
-    const transcribeRes = await geminiClient.models.generateContent({
-      model: 'gemini-3.5-transcribe',
-      contents: {
-        parts: [
-          audioPart,
-          {
-            text: 'Transcribe any spoken words verbatim in their original or Romanized form. If there is only background noise or silence, return an empty string.',
-          },
-        ],
-      },
-    });
-    transcript = (transcribeRes.text || '').trim();
-  } catch {
+  if (geminiClient) {
     try {
-      const fallbackRes = await geminiClient.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const audioPart = {
+        inlineData: {
+          mimeType,
+          data: base64Data,
+        },
+      };
+      const transcribeRes = await geminiClient.models.generateContent({
+        model: 'gemini-3.5-transcribe',
         contents: {
           parts: [
-            { inlineData: { mimeType, data: base64Data } },
+            audioPart,
             {
-              text: 'Return JSON {"isAbusive": boolean, "language": string} indicating whether this short speech clip contains profanity, swear words, slurs, or abusive language in any language (including Hindi/Hinglish/English). If silent or clean, return {"isAbusive": false, "language": ""}.',
+              text: 'Transcribe any spoken words verbatim in their original or Romanized form. If there is only background noise or silence, return an empty string.',
             },
           ],
         },
-        config: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
       });
-      const parsed = JSON.parse(fallbackRes.text?.trim() || '{}') as {
-        isAbusive?: boolean;
-        language?: string;
-      };
-      return {
-        isAbusive: Boolean(parsed.isAbusive),
-        language: parsed.language || undefined,
-      };
+      transcript = (transcribeRes.text || '').trim();
     } catch {
-      return { isAbusive: false };
+      try {
+        const fallbackPrompt = options?.checkFounderTarget
+          ? `Return JSON {"isAbusive": boolean, "targetedFounder": boolean, "language": string, "transcript": string} indicating whether this short speech clip contains profanity/swear words/insults AND whether it is specifically directed at the Community Founder ("${options.founderName || 'Founder'}" or "founder"). General swearing not directed at the Founder must set targetedFounder=false.`
+          : 'Return JSON {"isAbusive": boolean, "language": string, "transcript": string} indicating whether this short speech clip contains profanity, swear words, slurs, or abusive language in any language (including Hindi/Hinglish/English). If silent or clean, return {"isAbusive": false, "language": "", "transcript": ""}.';
+        const fallbackRes = await geminiClient.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: {
+            parts: [
+              { inlineData: { mimeType, data: base64Data } },
+              { text: fallbackPrompt },
+            ],
+          },
+          config: {
+            responseMimeType: 'application/json',
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        });
+        const parsed = JSON.parse(fallbackRes.text?.trim() || '{}') as {
+          isAbusive?: boolean;
+          targetedFounder?: boolean;
+          language?: string;
+          transcript?: string;
+        };
+        return {
+          isAbusive: Boolean(parsed.isAbusive),
+          targetedFounder: Boolean(parsed.targetedFounder),
+          transcript: parsed.transcript || undefined,
+          language: parsed.language || undefined,
+        };
+      } catch {
+        return { isAbusive: false };
+      }
     }
   }
 
@@ -616,11 +633,199 @@ async function moderateCallAudioChunk(
   }
 
   const modResult = await moderateTextContent(transcript);
+  if (!modResult.isAbusive) {
+    return { isAbusive: false, targetedFounder: false, transcript };
+  }
+
+  if (!options?.checkFounderTarget) {
+    return {
+      isAbusive: true,
+      transcript,
+      language: modResult.language,
+    };
+  }
+
+  const founderTargetPrompt = `You are a moderation analyzer. The transcript contains abusive language. Determine whether the speaker is abusing, cursing at, or insulting the Community Founder ("${options.founderName || 'Founder'}" or referring to "founder"/"owner"/"host"). Casual profanity not aimed at the Founder must return targetedFounder=false. Respond ONLY with JSON: {"targetedFounder": boolean}`;
+
+  if (openRouterKey) {
+    try {
+      const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${openRouterKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': process.env.APP_URL || 'http://localhost:3000',
+          'X-Title': 'BeepBoop Community Chat',
+        },
+        body: JSON.stringify({
+          model: process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini',
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: founderTargetPrompt },
+            { role: 'user', content: transcript },
+          ],
+        }),
+      });
+      if (upstream.ok) {
+        const data = (await upstream.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const content = data.choices?.[0]?.message?.content?.trim();
+        if (content) {
+          const parsed = JSON.parse(content) as { targetedFounder?: boolean };
+          return {
+            isAbusive: true,
+            targetedFounder: Boolean(parsed.targetedFounder),
+            transcript,
+            language: modResult.language,
+          };
+        }
+      }
+    } catch {
+      // Fall through to Gemini or name check
+    }
+  }
+
+  if (geminiClient) {
+    try {
+      const res = await geminiClient.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: transcript,
+        config: {
+          systemInstruction: founderTargetPrompt,
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+      const parsed = JSON.parse(res.text?.trim() || '{}') as { targetedFounder?: boolean };
+      return {
+        isAbusive: true,
+        targetedFounder: Boolean(parsed.targetedFounder),
+        transcript,
+        language: modResult.language,
+      };
+    } catch {
+      // Fall through to deterministic check
+    }
+  }
+
+  const lower = transcript.toLowerCase();
+  const fName = (options.founderName || '').trim().toLowerCase();
+  const targetedFallback =
+    /\bfounder\b/.test(lower) ||
+    (fName.length >= 2 && lower.includes(fName.split(/\s+/)[0]));
+
   return {
-    isAbusive: modResult.isAbusive,
+    isAbusive: true,
+    targetedFounder: targetedFallback,
     transcript,
     language: modResult.language,
   };
+}
+
+async function detectFounderVoiceUnmuteCommand(
+  base64Data: string,
+  mimeType: string,
+  mutedMembers: Array<{ id: string; fullName: string }>
+): Promise<{ targetId?: string; targetName?: string; transcript?: string }> {
+  if (!base64Data || mutedMembers.length === 0) return {};
+  const geminiClient = getGeminiClient();
+  const openRouterKey = getOpenRouterKey();
+  if (!geminiClient) return {};
+
+  let transcript = '';
+  try {
+    const res = await geminiClient.models.generateContent({
+      model: 'gemini-3.5-transcribe',
+      contents: {
+        parts: [
+          { inlineData: { mimeType, data: base64Data } },
+          {
+            text: 'Transcribe spoken words verbatim (English, Hindi, Hinglish). Return empty string if silent.',
+          },
+        ],
+      },
+    });
+    transcript = (res.text || '').trim();
+  } catch {
+    return {};
+  }
+
+  if (!transcript) return {};
+
+  const lower = transcript.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const mentionsUnmute =
+    /\b(unmute|un\s*mute|mute\s*hata|mute\s*khol|bolne\s*de)\b/i.test(lower);
+  const mentionsBotOrPerson =
+    /\b(mr\s*bot|mister\s*bot|bot|person|member|isko)\b/i.test(lower);
+
+  if (!mentionsUnmute) return { transcript };
+
+  // Deterministic direct name match first
+  if (mentionsBotOrPerson || mentionsUnmute) {
+    for (const candidate of mutedMembers) {
+      const cleanName = candidate.fullName
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const firstToken = cleanName.split(' ')[0];
+      if (
+        (cleanName.length >= 2 && lower.includes(cleanName)) ||
+        (firstToken.length >= 3 && new RegExp(`\\b${firstToken}\\b`, 'i').test(lower))
+      ) {
+        return {
+          targetId: candidate.id,
+          targetName: candidate.fullName,
+          transcript,
+        };
+      }
+    }
+  }
+
+  // AI fuzzy matching for spoken Romanized / accented names
+  const matchPrompt = `The Community Founder spoke during a voice call. Determine if they asked @MrBot to unmute one of the currently muted members.
+Muted members list: ${JSON.stringify(mutedMembers)}
+Respond ONLY with valid JSON: {"matchedMemberId": string | null}`;
+
+  if (openRouterKey) {
+    try {
+      const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${openRouterKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': process.env.APP_URL || 'http://localhost:3000',
+          'X-Title': 'BeepBoop Community Chat',
+        },
+        body: JSON.stringify({
+          model: process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini',
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: matchPrompt },
+            { role: 'user', content: transcript },
+          ],
+        }),
+      });
+      if (upstream.ok) {
+        const data = (await upstream.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const content = data.choices?.[0]?.message?.content?.trim();
+        if (content) {
+          const parsed = JSON.parse(content) as { matchedMemberId?: string | null };
+          const found = mutedMembers.find((m) => m.id === parsed.matchedMemberId);
+          if (found) {
+            return { targetId: found.id, targetName: found.fullName, transcript };
+          }
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  return { transcript };
 }
 
 export interface MemberChatStat {
@@ -664,6 +869,23 @@ export interface MrBotReplyTarget {
   snippet: string;
 }
 
+export interface CallLogHistoryEntry {
+  id: string;
+  senderId?: string;
+  event: 'started' | 'ended';
+  actorName: string;
+  time: string;
+  durationSec?: number;
+  participantCount?: number;
+}
+
+export interface PinnedMessageSummary {
+  id: string;
+  senderName: string;
+  snippet: string;
+  pinnedByName?: string;
+}
+
 export interface CommunityAnalyticsSnapshot {
   generatedAt: string;
   appOverview: {
@@ -681,11 +903,14 @@ export interface CommunityAnalyticsSnapshot {
     callDurationSec: number;
     callParticipantNames: string[];
     pendingNameRequestsCount: number;
+    pinnedMessagesCount?: number;
     appStructureAndFeatures: string[];
   };
   memberStats: MemberChatStat[];
   dailyMessageCounts: Array<{ date: string; messageCount: number }>;
   recentConversation: RecentConversationEntry[];
+  callLogHistory?: CallLogHistoryEntry[];
+  pinnedMessagesSummary?: PinnedMessageSummary[];
 }
 
 function redactSensitiveBotOutput(raw: string): string {
@@ -765,6 +990,24 @@ function buildDeterministicMrBotFallback(
           detail: `${m.wordCount} words${m.voiceNoteCount > 0 ? ` · ${m.voiceNoteCount} voice` : ''}${m.mediaCount > 0 ? ` · ${m.mediaCount} media` : ''}`,
         })),
       },
+    };
+  }
+
+  if (/(who\s*started|call|joined|kisne\s*call|call\s*me|kaun)/i.test(lower)) {
+    const recentCalls = (snapshot.callLogHistory || []).slice(-5);
+    const callLines = recentCalls.map((c) =>
+      c.event === 'started'
+        ? `${c.actorName} started a call at ${c.time}`
+        : `${c.actorName} ended call (${c.durationSec || 0}s, ${c.participantCount || 1} joined) at ${c.time}`
+    );
+    const liveInfo = snapshot.appOverview.callActive
+      ? `Right now an audio call is LIVE with: ${snapshot.appOverview.callParticipantNames.join(', ')}.`
+      : 'There is no active audio call right now.';
+    return {
+      reply:
+        callLines.length > 0
+          ? `${liveInfo}\nRecent call history:\n${callLines.join('\n')}`
+          : liveInfo,
     };
   }
 
@@ -867,7 +1110,7 @@ const VALID_MRBOT_MEMBER_ACTIONS = new Set<MrBotMemberActionKind>([
 const deleteMessagesTool: FunctionDeclaration = {
   name: 'delete_messages',
   description:
-    'Delete one or more chat messages from the community chat using their exact `id` from `recentConversation` or `replyTarget`. STRICT PROTECTION: NEVER pass IDs of messages where `senderIsFounder` is true.',
+    'Delete one or more chat or call-log messages using their exact `id` from `recentConversation`, `callLogHistory`, or `replyTarget`. STRICT RULES: NEVER pass IDs of Founder user messages (`senderIsFounder === true`); call-log/system messages (`callLogHistory` / `__system__`) are allowed ONLY when `requester.isFounder === true`; BeepBoop safety guard messages (`__guard__`) are allowed ONLY when `requester.isFounder || requester.isAdmin`; `@MrBot` messages (`__mrbot__`) require Founder or Verified status.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -875,7 +1118,7 @@ const deleteMessagesTool: FunctionDeclaration = {
         type: Type.ARRAY,
         items: { type: Type.STRING },
         description:
-          'Exact message `id` strings to delete (from `recentConversation` or `replyTarget.id`). Up to 25 per call.',
+          'Exact message `id` strings to delete (from `recentConversation`, `callLogHistory`, or `replyTarget.id`). Up to 100 per call.',
       },
       reason: {
         type: Type.STRING,
@@ -1004,7 +1247,13 @@ async function executeMrBotToolCall(
 
     const msgMap = new Map<
       string,
-      { id: string; senderId: string; senderName: string; senderIsFounder: boolean }
+      {
+        id: string;
+        senderId: string;
+        senderName: string;
+        senderIsFounder: boolean;
+        isCallLog: boolean;
+      }
     >();
     for (const m of ctx.snapshot.recentConversation) {
       if (m.id) {
@@ -1013,6 +1262,18 @@ async function executeMrBotToolCall(
           senderId: m.senderId,
           senderName: m.senderName,
           senderIsFounder: Boolean(m.senderIsFounder),
+          isCallLog: false,
+        });
+      }
+    }
+    for (const c of ctx.snapshot.callLogHistory || []) {
+      if (c.id) {
+        msgMap.set(c.id, {
+          id: c.id,
+          senderId: c.senderId || '__system__',
+          senderName: 'BeepBoop',
+          senderIsFounder: false,
+          isCallLog: true,
         });
       }
     }
@@ -1022,15 +1283,26 @@ async function executeMrBotToolCall(
         senderId: ctx.replyTarget.senderId,
         senderName: ctx.replyTarget.senderName,
         senderIsFounder: Boolean(ctx.replyTarget.senderIsFounder),
+        isCallLog: ctx.replyTarget.senderId === '__system__',
       });
     }
 
     const allowedIds: string[] = [];
     const seen = new Set<string>();
     let blockedFounderCount = 0;
+    let blockedCallLogCount = 0;
+    let blockedGuardCount = 0;
+    let blockedBotCount = 0;
     let missingCount = 0;
 
-    for (const raw of rawIds.slice(0, 25)) {
+    const requesterIsVerified = Boolean(
+      ctx.requester.isFounder || ctx.requester.isAdmin || ctx.requester.verified
+    );
+    const requesterIsAdminOrFounder = Boolean(
+      ctx.requester.isFounder || ctx.requester.isAdmin
+    );
+
+    for (const raw of rawIds.slice(0, 100)) {
       const msgId = typeof raw === 'string' ? raw.trim() : '';
       if (!msgId || seen.has(msgId)) continue;
       seen.add(msgId);
@@ -1046,6 +1318,23 @@ async function executeMrBotToolCall(
         continue;
       }
 
+      if (entry.isCallLog || entry.senderId === '__system__') {
+        if (!ctx.requester.isFounder) {
+          blockedCallLogCount += 1;
+          continue;
+        }
+      } else if (entry.senderId === '__guard__') {
+        if (!requesterIsAdminOrFounder) {
+          blockedGuardCount += 1;
+          continue;
+        }
+      } else if (entry.senderId === '__mrbot__') {
+        if (!requesterIsVerified) {
+          blockedBotCount += 1;
+          continue;
+        }
+      }
+
       allowedIds.push(msgId);
     }
 
@@ -1057,17 +1346,37 @@ async function executeMrBotToolCall(
       });
     }
 
+    const errorMessages: string[] = [];
+    if (blockedFounderCount > 0) {
+      errorMessages.push(
+        'FOUNDER_PROTECTED: Community Founder messages cannot be deleted or tampered with by anyone, including @MrBot.'
+      );
+    }
+    if (blockedCallLogCount > 0) {
+      errorMessages.push(
+        'ONLY_FOUNDER_CALL_LOGS: Only the Community Founder can command @MrBot to delete group audio call log or system messages.'
+      );
+    }
+    if (blockedGuardCount > 0) {
+      errorMessages.push(
+        'ADMIN_OR_FOUNDER_ONLY: Official BeepBoop safety guard messages can only be deleted by Community Founders or Admins.'
+      );
+    }
+    if (blockedBotCount > 0) {
+      errorMessages.push(
+        'VERIFIED_OR_FOUNDER_ONLY: @MrBot messages can only be deleted by the Founder or Verified accounts.'
+      );
+    }
+
     return {
       ok: allowedIds.length > 0,
       deletedCount: allowedIds.length,
       blockedFounderMessagesCount: blockedFounderCount,
+      blockedCallLogMessagesCount: blockedCallLogCount,
+      blockedGuardMessagesCount: blockedGuardCount,
+      blockedBotMessagesCount: blockedBotCount,
       notFoundCount: missingCount,
-      ...(blockedFounderCount > 0
-        ? {
-            error:
-              'FOUNDER_PROTECTED: Community Founder messages cannot be deleted or tampered with by anyone, including @MrBot.',
-          }
-        : {}),
+      ...(errorMessages.length > 0 ? { error: errorMessages.join(' ') } : {}),
     };
   }
 
@@ -1216,6 +1525,203 @@ async function executeMrBotToolCall(
   return { ok: false, error: `Unknown tool "${name}".` };
 }
 
+const OPENROUTER_MRBOT_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'delete_messages',
+      description: deleteMessagesTool.description,
+      parameters: {
+        type: 'object',
+        properties: {
+          messageIds: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Exact message `id` strings to delete (from `recentConversation`, `callLogHistory`, or `replyTarget.id`). Up to 100 per call.',
+          },
+          reason: {
+            type: 'string',
+            description: 'Brief reason why these messages are being deleted.',
+          },
+        },
+        required: ['messageIds'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'moderate_member',
+      description: moderateMemberTool.description,
+      parameters: {
+        type: 'object',
+        properties: {
+          memberId: {
+            type: 'string',
+            description: 'Exact `id` of the target member from `memberStats`.',
+          },
+          action: {
+            type: 'string',
+            enum: [
+              'verify',
+              'unverify',
+              'make_admin',
+              'remove_admin',
+              'mute',
+              'unmute',
+              'remove',
+              'ban',
+            ],
+            description: 'Action to execute on the target member.',
+          },
+          durationText: {
+            type: 'string',
+            description:
+              'Optional duration for `mute`, e.g. "10 minutes", "1 hour", "2 days", or "until unmuted".',
+          },
+          reason: {
+            type: 'string',
+            description: 'Optional brief reason for the action.',
+          },
+        },
+        required: ['memberId', 'action'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_analytics_chart',
+      description: createAnalyticsChartTool.description,
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Short crisp title for the chart.' },
+          subtitle: { type: 'string', description: 'Optional short subtitle.' },
+          chartType: {
+            type: 'string',
+            enum: ['bar', 'donut', 'line'],
+            description: 'Chart type: `bar`, `donut`, or `line`.',
+          },
+          unitLabel: { type: 'string', description: 'Unit label such as "messages" or "words".' },
+          dataPoints: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string' },
+                value: { type: 'number' },
+                detail: { type: 'string' },
+              },
+              required: ['label', 'value'],
+            },
+          },
+        },
+        required: ['title', 'chartType', 'dataPoints'],
+      },
+    },
+  },
+];
+
+interface OpenRouterToolCall {
+  id?: string;
+  type?: string;
+  function?: {
+    name?: string;
+    arguments?: string;
+  };
+}
+
+interface OpenRouterMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string | null;
+  tool_calls?: OpenRouterToolCall[];
+  tool_call_id?: string;
+  name?: string;
+}
+
+async function runMrBotWithOpenRouter(
+  openRouterKey: string,
+  systemInstruction: string,
+  userPayload: string,
+  ctx: MrBotExecutionContext
+): Promise<string | null> {
+  const messages: OpenRouterMessage[] = [
+    { role: 'system', content: systemInstruction },
+    { role: 'user', content: userPayload },
+  ];
+
+  const model = process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini';
+
+  for (let round = 0; round < 4; round++) {
+    const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${openRouterKey}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': process.env.APP_URL || 'http://localhost:3000',
+        'X-Title': 'BeepBoop Community Chat',
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        tools: OPENROUTER_MRBOT_TOOLS,
+        tool_choice: 'auto',
+      }),
+    });
+
+    if (!upstream.ok) {
+      throw new Error(`OpenRouter request failed with status ${upstream.status}`);
+    }
+
+    const data = (await upstream.json()) as {
+      choices?: Array<{
+        message?: {
+          role?: string;
+          content?: string | null;
+          tool_calls?: OpenRouterToolCall[];
+        };
+      }>;
+    };
+
+    const assistantMsg = data.choices?.[0]?.message;
+    if (!assistantMsg) return null;
+
+    const toolCalls = assistantMsg.tool_calls;
+    if (!toolCalls || toolCalls.length === 0) {
+      return (assistantMsg.content || '').trim() || null;
+    }
+
+    messages.push({
+      role: 'assistant',
+      content: assistantMsg.content ?? null,
+      tool_calls: toolCalls,
+    });
+
+    for (const tc of toolCalls) {
+      const fnName = tc.function?.name || '';
+      let parsedArgs: Record<string, unknown> = {};
+      try {
+        if (tc.function?.arguments) {
+          parsedArgs = JSON.parse(tc.function.arguments) as Record<string, unknown>;
+        }
+      } catch {
+        parsedArgs = {};
+      }
+      const resultPayload = await executeMrBotToolCall(fnName, parsedArgs, ctx);
+      messages.push({
+        role: 'tool',
+        tool_call_id: tc.id || makeId(),
+        name: fnName,
+        content: JSON.stringify(resultPayload),
+      });
+    }
+  }
+
+  return null;
+}
+
 async function runMrBotCommand(
   queryText: string,
   requester: {
@@ -1230,52 +1736,62 @@ async function runMrBotCommand(
   audioClips: ParsedAudioClip[] = [],
   replyTarget?: MrBotReplyTarget
 ): Promise<{ reply: string; chart?: BotChartData; actions?: MrBotAction[] }> {
+  const openRouterKey = getOpenRouterKey();
   const geminiClient = getGeminiClient();
 
-  if (!geminiClient) {
+  if (!openRouterKey && !geminiClient) {
     if (audioClips.length > 0) {
       throw new Error(
-        'GEMINI_API_KEY is not configured on the server, so @MrBot cannot listen to voice messages.'
+        'Voice transcription requires an AI API key configured on the server.'
       );
     }
     return buildDeterministicMrBotFallback(queryText, snapshot);
   }
 
   const hasAudio = audioClips.length > 0;
-  const voiceTranscripts = hasAudio
-    ? await Promise.all(
-        audioClips.map(async (clip) => ({
-          name: clip.name,
-          durationSec: clip.durationSec,
-          transcript: await transcribeAudioClip(geminiClient, clip),
-        }))
-      )
-    : [];
+  const voiceTranscripts =
+    hasAudio && geminiClient
+      ? await Promise.all(
+          audioClips.map(async (clip) => ({
+            name: clip.name,
+            durationSec: clip.durationSec,
+            transcript: await transcribeAudioClip(geminiClient, clip),
+          }))
+        )
+      : [];
 
   const systemInstruction = `You are @MrBot, the verified-only AI companion and community co-moderator inside the "BeepBoop" group chat.
 
 PERSONALITY & CONVERSATION STYLE (VERY IMPORTANT):
-1. Talk like a real, warm, sharp, emotionally aware human friend in the group—NOT a stiff corporate bot or dry dashboard report.
+1. Answer EVERY question or message sent to @MrBot thoughtfully, accurately, and directly in a real, warm, sharp, emotionally aware human tone—NOT a stiff corporate bot or dry dashboard report.
 2. Mirror the user's exact language, script, and vibe naturally:
-   - If they talk in Roman Hinglish ("bhai kya scene hai", "ye wala msg uda de", "bata yaar"), reply in natural conversational Roman Hinglish.
+   - If they talk in Roman Hinglish ("bhai kya scene hai", "ye wala msg uda de", "bata yaar", "kisne call kiya tha"), reply in natural conversational Roman Hinglish.
    - If they talk in Hindi Devanagari, reply in natural Hindi.
    - If they talk in English, reply in natural casual/smart English.
-3. Have real conversations! If someone jokes, banters, vents, asks life/tech/coding advice, debates, or just chats casually with you, respond naturally with warmth, wit, empathy, and personality—just like a witty human teammate texting in chat. Keep messages punchy and easy to read (avoid robotic bullet-lists unless actually explaining steps).
+3. Have real conversations! Answer general knowledge, coding, advice, banter, AND community/call questions cleanly and helpfully. Keep messages punchy and easy to read.
 4. Never say robotic clichés like "As an AI language model", "How can I assist you today?", or dump raw JSON/markdown code fences in chat.
 
-LIVE COMMUNITY AWARENESS & FUNCTION TOOLS:
-5. You have live context of members (\`memberStats\`), recent chat (\`recentConversation\`), and the exact message the user swiped-to-reply to (\`replyTarget\`, if present), plus real function tools:
-   - \`delete_messages\`: Use this when a verified user asks you to delete specific message(s), spam, their own previous message, someone else's message, or the message they replied to (\`replyTarget\`). Always pass exact message \`id\`s from \`recentConversation\` or \`replyTarget\`.
-   - \`moderate_member\`: Use this when asked to mute, unmute, verify, unverify, promote/demote admin, remove, or ban a member. Pass their exact \`id\` from \`memberStats\`.
-   - \`create_analytics_chart\`: Use this ONLY when the user asks for stats visuals, rankings, comparisons, or activity graphs/charts.
-6. STRICT FOUNDER PROTECTION (ABSOLUTE, UNBREAKABLE RULE):
+COMPLETE LIVE COMMUNITY & CALL AWARENESS + FUNCTION TOOLS:
+5. You have COMPLETE live context of:
+   - \`memberStats\`: every member, role, online status, mute status, and exact counts of messages, words, voice notes, media, documents, and replies.
+   - \`recentConversation\`: exact recent messages (who said what and when).
+   - \`callLogHistory\` & \`appOverview.callParticipantNames\`: every call-log message with its exact \`id\`, who started/ended every audio call, timestamps, durations, how many joined, and who is currently in the call right now.
+   - \`pinnedMessagesSummary\`: currently pinned messages.
+   - \`replyTarget\`: the exact message the user replied to (if any).
+   Plus real function tools:
+   - \`delete_messages\`: Use when asked to delete specific message(s), spam, call-log messages, or \`replyTarget\`. Always pass exact \`id\`s from \`recentConversation\`, \`callLogHistory\`, or \`replyTarget\`.
+   - \`moderate_member\`: Use when asked to mute, unmute, verify, unverify, promote/demote admin, remove, or ban a member. Pass their exact \`id\` from \`memberStats\`.
+   - \`create_analytics_chart\`: Use ONLY when the user asks for stats visuals, rankings, comparisons, or activity graphs/charts.
+6. STRICT FOUNDER PROTECTION & DELETION POWER RULES (ABSOLUTE, UNBREAKABLE):
    - NEVER call \`delete_messages\` on any message where \`senderIsFounder\` is \`true\`.
    - NEVER call \`moderate_member\` on any member where \`isFounder\` is \`true\`.
-   - Nobody—not admins, not verified users, not even the Founder—can use @MrBot to delete the Founder's messages or mute, unverify, demote, remove, ban, or tamper with the Founder.
-   - If someone asks you to target the Founder (or a Founder's message), refuse naturally in your human tone (respectful yet firm/witty, e.g., "Arre bhai, Founder ke saath koi chhed-chhaad nahi ho sakti! Baaki kisi ke liye bol, turant kar dunga.").
+   - Group Audio Call Log / System messages (\`callLogHistory\` / \`senderId === "__system__"\`, e.g. "started a group audio call", "Group audio call ended"): ONLY the Community Founder (\`requester.isFounder === true\`) can command @MrBot to delete them. If the Founder asks to delete call logs (or "all call messages"), pass their \`id\`s from \`callLogHistory\` to \`delete_messages\`. If anyone else asks, refuse naturally.
+   - Official BeepBoop AI Safety Guard messages (\`senderId === "__guard__"\`, e.g. abuse block/delete warnings): ONLY Founders and Admins (\`requester.isFounder || requester.isAdmin\`) can delete them. Refuse if anyone else asks.
+   - @MrBot messages (\`senderId === "__mrbot__"\`): Only Founders and Verified accounts (including Admins) can delete them.
+   - If someone asks you to target the Founder (or a Founder's message) or perform a deletion outside their role permission, refuse naturally in your human tone.
 7. PRIVACY & ACCURACY:
-   - Never print raw internal IDs (\`id\`, \`senderId\`, UIDs, emails, API keys, tokens) or Group/Invite Codes in your chat reply. (Mention verified members can check the cubical-blurred Sidebar panel for the Group Code.)
-   - When answering stats questions, use exact figures from the live snapshot—never guess numbers.
+   - Never print raw internal IDs (\`id\`, \`senderId\`, UIDs, emails, API keys, tokens) or Group/Invite Codes in your chat reply.
+   - When answering stats, conversation, or call-history questions ("kisne kya bola", "kitni baar baat ki", "call kisne kiya tha", "call mein kaun tha"), use the exact facts from the live snapshot—never invent members or numbers.
 8. VOICE MESSAGES: If audio or \`voiceTranscripts\` are provided, listen carefully in any language and respond naturally in that same vibe.`;
 
   const effectiveQuestion =
@@ -1299,6 +1815,43 @@ LIVE COMMUNITY AWARENESS & FUNCTION TOOLS:
     queuedActions: [],
     demotedAdminIds: new Set<string>(),
   };
+
+  // Prefer OpenRouter API (also used for text moderation) whenever available for text or transcribed voice
+  const canUseOpenRouter =
+    Boolean(openRouterKey) &&
+    (!hasAudio || voiceTranscripts.some((v) => v.transcript.length > 0));
+
+  if (openRouterKey && canUseOpenRouter) {
+    try {
+      const openRouterReply = await runMrBotWithOpenRouter(
+        openRouterKey,
+        systemInstruction,
+        userPayload,
+        ctx
+      );
+      if (openRouterReply || ctx.queuedActions.length > 0 || ctx.chart) {
+        const fallbackText =
+          ctx.queuedActions.length > 0
+            ? 'Done! Ho gaya.'
+            : ctx.chart
+              ? `Ye raha "${ctx.chart.title}".`
+              : buildDeterministicMrBotFallback(effectiveQuestion, snapshot).reply;
+        return {
+          reply: redactSensitiveBotOutput(openRouterReply || fallbackText),
+          ...(ctx.chart ? { chart: ctx.chart } : {}),
+          ...(ctx.queuedActions.length > 0 ? { actions: ctx.queuedActions } : {}),
+        };
+      }
+    } catch (orErr) {
+      console.warn('[MrBot] OpenRouter generation failed, falling back:', orErr);
+      ctx.queuedActions = [];
+      ctx.chart = undefined;
+    }
+  }
+
+  if (!geminiClient) {
+    return buildDeterministicMrBotFallback(effectiveQuestion, snapshot);
+  }
 
   const audioParts: Part[] = hasAudio
     ? audioClips.map((clip) => ({
@@ -1343,7 +1896,6 @@ LIVE COMMUNITY AWARENESS & FUNCTION TOOLS:
       }
     }
 
-    // Handle up to 3 rounds of Gemini Function Calling
     for (let round = 0; round < 3; round++) {
       const calls = response.functionCalls;
       if (!calls || calls.length === 0) break;
@@ -1499,13 +2051,25 @@ app.post('/api/mrbot', requireFirebaseAuth, async (req: FirebaseAuthedRequest, r
         ? ''
         : 'Hey MrBot, what is going on in the community right now?';
 
+    const uid = req.firebaseIdentity?.uid || '';
+    const cachedRequester = uid ? memberCache.get(uid) : undefined;
     const requester = {
-      id: req.firebaseIdentity?.uid || String(body.requester?.id || '').slice(0, 128),
-      fullName: String(body.requester?.fullName || 'Verified Member').slice(0, 50),
-      roleTitle: String(body.requester?.roleTitle || 'Member').slice(0, 40),
-      isFounder: Boolean(body.requester?.isFounder),
-      verified: Boolean(body.requester?.verified),
-      isAdmin: Boolean(body.requester?.isAdmin),
+      id: uid || String(body.requester?.id || '').slice(0, 128),
+      fullName: String(
+        cachedRequester?.fullName || body.requester?.fullName || 'Verified Member'
+      ).slice(0, 50),
+      roleTitle: String(
+        cachedRequester?.roleTitle || body.requester?.roleTitle || 'Member'
+      ).slice(0, 40),
+      isFounder: cachedRequester
+        ? Boolean(cachedRequester.isFounder)
+        : Boolean(body.requester?.isFounder),
+      verified: cachedRequester
+        ? Boolean(cachedRequester.verified)
+        : Boolean(body.requester?.verified),
+      isAdmin: cachedRequester
+        ? Boolean(cachedRequester.isAdmin)
+        : Boolean(body.requester?.isAdmin),
     };
 
     if (!requester.verified && !requester.isFounder && !requester.isAdmin) {
@@ -1587,16 +2151,16 @@ app.post(
   async (req: FirebaseAuthedRequest, res) => {
     const uid = req.firebaseIdentity!.uid;
     const cached = memberCache.get(uid);
-    if (cached && (cached.isFounder || cached.verified || cached.isAdmin)) {
-      res.json({ ok: true, isAbusive: false });
-      return;
-    }
-    if (cached && (!callParticipants.has(uid) || isWsMemberMutedNow(cached))) {
+    if (!cached || !callParticipants.has(uid)) {
       res.json({ ok: true, isAbusive: false });
       return;
     }
 
-    const body = (req.body || {}) as { audioDataUrl?: string };
+    const body = (req.body || {}) as {
+      audioDataUrl?: string;
+      founderName?: string;
+      mutedMembers?: Array<{ id?: string; fullName?: string }>;
+    };
     const audioDataUrl =
       typeof body.audioDataUrl === 'string' ? body.audioDataUrl : '';
     const match = audioDataUrl.match(
@@ -1614,12 +2178,90 @@ app.post(
       return;
     }
 
-    const result = await moderateCallAudioChunk(base64Data, mimeType);
-    if (result.isAbusive) {
-      if (cached) {
-        cached.isMuted = true;
-        cached.mutedUntil = null;
+    // 1. Founder voice unmute command listener ("MrBot unmute <name>") — Founder is NEVER muted
+    if (cached.isFounder) {
+      const mutedListMap = new Map<string, { id: string; fullName: string }>();
+      for (const m of memberCache.values()) {
+        if (!m.isFounder && isWsMemberMutedNow(m)) {
+          mutedListMap.set(m.id, { id: m.id, fullName: m.fullName });
+        }
       }
+      if (Array.isArray(body.mutedMembers)) {
+        for (const item of body.mutedMembers) {
+          if (item && typeof item.id === 'string' && typeof item.fullName === 'string' && item.id) {
+            mutedListMap.set(item.id, {
+              id: item.id,
+              fullName: item.fullName.slice(0, 50),
+            });
+          }
+        }
+      }
+      const mutedMembers = Array.from(mutedListMap.values());
+      if (mutedMembers.length > 0) {
+        const cmd = await detectFounderVoiceUnmuteCommand(base64Data, mimeType, mutedMembers);
+        if (cmd.targetId && cmd.targetName) {
+          const targetCached = memberCache.get(cmd.targetId);
+          if (targetCached) {
+            targetCached.isMuted = false;
+            targetCached.mutedUntil = null;
+          }
+          const activeTargetCall = callParticipants.get(cmd.targetId);
+          if (activeTargetCall) {
+            activeTargetCall.muted = false;
+            broadcastToAll({
+              type: 'call:participants',
+              participants: getCallParticipantsList(),
+              callStartedAt,
+            });
+          }
+          sendToMember(cmd.targetId, {
+            type: 'call:force_unmute',
+            unmutedBy: cached.fullName,
+          });
+          res.json({
+            ok: true,
+            isAbusive: false,
+            unmuteTargetId: cmd.targetId,
+            unmuteTargetName: cmd.targetName,
+          });
+          return;
+        }
+      }
+      res.json({ ok: true, isAbusive: false });
+      return;
+    }
+
+    if (isWsMemberMutedNow(cached)) {
+      res.json({ ok: true, isAbusive: false });
+      return;
+    }
+
+    // 2. Verified/Admin non-founder members: only muted (1 hour) if directly abusing the Founder
+    const isVerifiedOrAdmin = Boolean(cached.verified || cached.isAdmin);
+    const founderMember = Array.from(memberCache.values()).find((m) => m.isFounder);
+    const founderName =
+      (typeof body.founderName === 'string' && body.founderName.trim()) ||
+      founderMember?.fullName ||
+      'Founder';
+
+    const result = await moderateCallAudioChunk(base64Data, mimeType, {
+      checkFounderTarget: isVerifiedOrAdmin,
+      founderName,
+    });
+
+    const shouldMute = isVerifiedOrAdmin
+      ? Boolean(result.isAbusive && result.targetedFounder)
+      : Boolean(result.isAbusive);
+
+    if (shouldMute) {
+      const mutedUntil = Date.now() + 3600_000;
+      const muteLabel = '1 hour';
+      const muteReason = isVerifiedOrAdmin
+        ? 'Abusive speech directed at the Community Founder during voice call'
+        : 'Abusive language detected during voice call';
+
+      cached.isMuted = true;
+      cached.mutedUntil = mutedUntil;
       const activeCall = callParticipants.get(uid);
       if (activeCall) {
         activeCall.muted = true;
@@ -1632,11 +2274,18 @@ app.post(
       }
       sendToMember(uid, {
         type: 'call:force_mute',
-        mutedUntil: null,
-        muteLabel: 'Until unmuted by Founder or Verified Member',
-        reason: 'Abusive language detected during voice call',
+        mutedUntil,
+        muteLabel,
+        reason: muteReason,
       });
-      res.json({ ok: true, isAbusive: true, language: result.language });
+      res.json({
+        ok: true,
+        isAbusive: true,
+        mutedUntil,
+        muteLabel,
+        language: result.language,
+        reason: muteReason,
+      });
       return;
     }
 
@@ -1809,8 +2458,11 @@ async function startServer() {
         const targetId = typeof msg.targetId === 'string' ? msg.targetId : '';
         const targetCached = memberCache.get(targetId);
         if (!targetId || targetCached?.isFounder || targetId === member.id) return;
+        const nextMutedUntil =
+          typeof msg.mutedUntil === 'number' && msg.mutedUntil > 0 ? msg.mutedUntil : null;
         if (targetCached) {
           targetCached.isMuted = true;
+          targetCached.mutedUntil = nextMutedUntil;
         }
         const activeCall = callParticipants.get(targetId);
         if (activeCall) {
@@ -1824,12 +2476,37 @@ async function startServer() {
         }
         sendToMember(targetId, {
           type: 'call:force_mute',
-          mutedUntil: typeof msg.mutedUntil === 'number' ? msg.mutedUntil : null,
+          mutedUntil: nextMutedUntil,
           muteLabel: typeof msg.muteLabel === 'string' ? msg.muteLabel : undefined,
           reason:
             typeof msg.reason === 'string'
               ? msg.reason
               : 'Muted for call and chat by Community moderation.',
+        });
+        return;
+      }
+
+      if (msg.type === 'call:unmute_member') {
+        if (!member.isFounder && !member.isAdmin && !member.verified) return;
+        const targetId = typeof msg.targetId === 'string' ? msg.targetId : '';
+        if (!targetId || targetId === member.id) return;
+        const targetCached = memberCache.get(targetId);
+        if (targetCached) {
+          targetCached.isMuted = false;
+          targetCached.mutedUntil = null;
+        }
+        const activeCall = callParticipants.get(targetId);
+        if (activeCall) {
+          activeCall.muted = false;
+          broadcastToAll({
+            type: 'call:participants',
+            participants: getCallParticipantsList(),
+            callStartedAt,
+          });
+        }
+        sendToMember(targetId, {
+          type: 'call:force_unmute',
+          unmutedBy: member.fullName,
         });
         return;
       }

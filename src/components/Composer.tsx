@@ -123,6 +123,8 @@ export const Composer: React.FC<ComposerProps> = ({
   );
 
   const hasContentToSend = input.trim().length > 0 || attachments.length > 0;
+  const isReplyingToAi = replyingTo?.role === 'assistant';
+  const disableVoiceComposer = Boolean((botMode && canUseBot) || isReplyingToAi);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -357,7 +359,7 @@ export const Composer: React.FC<ComposerProps> = ({
         )}
 
         {/* Textarea or Active Voice Recording Strip */}
-        {isRecordingVoice && !(botMode && canUseBot) ? (
+        {isRecordingVoice && !disableVoiceComposer ? (
           <div
             className={`px-4 pt-3.5 pb-2.5 flex items-center justify-between gap-3 ${
               canUseBot ? 'pr-20' : ''
@@ -416,7 +418,7 @@ export const Composer: React.FC<ComposerProps> = ({
             />
             <button
               type="button"
-              disabled={isRecordingVoice && !(botMode && canUseBot)}
+              disabled={isRecordingVoice && !disableVoiceComposer}
               onClick={() => fileInputRef.current?.click()}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#2B174D] dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -462,7 +464,7 @@ export const Composer: React.FC<ComposerProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {isRecordingVoice && !(botMode && canUseBot) ? (
+            {isRecordingVoice && !disableVoiceComposer ? (
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.94 }}
@@ -473,14 +475,26 @@ export const Composer: React.FC<ComposerProps> = ({
               >
                 <ArrowUp className="w-4 h-4" />
               </motion.button>
-            ) : hasContentToSend || (botMode && canUseBot) ? (
+            ) : hasContentToSend || disableVoiceComposer ? (
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.94 }}
                 disabled={isModerating || !hasContentToSend}
                 onClick={onSend}
-                aria-label={botMode && canUseBot ? 'Send message to @MrBot' : 'Send message'}
-                title={botMode && canUseBot ? 'Send message to @MrBot' : 'Send message'}
+                aria-label={
+                  botMode && canUseBot
+                    ? 'Send message to @MrBot'
+                    : isReplyingToAi
+                      ? 'Send reply to AI'
+                      : 'Send message'
+                }
+                title={
+                  botMode && canUseBot
+                    ? 'Send message to @MrBot'
+                    : isReplyingToAi
+                      ? 'Send reply to AI'
+                      : 'Send message'
+                }
                 className="inline-flex items-center justify-center w-9 h-9 rounded-xl transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:text-white dark:hover:bg-purple-400 shadow-xs"
               >
                 <ArrowUp className="w-4 h-4" />

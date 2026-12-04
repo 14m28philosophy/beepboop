@@ -12,12 +12,19 @@ interface UseVoiceCallOptions {
   currentMemberId: string | null;
   getIdToken?: () => Promise<string | null>;
   serverMuted?: boolean;
-  isExemptFromAudioModeration?: boolean;
+  isFounder?: boolean;
+  founderName?: string;
+  mutedMembersForVoiceCommand?: Array<{ id: string; fullName: string }>;
   callParticipants: CallParticipant[];
   serverCallStartedAt: number | null;
   sendWsMessage: (payload: unknown) => boolean;
   onErrorNotice: (msg: string) => void;
-  onAudioAbuseDetected?: () => Promise<void> | void;
+  onAudioAbuseDetected?: (info: {
+    mutedUntil?: number | null;
+    muteLabel?: string;
+    reason?: string;
+  }) => Promise<void> | void;
+  onFounderVoiceUnmute?: (targetId: string, targetName: string) => Promise<void> | void;
   onPingMember?: (targetMemberId?: string) => void;
 }
 
@@ -43,12 +50,15 @@ export function useVoiceCall({
   currentMemberId,
   getIdToken,
   serverMuted = false,
-  isExemptFromAudioModeration = false,
+  isFounder = false,
+  founderName = 'Founder',
+  mutedMembersForVoiceCommand = [],
   callParticipants,
   serverCallStartedAt,
   sendWsMessage,
   onErrorNotice,
   onAudioAbuseDetected,
+  onFounderVoiceUnmute,
   onPingMember,
 }: UseVoiceCallOptions) {
   const [inCall, setInCall] = useState(false);
@@ -96,8 +106,11 @@ export function useVoiceCall({
   const serverMutedRef = useRef(serverMuted);
   const getIdTokenRef = useRef(getIdToken);
   const onAudioAbuseDetectedRef = useRef(onAudioAbuseDetected);
+  const onFounderVoiceUnmuteRef = useRef(onFounderVoiceUnmute);
   const onPingMemberRef = useRef(onPingMember);
-  const isExemptRef = useRef(isExemptFromAudioModeration);
+  const isFounderRef = useRef(isFounder);
+  const founderNameRef = useRef(founderName);
+  const mutedMembersRef = useRef(mutedMembersForVoiceCommand);
   const hadSpeechSliceRef = useRef(false);
   const noiseGuardRef = useRef(noiseGuard);
   const isSpeakingRef = useRef(isSpeaking);
@@ -122,12 +135,24 @@ export function useVoiceCall({
   }, [onAudioAbuseDetected]);
 
   useEffect(() => {
+    onFounderVoiceUnmuteRef.current = onFounderVoiceUnmute;
+  }, [onFounderVoiceUnmute]);
+
+  useEffect(() => {
     onPingMemberRef.current = onPingMember;
   }, [onPingMember]);
 
   useEffect(() => {
-    isExemptRef.current = isExemptFromAudioModeration;
-  }, [isExemptFromAudioModeration]);
+    isFounderRef.current = isFounder;
+  }, [isFounder]);
+
+  useEffect(() => {
+    founderNameRef.current = founderName;
+  }, [founderName]);
+
+  useEffect(() => {
+    mutedMembersRef.current = mutedMembersForVoiceCommand;
+  }, [mutedMembersForVoiceCommand]);
 
   useEffect(() => {
     noiseGuardRef.current = noiseGuard;
@@ -505,13 +530,18 @@ export function useVoiceCall({
 
       rawStreamRef.current = rawStream;
 
-      // Web Audio noise-protection & anti-clipping pipeline + per-participant live meter
+      // Low-latency Web Audio noise-protection & anti-clipping pipeline + per-participant live meter
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext })
           .webkitAudioContext;
       if (AudioCtx) {
-        const ctx = new AudioCtx();
+        let ctx: AudioContext;
+        try {
+          ctx = new AudioCtx({ latencyHint: 'interactive' });
+        } catch {
+          ctx = new AudioCtx();
+        }
         if (ctx.state === 'suspended') {
           await ctx.resume().catch(() => {});
         }
@@ -715,16 +745,18 @@ export function useVoiceCall({
   }, [sendWsMessage]);
 
   const toggleSpeakerMute = useCallback(() => {
+    if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+      void audioCtxRef.current.resume().catch(() => {});
+    }
     setSpeakerMuted((prev) => !prev);
   }, []);
 
-  // Silent server-side audio safety check for unverified, unmuted speakers during active calls
+  // Silent server-side audio safety guard & Founder voice-unmute listener during active calls
   useEffect(() => {
     if (
       !inCall ||
       isMuted ||
       serverMuted ||
-      isExemptFromAudioModeration ||
       !getIdTokenRef.current ||
       typeof MediaRecorder === 'undefined' ||
       !rawStreamRef.current
@@ -749,7 +781,6 @@ export function useVoiceCall({
         !inCallRef.current ||
         isMutedRef.current ||
         serverMutedRef.current ||
-        isExemptRef.current ||
         !rawStreamRef.current
       ) {
         return;
@@ -773,7 +804,16 @@ export function useVoiceCall({
         recorder.onstop = () => {
           const hadSpeech = hadSpeechSliceRef.current;
           const mimeType = recorder.mimeType || preferredMime || 'audio/webm';
-          if (!cancelled && hadSpeech && chunks.length > 0 && getIdTokenRef.current) {
+          const isFounderSpeaker = isFounderRef.current;
+          const mutedList = mutedMembersRef.current;
+          const shouldCheckSlice =
+            !cancelled &&
+            hadSpeech &&
+            chunks.length > 0 &&
+            Boolean(getIdTokenRef.current) &&
+            (!isFounderSpeaker || mutedList.length > 0);
+
+          if (shouldCheckSlice && getIdTokenRef.current) {
             const blob = new Blob(chunks, { type: mimeType });
             if (blob.size > 1500) {
               const reader = new FileReader();
@@ -790,12 +830,32 @@ export function useVoiceCall({
                         'Content-Type': 'application/json',
                         Authorization: `Bearer ${token}`,
                       },
-                      body: JSON.stringify({ audioDataUrl }),
+                      body: JSON.stringify({
+                        audioDataUrl,
+                        founderName: founderNameRef.current,
+                        ...(isFounderSpeaker ? { mutedMembers: mutedMembersRef.current } : {}),
+                      }),
                     });
-                    if (res.ok) {
-                      const data = (await res.json()) as { isAbusive?: boolean };
-                      if (data.isAbusive && !cancelled) {
-                        void onAudioAbuseDetectedRef.current?.();
+                    if (res.ok && !cancelled) {
+                      const data = (await res.json()) as {
+                        isAbusive?: boolean;
+                        mutedUntil?: number | null;
+                        muteLabel?: string;
+                        reason?: string;
+                        unmuteTargetId?: string;
+                        unmuteTargetName?: string;
+                      };
+                      if (data.unmuteTargetId && data.unmuteTargetName) {
+                        void onFounderVoiceUnmuteRef.current?.(
+                          data.unmuteTargetId,
+                          data.unmuteTargetName
+                        );
+                      } else if (data.isAbusive && !isFounderRef.current) {
+                        void onAudioAbuseDetectedRef.current?.({
+                          mutedUntil: data.mutedUntil ?? null,
+                          muteLabel: data.muteLabel,
+                          reason: data.reason,
+                        });
                       }
                     }
                   } catch {
@@ -821,7 +881,7 @@ export function useVoiceCall({
               // Ignore stop errors on unmounted tracks
             }
           }
-        }, 4500);
+        }, 4200);
       } catch {
         // Ignore recorder initialization errors silently
       }
@@ -841,7 +901,7 @@ export function useVoiceCall({
         }
       }
     };
-  }, [inCall, isExemptFromAudioModeration, isMuted, serverMuted]);
+  }, [inCall, isMuted, serverMuted]);
 
   useEffect(() => {
     return () => {

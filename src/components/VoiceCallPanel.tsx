@@ -44,12 +44,33 @@ const RemoteAudioPlayer: React.FC<{ stream: MediaStream; muted: boolean }> = ({
   useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
+
+    const tryPlay = () => {
+      if (!audioRef.current) return;
+      audioRef.current.muted = muted;
+      audioRef.current.volume = muted ? 0 : 1;
+      void audioRef.current.play().catch(() => {
+        // Retry once user interacts with the page if browser deferred autoplay
+      });
+    };
+
     if (el.srcObject !== stream) {
       el.srcObject = stream;
     }
-    el.muted = muted;
-    el.volume = muted ? 0 : 1;
-    void el.play().catch(() => {});
+    tryPlay();
+
+    const handleAddTrack = () => tryPlay();
+    const handleUnlock = () => tryPlay();
+
+    stream.addEventListener('addtrack', handleAddTrack);
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    window.addEventListener('keydown', handleUnlock, { passive: true });
+
+    return () => {
+      stream.removeEventListener('addtrack', handleAddTrack);
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
   }, [stream, muted]);
 
   return <audio ref={audioRef} autoPlay playsInline className="hidden" />;
@@ -103,18 +124,37 @@ export const IncomingCallOverlay: React.FC<IncomingCallOverlayProps> = ({
     <AnimatePresence>
       {show && incomingCall && (
         <motion.div
-          initial={{ opacity: 0, y: -16, scale: 0.97 }}
+          initial={{ opacity: 0, y: -36, scale: 0.92 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -16, scale: 0.97 }}
-          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+          exit={{ opacity: 0, y: -28, scale: 0.94 }}
+          transition={{ type: 'spring', stiffness: 410, damping: 28, mass: 0.9 }}
           role="dialog"
           aria-label="Incoming community audio call"
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-24px)] max-w-md rounded-2xl border border-purple-300/30 bg-[#221342]/95 text-white shadow-2xl backdrop-blur-md p-3.5 sm:p-4"
+          className="fixed top-3.5 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-24px)] max-w-md overflow-hidden rounded-2xl border border-emerald-400/40 bg-[#211240]/96 text-white shadow-[0_18px_48px_-10px_rgba(16,185,129,0.35),0_12px_32px_-8px_rgba(91,33,182,0.55)] backdrop-blur-xl p-3.5 sm:p-4"
         >
+          <motion.div
+            aria-hidden="true"
+            initial={{ x: '-100%' }}
+            animate={{ x: '100%' }}
+            transition={{ duration: 2.2, repeat: Infinity, repeatDelay: 1.4, ease: 'easeInOut' }}
+            className="pointer-events-none absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-emerald-400/80 to-transparent"
+          />
+
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="relative shrink-0">
-                <span className="absolute -inset-1 rounded-full border border-emerald-400/60 animate-ping" />
+                <motion.span
+                  aria-hidden="true"
+                  animate={{ scale: [1, 1.42], opacity: [0.65, 0] }}
+                  transition={{ duration: 1.5, repeat: Infinity, ease: 'easeOut' }}
+                  className="absolute inset-0 rounded-full border-2 border-emerald-400/70"
+                />
+                <motion.span
+                  aria-hidden="true"
+                  animate={{ scale: [1, 1.25], opacity: [0.55, 0] }}
+                  transition={{ duration: 1.5, delay: 0.45, repeat: Infinity, ease: 'easeOut' }}
+                  className="absolute inset-0 rounded-full border border-purple-300/70"
+                />
                 <div className="relative w-11 h-11 rounded-full bg-purple-600 text-white font-semibold text-base flex items-center justify-center shadow-sm">
                   {getFirstLetter(incomingCall.initiatorName)}
                 </div>
@@ -127,32 +167,36 @@ export const IncomingCallOverlay: React.FC<IncomingCallOverlayProps> = ({
                 <div className="text-sm font-semibold text-white truncate">
                   {incomingCall.initiatorName}
                 </div>
-                <div className="text-xs text-purple-200/80 truncate tabular-nums">
-                  Audio call · {participants.length}{' '}
+                <div className="text-xs text-emerald-200/90 truncate tabular-nums">
+                  Incoming audio call · {participants.length}{' '}
                   {participants.length === 1 ? 'member' : 'members'}
                 </div>
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.93 }}
                 onClick={onDecline}
                 aria-label="Decline call"
                 title="Dismiss"
                 className="min-h-[44px] min-w-[44px] rounded-xl bg-red-600/90 hover:bg-red-500 text-white flex items-center justify-center transition-colors cursor-pointer"
               >
                 <PhoneOff className="w-4 h-4" />
-              </button>
-              <button
+              </motion.button>
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.95 }}
+                animate={{ scale: [1, 1.04, 1] }}
+                transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
                 disabled={isConnecting}
                 onClick={onJoin}
-                className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-md shadow-emerald-600/30"
               >
                 <Phone className="w-4 h-4" />
                 <span>{isConnecting ? 'Joining…' : 'Join'}</span>
-              </button>
+              </motion.button>
             </div>
           </div>
         </motion.div>

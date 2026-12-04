@@ -73,6 +73,8 @@ export type MrBotAction =
       reason?: string;
     };
 
+export type AvailabilityStatus = 'available' | 'focusing' | 'dnd';
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -88,6 +90,11 @@ export interface ChatMessage {
   replyTo?: ReplyReference;
   callLog?: CallLogMetadata;
   chart?: BotChartData;
+  reactions?: Record<string, string[]>;
+  pinned?: boolean;
+  pinnedAt?: number;
+  pinnedBy?: string;
+  pinnedByName?: string;
 }
 
 export interface MemberProfile {
@@ -98,6 +105,7 @@ export interface MemberProfile {
   email?: string;
   hasPassword?: boolean;
   avatarColor: AvatarColorId;
+  availabilityStatus?: AvailabilityStatus;
   isFounder: boolean;
   isAdmin?: boolean;
   verified: boolean;

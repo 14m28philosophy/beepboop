@@ -18,9 +18,112 @@ import {
   Users,
 } from 'lucide-react';
 import { getAvatarColorClass, getFirstLetter } from '../data/communityProfiles';
-import { CallParticipant, MemberProfile } from '../types/chat';
+import { AvailabilityStatus, CallParticipant, MemberProfile } from '../types/chat';
 import { BeepBoopIcon } from './BeepBoopIcon';
 import { VerifiedBadge } from './VerifiedBadge';
+
+const AVAILABILITY_STATUS_CONFIG: Record<
+  AvailabilityStatus,
+  {
+    label: string;
+    fullTitle: string;
+    iconColorClass: string;
+    badgeClass: string;
+    avatarRingClass: string;
+  }
+> = {
+  available: {
+    label: 'Available',
+    fullTitle: 'Available',
+    iconColorClass: 'text-emerald-500 dark:text-emerald-400',
+    badgeClass:
+      'text-emerald-800 dark:text-emerald-200 bg-emerald-500/12 border-emerald-500/30',
+    avatarRingClass:
+      'ring-2 ring-emerald-500/90 shadow-[0_0_12px_rgba(16,185,129,0.34)]',
+  },
+  focusing: {
+    label: 'Focusing',
+    fullTitle: 'Focusing',
+    iconColorClass: 'text-amber-500 dark:text-amber-300',
+    badgeClass:
+      'text-amber-800 dark:text-amber-200 bg-amber-500/12 border-amber-500/35',
+    avatarRingClass:
+      'ring-2 ring-amber-400/95 shadow-[0_0_12px_rgba(251,191,36,0.38)]',
+  },
+  dnd: {
+    label: 'DND',
+    fullTitle: 'Do Not Disturb',
+    iconColorClass: 'text-rose-500 dark:text-rose-400',
+    badgeClass:
+      'text-rose-800 dark:text-rose-200 bg-rose-500/12 border-rose-500/35',
+    avatarRingClass:
+      'ring-2 ring-rose-500/95 shadow-[0_0_12px_rgba(244,63,94,0.38)]',
+  },
+};
+
+const StatusShapeIcon: React.FC<{
+  status: AvailabilityStatus;
+  className?: string;
+}> = ({ status, className = 'w-2.5 h-2.5' }) => {
+  if (status === 'available') {
+    // 4-point sparkle diamond
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        fill="currentColor"
+        aria-hidden="true"
+        className={className}
+      >
+        <path d="M8 1.25c.38 2.9 1.85 4.37 4.75 4.75-2.9.38-4.37 1.85-4.75 4.75-.38-2.9-1.85-4.37-4.75-4.75 2.9-.38 4.37-1.85 4.75-4.75Z" />
+        <circle cx="12.8" cy="12.6" r="1.35" />
+      </svg>
+    );
+  }
+  if (status === 'focusing') {
+    // Crescent moon
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        fill="currentColor"
+        aria-hidden="true"
+        className={className}
+      >
+        <path d="M10.8 11.45A5.45 5.45 0 0 1 5.35 6c0-1.45.57-2.77 1.49-3.75A5.55 5.55 0 1 0 13.75 9.96a5.42 5.42 0 0 1-2.95 1.49Z" />
+      </svg>
+    );
+  }
+  // DND octagonal stop/minus emblem
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        d="M5.4 1.75h5.2l3.65 3.65v5.2l-3.65 3.65H5.4L1.75 10.6V5.4L5.4 1.75Z"
+        fill="currentColor"
+        fillOpacity="0.22"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M5 8h6"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+};
+
+function getMemberStatus(member: MemberProfile): AvailabilityStatus {
+  if (member.availabilityStatus === 'focusing' || member.availabilityStatus === 'dnd') {
+    return member.availabilityStatus;
+  }
+  return 'available';
+}
 
 interface SidebarProps {
   isOpenMobile: boolean;
@@ -39,6 +142,7 @@ interface SidebarProps {
   onEditProfile: () => void;
   onRegenerateCode: () => void;
   onSelectMember?: (member: MemberProfile) => void;
+  onUpdateAvailabilityStatus?: (status: AvailabilityStatus) => void;
   onLogout: () => void;
 }
 
@@ -70,6 +174,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onEditProfile,
   onRegenerateCode,
   onSelectMember,
+  onUpdateAvailabilityStatus,
   onLogout,
 }) => {
   const [copiedCode, setCopiedCode] = useState(false);
@@ -118,13 +223,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
           (memberProfile.verified && isMemberMuted))
     );
 
+    const memberStatus = getMemberStatus(member);
+    const statusMeta = AVAILABILITY_STATUS_CONFIG[memberStatus];
+    const ringOffsetClass = highlightFounder
+      ? 'ring-offset-2 ring-offset-[#DDD0F6] dark:ring-offset-[#312056]'
+      : 'ring-offset-2 ring-offset-[#E3D8F9] dark:ring-offset-[#2E1E50]';
+
     const cardContent = (
       <>
         <div className="relative shrink-0 mt-0.5">
           <div
+            title={`Status: ${statusMeta.fullTitle}`}
             className={`w-9 h-9 rounded-full ${getAvatarColorClass(
               member.avatarColor
-            )} font-semibold text-sm flex items-center justify-center`}
+            )} ${statusMeta.avatarRingClass} ${ringOffsetClass} font-semibold text-sm flex items-center justify-center transition-all duration-300`}
           >
             {getFirstLetter(member.fullName)}
           </div>
@@ -419,21 +531,80 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Bottom: Member Profile + Single-Row Icon Controls (Edit, Rules, Theme, Logout) */}
       <div className="p-3 border-t border-purple-400/25 dark:border-purple-300/15 space-y-2.5">
-        {memberProfile && (
-          <div className="p-2.5 rounded-xl border border-purple-400/30 dark:border-purple-300/15 bg-[#DFD2F7] dark:bg-[#312056] min-w-0">
-            <div className="text-xs font-semibold text-[#210F3F] dark:text-white truncate">
-              {memberProfile.fullName}
-            </div>
-            <div className="text-[10px] text-purple-700 dark:text-purple-300 truncate">
-              {memberProfile.roleTitle}
-            </div>
-            {memberProfile.email && (
-              <div className="text-[10px] text-[#442874]/75 dark:text-purple-200/70 truncate">
-                {memberProfile.email}
+        {memberProfile && (() => {
+          const selfStatus = getMemberStatus(memberProfile);
+          const selfMeta = AVAILABILITY_STATUS_CONFIG[selfStatus];
+          return (
+            <div className="p-2.5 rounded-xl border border-purple-400/30 dark:border-purple-300/15 bg-[#DFD2F7] dark:bg-[#312056] min-w-0 space-y-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="relative shrink-0">
+                  <div
+                    title={`Status: ${selfMeta.fullTitle}`}
+                    className={`w-9 h-9 rounded-full ${getAvatarColorClass(
+                      memberProfile.avatarColor
+                    )} ${selfMeta.avatarRingClass} ring-offset-2 ring-offset-[#DFD2F7] dark:ring-offset-[#312056] font-semibold text-sm flex items-center justify-center transition-all duration-300`}
+                  >
+                    {getFirstLetter(memberProfile.fullName)}
+                  </div>
+                  <span
+                    title="Online"
+                    className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#DFD2F7] dark:border-[#312056] bg-emerald-500"
+                  />
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-[#210F3F] dark:text-white truncate">
+                    {memberProfile.fullName}
+                  </div>
+                  <div className="text-[10px] text-purple-700 dark:text-purple-300 truncate">
+                    {memberProfile.roleTitle}
+                  </div>
+                  {memberProfile.email && (
+                    <div className="text-[10px] text-[#442874]/75 dark:text-purple-200/70 truncate">
+                      {memberProfile.email}
+                    </div>
+                  )}
+                </div>
               </div>
-            )}
-          </div>
-        )}
+
+              {onUpdateAvailabilityStatus && (
+                <div
+                  role="group"
+                  aria-label="Set your availability status"
+                  className="grid grid-cols-3 gap-1 pt-2 border-t border-purple-400/20 dark:border-purple-300/12"
+                >
+                  {(['available', 'focusing', 'dnd'] as AvailabilityStatus[]).map((statusKey) => {
+                    const meta = AVAILABILITY_STATUS_CONFIG[statusKey];
+                    const isActive = selfStatus === statusKey;
+                    return (
+                      <button
+                        key={statusKey}
+                        type="button"
+                        onClick={() => onUpdateAvailabilityStatus(statusKey)}
+                        aria-pressed={isActive}
+                        aria-label={meta.fullTitle}
+                        title={meta.fullTitle}
+                        className={`inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-lg text-[10px] font-medium transition-all cursor-pointer whitespace-nowrap ${
+                          isActive
+                            ? 'bg-purple-700 text-white dark:bg-purple-500 shadow-xs'
+                            : 'text-[#442874] dark:text-purple-200 hover:bg-purple-300/50 dark:hover:bg-purple-500/20'
+                        }`}
+                      >
+                        <StatusShapeIcon
+                          status={statusKey}
+                          className={`w-2.5 h-2.5 shrink-0 ${
+                            isActive ? 'text-white' : meta.iconColorClass
+                          }`}
+                        />
+                        <span>{meta.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         <div className="flex items-center justify-between gap-1.5 px-1">
           <button

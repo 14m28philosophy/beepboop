@@ -3,9 +3,18 @@ import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowDown,
   AtSign,
+  Bell,
+  ChevronDown,
+  ChevronUp,
+  Info,
+  KeyRound,
   Menu,
+  MoreVertical,
   Phone,
-  ShieldCheck,
+  Pin,
+  PinOff,
+  ScrollText,
+  Search,
   X,
 } from 'lucide-react';
 import chatBackdropDark from './assets/images/chat_backdrop_dark_1796303945875.jpg';
@@ -54,11 +63,15 @@ import {
   subscribeNameRequests,
   subscribeNotifications,
   subscribeOwnMember,
+  toggleMessagePin,
+  toggleMessageReaction,
   updateChatMessageContent,
+  updateMemberAvailabilityStatus,
 } from './services/communityFirestore';
 import {
   AppNotification,
   Attachment,
+  AvailabilityStatus,
   BotChartData,
   CallParticipant,
   ChatMessage,
@@ -287,6 +300,33 @@ function buildClientAnalyticsSnapshot(params: {
     .filter((m) => onlineSet.has(m.id))
     .map((m) => m.fullName);
 
+  const callLogHistory = messages
+    .filter((m) => Boolean(m.callLog))
+    .slice(-100)
+    .map((m) => ({
+      id: m.id,
+      senderId: m.senderId || '__system__',
+      event: m.callLog!.event,
+      actorName: m.callLog!.actorName,
+      time: new Date(m.createdAt).toISOString(),
+      ...(typeof m.callLog!.durationSec === 'number'
+        ? { durationSec: m.callLog!.durationSec }
+        : {}),
+      ...(typeof m.callLog!.participantCount === 'number'
+        ? { participantCount: m.callLog!.participantCount }
+        : {}),
+    }));
+
+  const pinnedMessagesSummary = messages
+    .filter((m) => Boolean(m.pinned))
+    .slice(-15)
+    .map((m) => ({
+      id: m.id,
+      senderName: m.senderName || 'Member',
+      snippet: (m.content || '').trim().slice(0, 180) || 'Attachment',
+      ...(m.pinnedByName ? { pinnedByName: m.pinnedByName } : {}),
+    }));
+
   return {
     generatedAt: new Date().toISOString(),
     appOverview: {
@@ -306,11 +346,12 @@ function buildClientAnalyticsSnapshot(params: {
         : 0,
       callParticipantNames: callParticipants.map((p) => p.fullName),
       pendingNameRequestsCount: nameRequests.filter((r) => r.status === 'pending').length,
+      pinnedMessagesCount: pinnedMessagesSummary.length,
       appStructureAndFeatures: [
         'Real-time Google Login & permanent Firestore accounts (Founder auto-assigned first with Group Code creation; subsequent users join as Members via the Group Code).',
-        'Group Chat View: real-time Firestore messaging, swipe/button reply, @mention counter, edit/delete, voice notes, photo/video/document attachments & fullscreen preview, plus @MrBot verified-only assistant.',
+        'Group Chat View: real-time Firestore messaging, swipe/button reply, tap-to-open reactions & Pin/Unpin menu, @mention counter, edit/delete, voice notes, photo/video/document attachments & fullscreen preview, top-right three-dot menu with real-time keyword search bar, plus @MrBot verified-only assistant.',
         'Voice Call Room Page: WebRTC group audio call room with mute/unmute, speaker view, ping members to join, Founder End Call for Everyone, and seamless switch back to chat.',
-        'Sidebar: Online & All Members directory (Founder can Verify, Make Admin, Timed Mute via AI duration parser, Remove, or Permanent Ban) and Founder-managed Group Code behind cubical blur.',
+        'Sidebar: Online & All Members directory with live availability status badges (Available, Focusing, Do Not Disturb) and Founder-managed Group Code behind cubical blur.',
         'Profile Edit & Locked Name Change: bio updates anytime; changing display name requires submitting a request to the Founder.',
         'Community Rules Page & Notifications Bell Modal: group standards, Founder Name Change Requests inbox, call invites, and moderation alerts.',
       ],
@@ -318,6 +359,8 @@ function buildClientAnalyticsSnapshot(params: {
     memberStats,
     dailyMessageCounts,
     recentConversation,
+    callLogHistory,
+    pinnedMessagesSummary,
   };
 }
 
@@ -358,6 +401,10 @@ export default function App() {
 
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
   const [activeView, setActiveView] = useState<'chat' | 'rules' | 'call'>('chat');
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [pinnedExpanded, setPinnedExpanded] = useState(false);
+  const [activeMessageMenuId, setActiveMessageMenuId] = useState<string | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
   const [previewMedia, setPreviewMedia] = useState<Attachment | null>(null);
 
@@ -365,11 +412,15 @@ export default function App() {
   const [voiceDurationSec, setVoiceDurationSec] = useState(0);
   const [typingMembers, setTypingMembers] = useState<TypingMember[]>([]);
   const [moderationNotice, setModerationNotice] = useState<string | null>(null);
-  const [infoNotice, setInfoNotice] = useState<string | null>(null);
+  const [infoNotice, setInfoNotice] = useState<{
+    text: string;
+    icon: 'info' | 'pin' | 'unpin' | 'phone' | 'key';
+  } | null>(null);
   const [isScrolledUp, setIsScrolledUp] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const wsReconnectRef = useRef<number | null>(null);
+  const headerMenuRef = useRef<HTMLDivElement>(null);
   const mainScrollRef = useRef<HTMLElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const moderationTimerRef = useRef<number | null>(null);
@@ -455,6 +506,26 @@ export default function App() {
   }, [messages]);
 
   useEffect(() => {
+    if (!headerMenuOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (headerMenuRef.current && !headerMenuRef.current.contains(ev.target as Node)) {
+        setHeaderMenuOpen(false);
+      }
+    };
+    const handleEscape = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setHeaderMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [headerMenuOpen]);
+
+  useEffect(() => {
     return () => {
       if (moderationTimerRef.current) window.clearTimeout(moderationTimerRef.current);
       if (infoTimerRef.current) window.clearTimeout(infoTimerRef.current);
@@ -494,16 +565,36 @@ export default function App() {
     }, 6500);
   }, []);
 
-  const showInfoNotice = useCallback((notice: string) => {
-    setInfoNotice(notice);
-    if (infoTimerRef.current) {
-      window.clearTimeout(infoTimerRef.current);
-    }
-    infoTimerRef.current = window.setTimeout(() => {
-      setInfoNotice(null);
-      infoTimerRef.current = null;
-    }, 4500);
-  }, []);
+  const showInfoNotice = useCallback(
+    (
+      notice: string,
+      explicitIcon?: 'info' | 'pin' | 'unpin' | 'phone' | 'key'
+    ) => {
+      const resolvedIcon: 'info' | 'pin' | 'unpin' | 'phone' | 'key' =
+        explicitIcon ??
+        (/unpinned/i.test(notice)
+          ? 'unpin'
+          : /pinned/i.test(notice)
+            ? 'pin'
+            : /community code/i.test(notice)
+              ? 'key'
+              : /(audio call|voice call|microphone|voice recording|voice message)/i.test(
+                    notice
+                  )
+                ? 'phone'
+                : 'info');
+
+      setInfoNotice({ text: notice, icon: resolvedIcon });
+      if (infoTimerRef.current) {
+        window.clearTimeout(infoTimerRef.current);
+      }
+      infoTimerRef.current = window.setTimeout(() => {
+        setInfoNotice(null);
+        infoTimerRef.current = null;
+      }, 4500);
+    },
+    []
+  );
 
   const sendWsMessage = useCallback((payload: unknown): boolean => {
     const ws = wsRef.current;
@@ -535,6 +626,10 @@ export default function App() {
     setReplyingTo(null);
     setEditingProfile(false);
     setBotMode(false);
+    setHeaderMenuOpen(false);
+    setSearchQuery('');
+    setPinnedExpanded(false);
+    setActiveMessageMenuId(null);
     setActiveView('chat');
     messagesInitializedRef.current = false;
     knownMessageIdsRef.current.clear();
@@ -557,8 +652,22 @@ export default function App() {
     return true;
   }, [memberProfile?.isMuted, memberProfile?.mutedUntil, muteClockMs]);
 
-  const isExemptFromAudioModeration = Boolean(
-    memberProfile?.isFounder || memberProfile?.verified || memberProfile?.isAdmin
+  const founderName = useMemo(
+    () => members.find((m) => m.isFounder)?.fullName || 'Founder',
+    [members]
+  );
+
+  const mutedMembersForVoiceCommand = useMemo(
+    () =>
+      members
+        .filter(
+          (m) =>
+            !m.isFounder &&
+            m.isMuted &&
+            (m.mutedUntil == null || m.mutedUntil <= 0 || muteClockMs < m.mutedUntil)
+        )
+        .map((m) => ({ id: m.id, fullName: m.fullName })),
+    [members, muteClockMs]
   );
 
   const canUseBot = Boolean(
@@ -571,22 +680,54 @@ export default function App() {
     }
   }, [botMode, canUseBot]);
 
-  const handleAudioAbuseDetected = useCallback(async () => {
-    const me = memberProfileRef.current;
-    if (!me) return;
-    try {
-      await applySelfAudioMute(me.id);
-      sendWsMessage({
-        type: 'member:refresh',
-        member: { ...me, isMuted: true, mutedUntil: null },
-      });
-      showModerationNotice(
-        'Abusive speech detected during voice call — you were muted for call and chat.'
-      );
-    } catch {
-      // Ignore duplicate mute errors
-    }
-  }, [sendWsMessage, showModerationNotice]);
+  const handleAudioAbuseDetected = useCallback(
+    async (info: {
+      mutedUntil?: number | null;
+      muteLabel?: string;
+      reason?: string;
+    }) => {
+      const me = memberProfileRef.current;
+      if (!me || me.isFounder) return;
+      try {
+        await applySelfAudioMute(me.id, info);
+        sendWsMessage({
+          type: 'member:refresh',
+          member: { ...me, isMuted: true, mutedUntil: info.mutedUntil ?? null },
+        });
+        showModerationNotice(
+          info.reason ||
+            'Abusive speech detected during voice call — you were muted for 1 hour.'
+        );
+      } catch {
+        // Ignore duplicate mute errors
+      }
+    },
+    [sendWsMessage, showModerationNotice]
+  );
+
+  const handleFounderVoiceUnmute = useCallback(
+    async (targetId: string, targetName: string) => {
+      const founder = memberProfileRef.current;
+      if (!founder || !founder.isFounder) return;
+      const target = membersRef.current.find((m) => m.id === targetId);
+      if (!target) return;
+      try {
+        await performMemberAction({
+          actor: founder,
+          target,
+          action: 'unmute',
+        });
+        sendWsMessage({
+          type: 'call:unmute_member',
+          targetId,
+        });
+        showInfoNotice(`${targetName} was unmuted.`);
+      } catch {
+        // Ignore transient unmute error
+      }
+    },
+    [sendWsMessage, showInfoNotice]
+  );
 
   const handleCallPingNotifications = useCallback((targetMemberId?: string) => {
     const me = memberProfileRef.current;
@@ -605,12 +746,15 @@ export default function App() {
     currentMemberId: memberProfile?.id || null,
     getIdToken,
     serverMuted: isCurrentlyMuted,
-    isExemptFromAudioModeration,
+    isFounder: Boolean(memberProfile?.isFounder),
+    founderName,
+    mutedMembersForVoiceCommand,
     callParticipants,
     serverCallStartedAt: callStartedAt,
     sendWsMessage,
     onErrorNotice: showInfoNotice,
     onAudioAbuseDetected: handleAudioAbuseDetected,
+    onFounderVoiceUnmute: handleFounderVoiceUnmute,
     onPingMember: handleCallPingNotifications,
   });
 
@@ -1023,6 +1167,10 @@ export default function App() {
               showModerationNotice(reason);
               break;
             }
+            case 'call:force_unmute': {
+              showInfoNotice('You have been unmuted for calls and group chat.');
+              break;
+            }
             default:
               break;
           }
@@ -1417,6 +1565,30 @@ export default function App() {
                         ) {
                           continue;
                         }
+                        if (
+                          msgObj &&
+                          (msgObj.callLog || msgObj.senderId === '__system__') &&
+                          !me.isFounder
+                        ) {
+                          continue;
+                        }
+                        if (
+                          msgObj &&
+                          msgObj.senderId === '__guard__' &&
+                          !me.isFounder &&
+                          !me.isAdmin
+                        ) {
+                          continue;
+                        }
+                        if (
+                          msgObj &&
+                          msgObj.senderId === '__mrbot__' &&
+                          !me.isFounder &&
+                          !me.isAdmin &&
+                          !me.verified
+                        ) {
+                          continue;
+                        }
                         try {
                           await deleteChatMessage(targetMsgId);
                         } catch {
@@ -1592,7 +1764,14 @@ export default function App() {
   }, []);
 
   const startVoiceRecording = async () => {
-    if (isRecordingVoice || !memberProfile || (canUseBot && botMode)) return;
+    if (
+      isRecordingVoice ||
+      !memberProfile ||
+      (canUseBot && botMode) ||
+      replyingToRef.current?.role === 'assistant'
+    ) {
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       showInfoNotice('Voice recording is not supported in this browser.');
       return;
@@ -1790,6 +1969,73 @@ export default function App() {
     },
     [getIdToken, showInfoNotice, showModerationNotice]
   );
+
+  const handleUpdateAvailabilityStatus = useCallback(
+    async (status: AvailabilityStatus) => {
+      const me = memberProfileRef.current;
+      if (!me) return;
+      setMemberProfile((prev) =>
+        prev ? { ...prev, availabilityStatus: status } : prev
+      );
+      setMembers((prev) =>
+        prev.map((m) => (m.id === me.id ? { ...m, availabilityStatus: status } : m))
+      );
+      try {
+        await updateMemberAvailabilityStatus(me.id, status);
+      } catch (err) {
+        showInfoNotice(
+          err instanceof Error ? err.message : 'Unable to update availability status.'
+        );
+      }
+    },
+    [showInfoNotice]
+  );
+
+  const handleTogglePin = useCallback(
+    (msg: ChatMessage) => {
+      const me = memberProfileRef.current;
+      if (!me || (!me.isFounder && !me.isAdmin)) return;
+      const nextPinned = !msg.pinned;
+      void toggleMessagePin({
+        messageId: msg.id,
+        pinned: nextPinned,
+        actor: me,
+      })
+        .then(() => {
+          showInfoNotice(
+            nextPinned ? 'Message pinned to the top of the chat.' : 'Message unpinned.',
+            nextPinned ? 'pin' : 'unpin'
+          );
+        })
+        .catch((err) => {
+          showInfoNotice(
+            err instanceof Error ? err.message : 'Unable to update pinned message.'
+          );
+        });
+    },
+    [showInfoNotice]
+  );
+
+  const handleToggleReaction = useCallback(
+    (messageId: string, emoji: string) => {
+      const me = memberProfileRef.current;
+      if (!me) return;
+      void toggleMessageReaction({
+        messageId,
+        emoji,
+        memberId: me.id,
+      }).catch((err) => {
+        showInfoNotice(
+          err instanceof Error ? err.message : 'Unable to update reaction.'
+        );
+      });
+    },
+    [showInfoNotice]
+  );
+
+  const handleToggleMessageMenu = useCallback((messageId: string) => {
+    setActiveMessageMenuId((prev) => (prev === messageId ? null : messageId));
+  }, []);
 
   const handleRegenerateCode = useCallback(async () => {
     if (!memberProfile?.isFounder) return;
@@ -2007,6 +2253,34 @@ export default function App() {
     return members.find((m) => m.id === selectedMemberForAction.id) || null;
   }, [members, selectedMemberForAction]);
 
+  const pinnedMessages = useMemo(
+    () =>
+      messages
+        .filter((m) => Boolean(m.pinned))
+        .sort((a, b) => (b.pinnedAt || b.createdAt) - (a.pinnedAt || a.createdAt)),
+    [messages]
+  );
+
+  const trimmedSearchQuery = searchQuery.trim().toLowerCase();
+
+  const displayedMessages = useMemo(() => {
+    if (!trimmedSearchQuery) return messages;
+    return messages.filter((m) => {
+      if ((m.content || '').toLowerCase().includes(trimmedSearchQuery)) return true;
+      if ((m.senderName || '').toLowerCase().includes(trimmedSearchQuery)) return true;
+      if ((m.replyTo?.contentSnippet || '').toLowerCase().includes(trimmedSearchQuery)) {
+        return true;
+      }
+      if (
+        Array.isArray(m.attachments) &&
+        m.attachments.some((att) => att.name.toLowerCase().includes(trimmedSearchQuery))
+      ) {
+        return true;
+      }
+      return false;
+    });
+  }, [messages, trimmedSearchQuery]);
+
   const appContent = !memberProfile ? (
     restoringSession ? (
       <div className="min-h-screen w-screen flex items-center justify-center bg-gradient-to-br from-[#DFD3F6] via-[#D6C7F3] to-[#C9B4EE] dark:from-[#1A1030] dark:via-[#21143B] dark:to-[#140B26] text-[#210F3F] dark:text-[#F5EEFF]">
@@ -2054,6 +2328,7 @@ export default function App() {
           onEditProfile={() => setEditingProfile(true)}
           onRegenerateCode={() => void handleRegenerateCode()}
           onSelectMember={(member) => setSelectedMemberForAction(member)}
+          onUpdateAvailabilityStatus={(status) => void handleUpdateAvailabilityStatus(status)}
           onLogout={() => void handleLogout()}
         />
 
@@ -2116,7 +2391,7 @@ export default function App() {
             />
           ) : (
             <>
-              <header className="relative z-20 px-4 sm:px-6 py-2.5 border-b border-white/45 dark:border-purple-200/15 bg-white/24 dark:bg-[#190F30]/32 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_4px_24px_-8px_rgba(91,33,182,0.14)] flex items-center justify-between gap-4 shrink-0">
+              <header className="relative z-30 px-4 sm:px-6 py-2.5 border-b border-white/45 dark:border-purple-200/15 bg-white/24 dark:bg-[#190F30]/32 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_4px_24px_-8px_rgba(91,33,182,0.14)] flex items-center justify-between gap-4 shrink-0">
                 <div className="flex items-center gap-3 min-w-0">
                   <button
                     type="button"
@@ -2148,15 +2423,158 @@ export default function App() {
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setActiveView('rules')}
-                  title="Protected Community Chat"
-                  aria-label="Protected Community Chat — View community safety rules"
-                  className="inline-flex items-center justify-center w-8 h-8 rounded-full text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/12 transition-colors shrink-0 cursor-pointer"
-                >
-                  <ShieldCheck className="w-[18px] h-[18px] stroke-[2.2]" />
-                </button>
+                {/* Top-Right Three-Dot Menu with Real-Time Search & Chat Options */}
+                <div ref={headerMenuRef} className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setHeaderMenuOpen((open) => !open)}
+                    aria-expanded={headerMenuOpen}
+                    aria-haspopup="menu"
+                    aria-label="Chat options and message search"
+                    title="Search & chat options"
+                    className={`relative inline-flex items-center justify-center w-9 h-9 rounded-xl transition-colors cursor-pointer ${
+                      headerMenuOpen || Boolean(trimmedSearchQuery)
+                        ? 'bg-purple-700 text-white dark:bg-purple-500 shadow-xs'
+                        : 'text-purple-900 dark:text-purple-100 hover:bg-white/35 dark:hover:bg-purple-500/25'
+                    }`}
+                  >
+                    <MoreVertical className="w-4 h-4" />
+                    {Boolean(trimmedSearchQuery) && !headerMenuOpen && (
+                      <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border border-white dark:border-[#190F30]" />
+                    )}
+                  </button>
+
+                  <AnimatePresence>
+                    {headerMenuOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                        transition={{ duration: 0.16 }}
+                        role="menu"
+                        aria-label="Chat menu"
+                        className="absolute right-0 top-11 w-[290px] sm:w-[320px] rounded-2xl border border-purple-400/40 dark:border-purple-300/25 bg-[#F2ECFE] dark:bg-[#271847] shadow-2xl p-3 space-y-2.5 z-50"
+                      >
+                        {/* Real-Time Keyword Search Bar */}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-purple-800 dark:text-purple-200 px-0.5">
+                            <span>Search Messages</span>
+                            {trimmedSearchQuery && (
+                              <span className="tabular-nums text-[10px] font-medium text-purple-700 dark:text-purple-300">
+                                {displayedMessages.length} match
+                                {displayedMessages.length === 1 ? '' : 'es'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 px-2.5 py-2 rounded-xl border border-purple-400/35 dark:border-purple-300/25 bg-white/75 dark:bg-[#1B1034]">
+                            <Search className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 shrink-0" />
+                            <input
+                              type="text"
+                              autoFocus
+                              value={searchQuery}
+                              onChange={(e) => setSearchQuery(e.target.value)}
+                              placeholder="Search messages by keyword…"
+                              aria-label="Search messages by keyword"
+                              className="flex-1 min-w-0 bg-transparent text-xs text-[#210F3F] dark:text-white placeholder:text-purple-700/55 dark:placeholder:text-purple-200/50 outline-none"
+                            />
+                            {searchQuery && (
+                              <button
+                                type="button"
+                                onClick={() => setSearchQuery('')}
+                                aria-label="Clear search"
+                                className="p-0.5 rounded-md text-purple-700 dark:text-purple-300 hover:bg-purple-300/40 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="h-px bg-purple-400/25 dark:bg-purple-300/15" />
+
+                        <div className="space-y-1">
+                          {pinnedMessages.length > 0 && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setActiveView('chat');
+                                setPinnedExpanded(true);
+                                setHeaderMenuOpen(false);
+                                jumpToMessageById(pinnedMessages[0].id);
+                              }}
+                              className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-2">
+                                <Pin className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300" />
+                                <span>Pinned Messages</span>
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-800 dark:text-amber-200 text-[10px] font-semibold tabular-nums">
+                                {pinnedMessages.length}
+                              </span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              setNotificationsOpen(true);
+                            }}
+                            className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              <Bell className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300" />
+                              <span>Notifications</span>
+                            </span>
+                            {unreadNotificationCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-purple-700 text-white dark:bg-purple-500 text-[10px] font-semibold tabular-nums">
+                                {unreadNotificationCount}
+                              </span>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              handleStartOrOpenCall();
+                            }}
+                            className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300" />
+                              <span>
+                                {voiceCall.inCall
+                                  ? 'Open Active Audio Call'
+                                  : callParticipants.length > 0
+                                    ? 'Join Live Audio Call'
+                                    : 'Start Audio Call'}
+                              </span>
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              setActiveView('rules');
+                            }}
+                            className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              <ScrollText className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300" />
+                              <span>Community Rules & Guidelines</span>
+                            </span>
+                          </button>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               </header>
 
               {/* Slim single-line call banner with quick mute/speaker controls while chatting */}
@@ -2185,26 +2603,208 @@ export default function App() {
                 />
               ) : (
                 <>
+                  {/* Active Keyword Search Filter Indicator */}
+                  {trimmedSearchQuery && (
+                    <div className="relative z-20 px-4 sm:px-6 py-2 border-b border-purple-400/25 dark:border-purple-300/15 bg-[#EFE8FD]/85 dark:bg-[#231542]/85 backdrop-blur-md flex items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-2 min-w-0 text-[#210F3F] dark:text-purple-100">
+                        <Search className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 shrink-0" />
+                        <span className="truncate">
+                          Showing{' '}
+                          <strong className="tabular-nums">
+                            {displayedMessages.length}
+                          </strong>{' '}
+                          result{displayedMessages.length === 1 ? '' : 's'} for &ldquo;
+                          {searchQuery.trim()}&rdquo;
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-purple-800 dark:text-purple-200 hover:bg-purple-300/50 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Clear</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Pinned Messages Section at Top of Chat View */}
+                  {pinnedMessages.length > 0 && (
+                    <section
+                      aria-label="Pinned Messages"
+                      className="relative z-20 px-4 sm:px-6 py-2 border-b border-amber-500/25 bg-[#F4EEFD]/88 dark:bg-[#271847]/88 backdrop-blur-md"
+                    >
+                      <div className="w-full max-w-4xl mx-auto">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (pinnedMessages.length > 1) {
+                                setPinnedExpanded((prev) => !prev);
+                              } else {
+                                jumpToMessageById(pinnedMessages[0].id);
+                              }
+                            }}
+                            className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer group"
+                          >
+                            <Pin className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300 shrink-0" />
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-300 shrink-0">
+                              Pinned Messages
+                              {pinnedMessages.length > 1
+                                ? ` (${pinnedMessages.length})`
+                                : ''}
+                            </span>
+                            <span className="text-xs text-[#210F3F] dark:text-purple-100 truncate">
+                              {pinnedMessages[0].senderName || 'Member'}:{' '}
+                              {pinnedMessages[0].content.trim() || 'Attachment'}
+                            </span>
+                          </button>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            {pinnedMessages.length === 1 &&
+                              (memberProfile.isFounder || memberProfile.isAdmin) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleTogglePin(pinnedMessages[0])}
+                                  title="Unpin message"
+                                  aria-label="Unpin message"
+                                  className="p-1 rounded-lg text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 transition-colors cursor-pointer"
+                                >
+                                  <PinOff className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            {pinnedMessages.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => setPinnedExpanded((prev) => !prev)}
+                                aria-label={
+                                  pinnedExpanded
+                                    ? 'Collapse pinned messages'
+                                    : 'Expand pinned messages'
+                                }
+                                className="p-1 rounded-lg text-purple-800 dark:text-purple-200 hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors cursor-pointer"
+                              >
+                                {pinnedExpanded ? (
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <AnimatePresence>
+                          {pinnedExpanded && (
+                            <motion.div
+                              initial={{ opacity: 0, height: 0 }}
+                              animate={{ opacity: 1, height: 'auto' }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: 0.16 }}
+                              className="overflow-hidden"
+                            >
+                              <div className="pt-2 space-y-1.5 max-h-44 overflow-y-auto">
+                                {pinnedMessages.map((pm) => (
+                                  <div
+                                    key={pm.id}
+                                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border border-purple-400/25 dark:border-purple-300/15 bg-white/55 dark:bg-[#1E1238]/75"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => jumpToMessageById(pm.id)}
+                                      className="flex-1 min-w-0 text-left cursor-pointer"
+                                    >
+                                      <div className="text-[11px] font-semibold text-[#210F3F] dark:text-white truncate">
+                                        {pm.senderName || 'Member'}
+                                        {pm.pinnedByName
+                                          ? ` · Pinned by ${pm.pinnedByName}`
+                                          : ''}
+                                      </div>
+                                      <div className="text-xs text-[#442874] dark:text-purple-200/85 truncate">
+                                        {pm.content.trim() || 'Attachment'}
+                                      </div>
+                                    </button>
+                                    {(memberProfile.isFounder ||
+                                      memberProfile.isAdmin) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleTogglePin(pm)}
+                                        aria-label="Unpin message"
+                                        title="Unpin message"
+                                        className="p-1 rounded-lg text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 transition-colors shrink-0 cursor-pointer"
+                                      >
+                                        <PinOff className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+                    </section>
+                  )}
+
                   {/* Scrollable Chat Viewport + Floating @ Reply Tracker & Animated Arrow */}
                   <div className="relative z-10 flex-1 min-h-0 flex flex-col">
                     <main
                       ref={mainScrollRef}
                       onScroll={handleChatScroll}
+                      onClick={() => {
+                        if (activeMessageMenuId) {
+                          setActiveMessageMenuId(null);
+                        }
+                      }}
                       className="flex-1 overflow-y-auto overflow-x-hidden"
                     >
                       {messages.length === 0 && activeOtherTypers.length === 0 ? (
                         <WelcomeHero memberProfile={memberProfile} />
+                      ) : displayedMessages.length === 0 && trimmedSearchQuery ? (
+                        <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-14 text-center space-y-3">
+                          <p className="text-sm font-medium text-[#210F3F] dark:text-purple-100">
+                            No messages match &ldquo;{searchQuery.trim()}&rdquo;.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery('')}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 transition-colors cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Reset search</span>
+                          </button>
+                        </div>
                       ) : (
                         <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-5">
-                          {messages.map((msg) => (
+                          {displayedMessages.map((msg) => (
                             <MessageItem
                               key={msg.id}
                               message={msg}
                               currentMemberId={memberProfile.id}
                               canFounderModerate={memberProfile.isFounder}
+                              canAdminModerate={Boolean(
+                                memberProfile.isFounder || memberProfile.isAdmin
+                              )}
+                              canDeleteBotMessages={Boolean(
+                                memberProfile.isFounder ||
+                                  memberProfile.isAdmin ||
+                                  memberProfile.verified
+                              )}
+                              canPin={Boolean(
+                                memberProfile.isFounder || memberProfile.isAdmin
+                              )}
+                              isActionMenuOpen={activeMessageMenuId === msg.id}
                               replyCount={replyCountByTargetId[msg.id] || 0}
                               isHighlighted={msg.id === highlightedMessageId}
-                              onReplyMessage={(m) => setReplyingTo(m)}
+                              onToggleActionMenu={handleToggleMessageMenu}
+                              onTogglePin={handleTogglePin}
+                              onToggleReaction={handleToggleReaction}
+                              onReplyMessage={(m) => {
+                                if (m.role === 'assistant' && isRecordingVoice) {
+                                  cancelVoiceRecording();
+                                }
+                                setReplyingTo(m);
+                              }}
                               onJumpToMessage={jumpToMessageById}
                               onJumpToLatestReply={handleJumpToLatestReply}
                               onEditMessage={handleEditMessage}
@@ -2345,8 +2945,18 @@ export default function App() {
                       >
                         <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-purple-400/40 dark:border-purple-300/25 bg-[#EAE2FB] dark:bg-[#312056] text-[#210F3F] dark:text-purple-100 text-xs">
                           <div className="flex items-center gap-2 min-w-0">
-                            <Phone className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 shrink-0" />
-                            <span className="truncate">{infoNotice}</span>
+                            {infoNotice.icon === 'pin' ? (
+                              <Pin className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300 shrink-0" />
+                            ) : infoNotice.icon === 'unpin' ? (
+                              <PinOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300 shrink-0" />
+                            ) : infoNotice.icon === 'phone' ? (
+                              <Phone className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 shrink-0" />
+                            ) : infoNotice.icon === 'key' ? (
+                              <KeyRound className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 shrink-0" />
+                            ) : (
+                              <Info className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 shrink-0" />
+                            )}
+                            <span className="truncate">{infoNotice.text}</span>
                           </div>
                           <button
                             type="button"

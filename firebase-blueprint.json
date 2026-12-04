@@ -144,6 +144,11 @@
           "enum": ["purple"],
           "description": "Avatar theme color."
         },
+        "availabilityStatus": {
+          "type": "string",
+          "enum": ["available", "focusing", "dnd"],
+          "description": "Member availability status badge in directory."
+        },
         "isFounder": {
           "type": "boolean",
           "description": "True only for the initial Community Founder."
@@ -362,6 +367,30 @@
         "chart": {
           "type": "object",
           "description": "Optional MrBot chart data."
+        },
+        "reactions": {
+          "type": "object",
+          "description": "Optional emoji reaction map (emoji -> array of member UIDs)."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "True if pinned to the top of chat by Founder or Admin."
+        },
+        "pinnedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when pinned."
+        },
+        "pinnedBy": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "UID of the Founder or Admin who pinned the message."
+        },
+        "pinnedByName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60,
+          "description": "Display name of the Founder or Admin who pinned the message."
         },
         "editedAtMs": {
           "type": "integer"

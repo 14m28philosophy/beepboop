@@ -114,6 +114,10 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAvailabilityStatus(status) {
+      return status in ['available', 'focusing', 'dnd'];
+    }
+
     function isValidMemberProfile(data) {
       return data.keys().hasAll([
           'id', 'fullName', 'roleTitle', 'bio', 'avatarColor',
@@ -123,7 +127,7 @@ service cloud.firestore {
           'joinedAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'fullName', 'roleTitle', 'bio', 'avatarColor',
+          'id', 'fullName', 'roleTitle', 'bio', 'avatarColor', 'availabilityStatus',
           'isFounder', 'isAdmin', 'verified', 'inviteCodeHash',
           'nameChangePending', 'nameChangeApproved',
           'isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem',
@@ -134,6 +138,7 @@ service cloud.firestore {
         && data.roleTitle in ['Community Founder', 'Community Admin', 'Member']
         && data.bio is string && data.bio.size() <= 120
         && data.avatarColor == 'purple'
+        && (!('availabilityStatus' in data) || isValidAvailabilityStatus(data.availabilityStatus))
         && data.isFounder is bool
         && data.isAdmin is bool
         && data.verified is bool
@@ -187,6 +192,7 @@ service cloud.firestore {
           'id', 'role', 'content', 'senderId', 'senderName',
           'senderRoleTitle', 'senderAvatarColor', 'senderVerified',
           'attachments', 'replyTo', 'callLog', 'chart',
+          'reactions', 'pinned', 'pinnedAtMs', 'pinnedBy', 'pinnedByName',
           'editedAtMs', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -202,6 +208,11 @@ service cloud.firestore {
         && (!('replyTo' in data) || data.replyTo is map)
         && (!('callLog' in data) || data.callLog is map)
         && (!('chart' in data) || data.chart is map)
+        && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 24))
+        && (!('pinned' in data) || data.pinned is bool)
+        && (!('pinnedAtMs' in data) || (data.pinnedAtMs is int && data.pinnedAtMs >= 0))
+        && (!('pinnedBy' in data) || (data.pinnedBy is string && data.pinnedBy.size() <= 128))
+        && (!('pinnedByName' in data) || (data.pinnedByName is string && data.pinnedByName.size() <= 60))
         && data.editedAtMs is int && data.editedAtMs >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -369,12 +380,10 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['nameChangePending', 'updatedAt'])
           )
           ||
-          // Action 3: Self audio-call automatic mute for unverified member
+          // Action 3: Self audio-call automatic mute for non-founder members caught by audio guard
           (
             memberId == request.auth.uid
             && existing().isFounder == false
-            && existing().isAdmin == false
-            && existing().verified == false
             && incoming().isMuted == true
             && incoming().mutedBySystem == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem', 'updatedAt'])
@@ -398,6 +407,14 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['isAdmin', 'verified', 'roleTitle', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem', 'updatedAt'])
             )
+          )
+          ||
+          // Action 6: Self availability status update
+          (
+            memberId == request.auth.uid
+            && 'availabilityStatus' in incoming()
+            && isValidAvailabilityStatus(incoming().availabilityStatus)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availabilityStatus', 'updatedAt'])
           )
         );
 
@@ -509,9 +526,6 @@ service cloud.firestore {
       allow update: if isActiveMember()
         && isValidId(messageId)
         && isValidMessage(incoming())
-        && existing().role == 'user'
-        && existing().senderId == request.auth.uid
-        && !isCallerMutedNow()
         && incoming().id == existing().id
         && incoming().role == existing().role
         && incoming().senderId == existing().senderId
@@ -521,15 +535,47 @@ service cloud.firestore {
         && incoming().senderVerified == existing().senderVerified
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'editedAtMs', 'updatedAt']);
+        && (
+          (
+            existing().role == 'user'
+            && existing().senderId == request.auth.uid
+            && !isCallerMutedNow()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'editedAtMs', 'updatedAt'])
+          )
+          ||
+          (
+            incoming().content == existing().content
+            && incoming().editedAtMs == existing().editedAtMs
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
+          )
+          ||
+          (
+            isAdmin()
+            && incoming().content == existing().content
+            && incoming().editedAtMs == existing().editedAtMs
+            && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'pinnedAtMs', 'pinnedBy', 'pinnedByName', 'updatedAt'])
+          )
+        );
 
       allow delete: if isActiveMember()
         && isValidId(messageId)
         && (
-          existing().senderId == request.auth.uid ||
-          existing().role == 'assistant' ||
-          isFounder() ||
-          (isActiveVerifiedMember() && !isFounderUid(existing().senderId))
+          (
+            existing().role == 'user'
+            && (
+              existing().senderId == request.auth.uid ||
+              (!isFounderUid(existing().senderId) && isActiveVerifiedMember())
+            )
+          )
+          ||
+          (
+            existing().role == 'assistant'
+            && (
+              (('callLog' in existing() || existing().senderId == '__system__') && isFounder()) ||
+              (!('callLog' in existing()) && existing().senderId == '__guard__' && isAdmin()) ||
+              (!('callLog' in existing()) && existing().senderId == '__mrbot__' && isActiveVerifiedMember())
+            )
+          )
         );
     }
 

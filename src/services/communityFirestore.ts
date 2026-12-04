@@ -9,6 +9,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -19,6 +20,7 @@ import { OperationType, auth, db, handleFirestoreError } from '../firebase';
 import type {
   AppNotification,
   Attachment,
+  AvailabilityStatus,
   BotChartData,
   CallLogMetadata,
   ChatMessage,
@@ -122,6 +124,9 @@ function mapMemberDoc(raw: Record<string, unknown>, email?: string): MemberProfi
   const rawMutedUntil =
     typeof raw.mutedUntil === 'number' && raw.mutedUntil > 0 ? raw.mutedUntil : null;
   const expiredMute = isMuted && muteIsTimed && rawMutedUntil !== null && Date.now() >= rawMutedUntil;
+  const rawStatus = raw.availabilityStatus;
+  const availabilityStatus: AvailabilityStatus =
+    rawStatus === 'focusing' || rawStatus === 'dnd' ? rawStatus : 'available';
 
   return {
     id: String(raw.id || ''),
@@ -130,6 +135,7 @@ function mapMemberDoc(raw: Record<string, unknown>, email?: string): MemberProfi
     bio: String(raw.bio || ''),
     email,
     avatarColor: 'purple',
+    availabilityStatus,
     isFounder,
     isAdmin,
     verified,
@@ -172,6 +178,32 @@ function mapMessageDoc(raw: Record<string, unknown>): ChatMessage {
   }
   if (raw.chart && typeof raw.chart === 'object') {
     msg.chart = raw.chart as BotChartData;
+  }
+  if (raw.reactions && typeof raw.reactions === 'object' && !Array.isArray(raw.reactions)) {
+    const cleanReactions: Record<string, string[]> = {};
+    for (const [emoji, voters] of Object.entries(raw.reactions as Record<string, unknown>)) {
+      if (typeof emoji === 'string' && emoji.trim() && Array.isArray(voters)) {
+        const cleanVoters = voters.filter((v): v is string => typeof v === 'string' && v.length > 0);
+        if (cleanVoters.length > 0) {
+          cleanReactions[emoji] = cleanVoters;
+        }
+      }
+    }
+    if (Object.keys(cleanReactions).length > 0) {
+      msg.reactions = cleanReactions;
+    }
+  }
+  if (raw.pinned === true) {
+    msg.pinned = true;
+    if (typeof raw.pinnedAtMs === 'number' && raw.pinnedAtMs > 0) {
+      msg.pinnedAt = raw.pinnedAtMs;
+    }
+    if (typeof raw.pinnedBy === 'string' && raw.pinnedBy) {
+      msg.pinnedBy = raw.pinnedBy;
+    }
+    if (typeof raw.pinnedByName === 'string' && raw.pinnedByName) {
+      msg.pinnedByName = raw.pinnedByName;
+    }
   }
   return msg;
 }
@@ -325,6 +357,7 @@ export async function createFounderCommunity(params: {
     roleTitle: 'Community Founder',
     bio: cleanBio,
     avatarColor: 'purple',
+    availabilityStatus: 'available',
     isFounder: true,
     isAdmin: false,
     verified: true,
@@ -423,6 +456,7 @@ export async function joinMemberWithCode(params: {
     roleTitle: 'Member',
     bio: cleanBio,
     avatarColor: 'purple',
+    availabilityStatus: 'available',
     isFounder: false,
     isAdmin: false,
     verified: false,
@@ -932,14 +966,28 @@ export async function performMemberAction(params: {
   }
 }
 
-export async function applySelfAudioMute(memberId: string): Promise<void> {
+export async function applySelfAudioMute(
+  memberId: string,
+  options?: {
+    mutedUntil?: number | null;
+    muteLabel?: string;
+    reason?: string;
+  }
+): Promise<void> {
+  const hasTimed = typeof options?.mutedUntil === 'number' && options.mutedUntil > 0;
+  const mutedUntilVal = hasTimed ? Math.round(options!.mutedUntil!) : 0;
+  const label = (
+    options?.muteLabel || (hasTimed ? '1 hour' : 'Until unmuted by Founder or Verified Member')
+  ).slice(0, 80);
+  const reason = (options?.reason || 'Abusive language detected during voice call').slice(0, 160);
+
   const batch = writeBatch(db);
   batch.update(doc(db, 'members', memberId), {
     isMuted: true,
-    mutedUntil: 0,
-    muteIsTimed: false,
-    muteLabel: 'Until unmuted by Founder or Verified Member',
-    muteReason: 'Abusive language detected during voice call',
+    mutedUntil: mutedUntilVal,
+    muteIsTimed: hasTimed,
+    muteLabel: label,
+    muteReason: reason,
     mutedBySystem: true,
     updatedAt: serverTimestamp(),
   });
@@ -949,8 +997,9 @@ export async function applySelfAudioMute(memberId: string): Promise<void> {
     memberId,
     type: 'abuse_warning',
     title: 'Muted for Call & Chat',
-    message:
-      'You were muted during the audio call for abusive speech. Only the Community Founder or a verified member can unmute you.',
+    message: hasTimed
+      ? `${reason} You were muted for ${label} until the timer ends or the Founder unmutes you.`
+      : `${reason} Only the Community Founder or a verified member can unmute you.`,
     read: false,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -959,6 +1008,23 @@ export async function applySelfAudioMute(memberId: string): Promise<void> {
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `members/${memberId}`);
+  }
+}
+
+export async function updateMemberAvailabilityStatus(
+  memberId: string,
+  status: AvailabilityStatus
+): Promise<void> {
+  const safeStatus: AvailabilityStatus =
+    status === 'focusing' || status === 'dnd' ? status : 'available';
+  const path = `members/${memberId}`;
+  try {
+    await updateDoc(doc(db, 'members', memberId), {
+      availabilityStatus: safeStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
@@ -1069,6 +1135,88 @@ export async function deleteChatMessage(messageId: string): Promise<void> {
     await deleteDoc(doc(db, 'messages', messageId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function toggleMessageReaction(params: {
+  messageId: string;
+  emoji: string;
+  memberId: string;
+}): Promise<void> {
+  const cleanEmoji = params.emoji.trim().slice(0, 16);
+  if (!cleanEmoji || !params.memberId) return;
+  const path = `messages/${params.messageId}`;
+  const msgRef = doc(db, 'messages', params.messageId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(msgRef);
+      if (!snap.exists()) return;
+      const data = snap.data() as Record<string, unknown>;
+      const rawMap =
+        data.reactions && typeof data.reactions === 'object' && !Array.isArray(data.reactions)
+          ? (data.reactions as Record<string, unknown>)
+          : {};
+
+      const nextMap: Record<string, string[]> = {};
+      for (const [k, v] of Object.entries(rawMap)) {
+        if (typeof k === 'string' && Array.isArray(v)) {
+          const list = v.filter((id): id is string => typeof id === 'string' && id.length > 0);
+          if (list.length > 0) {
+            nextMap[k] = list;
+          }
+        }
+      }
+
+      const alreadyReactedSameEmoji = (nextMap[cleanEmoji] || []).includes(
+        params.memberId
+      );
+
+      for (const emojiKey of Object.keys(nextMap)) {
+        const filtered = nextMap[emojiKey].filter((id) => id !== params.memberId);
+        if (filtered.length > 0) {
+          nextMap[emojiKey] = filtered;
+        } else {
+          delete nextMap[emojiKey];
+        }
+      }
+
+      if (!alreadyReactedSameEmoji) {
+        if (!(cleanEmoji in nextMap) && Object.keys(nextMap).length >= 24) {
+          throw new Error('Maximum reaction variety reached for this message.');
+        }
+        nextMap[cleanEmoji] = [...(nextMap[cleanEmoji] || []), params.memberId];
+      }
+
+      tx.update(msgRef, {
+        reactions: nextMap,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleMessagePin(params: {
+  messageId: string;
+  pinned: boolean;
+  actor: MemberProfile;
+}): Promise<void> {
+  if (!params.actor.isFounder && !params.actor.isAdmin) {
+    throw new Error('Only Founders and Admins can pin or unpin messages.');
+  }
+  const path = `messages/${params.messageId}`;
+  try {
+    await updateDoc(doc(db, 'messages', params.messageId), {
+      pinned: params.pinned,
+      pinnedAtMs: params.pinned ? Date.now() : 0,
+      pinnedBy: params.pinned ? params.actor.id : '',
+      pinnedByName: params.pinned ? params.actor.fullName.slice(0, 60) : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 

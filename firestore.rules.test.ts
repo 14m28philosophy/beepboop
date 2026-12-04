@@ -120,4 +120,25 @@ export const DIRTY_DOZEN_PAYLOADS = [
     payload: { status: 'accepted', updatedAt: new Date(0) },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '13. Non-founder Admin attempting to delete a group audio call log message',
+    auth: { uid: 'admin_uid', token: { email_verified: true } },
+    operation: 'delete',
+    path: '/messages/call_log_msg',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '14. Unverified member attempting to delete a @MrBot message',
+    auth: { uid: 'unverified_member_uid', token: { email_verified: true } },
+    operation: 'delete',
+    path: '/messages/mrbot_msg',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '15. Verified non-admin member attempting to delete an official BeepBoop safety guard notice',
+    auth: { uid: 'verified_member_uid', token: { email_verified: true } },
+    operation: 'delete',
+    path: '/messages/guard_notice_msg',
+    expected: 'PERMISSION_DENIED',
+  },
 ] as const;

@@ -1,17 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
   Copy,
   CornerUpLeft,
   Eye,
   FileText,
-  Maximize2,
   Pause,
   Pencil,
   Phone,
   PhoneOff,
+  Pin,
+  PinOff,
   Play,
+  SmilePlus,
   Trash2,
   Volume2,
   X,
@@ -27,8 +29,15 @@ interface MessageItemProps {
   message: ChatMessage;
   currentMemberId: string | null;
   canFounderModerate?: boolean;
+  canAdminModerate?: boolean;
+  canDeleteBotMessages?: boolean;
+  canPin?: boolean;
+  isActionMenuOpen?: boolean;
   replyCount?: number;
   isHighlighted?: boolean;
+  onToggleActionMenu?: (messageId: string) => void;
+  onTogglePin?: (message: ChatMessage) => void;
+  onToggleReaction?: (messageId: string, emoji: string) => void;
   onReplyMessage: (message: ChatMessage) => void;
   onJumpToMessage: (messageId: string) => void;
   onJumpToLatestReply: (targetMessageId: string) => void;
@@ -37,6 +46,8 @@ interface MessageItemProps {
   onPreviewDocument: (attachment: Attachment) => void;
   onPreviewMedia: (attachment: Attachment) => void;
 }
+
+const QUICK_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '🔥', '🙏'] as const;
 
 function formatAudioTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -135,8 +146,15 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   message,
   currentMemberId,
   canFounderModerate = false,
+  canAdminModerate = false,
+  canDeleteBotMessages = false,
+  canPin = false,
+  isActionMenuOpen = false,
   replyCount = 0,
   isHighlighted = false,
+  onToggleActionMenu,
+  onTogglePin,
+  onToggleReaction,
   onReplyMessage,
   onJumpToMessage,
   onJumpToLatestReply,
@@ -150,6 +168,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const [draftContent, setDraftContent] = useState(message.content);
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
   const [botProfileOpen, setBotProfileOpen] = useState(false);
+  const [reactionPickerOpen, setReactionPickerOpen] = useState(false);
 
   const swipeStartRef = useRef<{
     pointerId: number;
@@ -157,6 +176,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     startY: number;
     mode: 'none' | 'horizontal' | 'vertical';
   } | null>(null);
+  const suppressNextTapRef = useRef(false);
 
   const isAssistant = message.role === 'assistant';
   const isMrBot =
@@ -169,13 +189,45 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     Boolean(message.attachments?.length) &&
     message.attachments!.every((a) => a.kind === 'audio') &&
     !message.content.trim();
-  const canDelete = isOwn || canFounderModerate || isAssistant;
+  const isGuardMessage = isAssistant && message.senderId === '__guard__';
+  const isSystemMessage = isAssistant && message.senderId === '__system__';
+  const canDelete = isOwn
+    ? true
+    : isAssistant
+      ? isSystemMessage
+        ? canFounderModerate
+        : isGuardMessage
+          ? canAdminModerate
+          : isMrBot
+            ? canDeleteBotMessages
+            : canFounderModerate
+      : canFounderModerate;
 
   useEffect(() => {
     if (!isEditing) {
       setDraftContent(message.content);
     }
   }, [isEditing, message.content]);
+
+  useEffect(() => {
+    if (isActionMenuOpen) {
+      setReactionPickerOpen(false);
+    }
+  }, [isActionMenuOpen]);
+
+  useEffect(() => {
+    if (!reactionPickerOpen) return;
+    const handleOutside = () => setReactionPickerOpen(false);
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setReactionPickerOpen(false);
+    };
+    window.addEventListener('click', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('click', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [reactionPickerOpen]);
 
   const visibleContent = message.content;
 
@@ -264,10 +316,28 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     if (!tracker || tracker.pointerId !== e.pointerId) return;
     swipeStartRef.current = null;
 
-    if (tracker.mode === 'horizontal' && Math.abs(swipeOffsetX) >= SWIPE_THRESHOLD) {
-      onReplyMessage(message);
+    if (tracker.mode === 'horizontal') {
+      suppressNextTapRef.current = true;
+      if (tracker.mode === 'horizontal' && Math.abs(swipeOffsetX) >= SWIPE_THRESHOLD) {
+        onReplyMessage(message);
+      }
     }
     setSwipeOffsetX(0);
+  };
+
+  const handleBubbleTap = (e: React.MouseEvent<HTMLElement>) => {
+    if (isEditing || message.callLog) return;
+    if (suppressNextTapRef.current) {
+      suppressNextTapRef.current = false;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('button, a, input, textarea, select, video, audio')) {
+      return;
+    }
+    e.stopPropagation();
+    setReactionPickerOpen(false);
+    onToggleActionMenu?.(message.id);
   };
 
   const swipeReady = Math.abs(swipeOffsetX) >= SWIPE_THRESHOLD;
@@ -325,48 +395,33 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               <VoiceNotePlayer attachment={att} isOwn={isOwn} />
             </div>
           ) : att.kind === 'image' || att.kind === 'video' ? (
-            <div
+            <button
               key={att.id}
-              className={`flex flex-col ${
-                alignEnd ? 'items-end' : 'items-start'
-              } gap-1.5`}
+              type="button"
+              onClick={() => onPreviewMedia(att)}
+              title={`Open ${att.name}`}
+              aria-label={`Open ${att.name}`}
+              className={`relative rounded-xl overflow-hidden border border-purple-400/35 dark:border-purple-300/25 max-w-[230px] cursor-pointer hover:opacity-95 transition-opacity block bg-black/10 ${
+                isHighlighted && !message.content ? 'reply-bubble-glitter' : ''
+              }`}
             >
-              <button
-                type="button"
-                onClick={() => onPreviewMedia(att)}
-                title={`Open ${att.name}`}
-                className={`relative rounded-xl overflow-hidden border border-purple-400/35 dark:border-purple-300/25 max-w-[230px] cursor-pointer hover:opacity-95 transition-opacity block bg-black/10 ${
-                  isHighlighted && !message.content ? 'reply-bubble-glitter' : ''
-                }`}
-              >
-                {!message.content && innerGlitterOverlay}
-                {att.kind === 'video' ? (
-                  <video
-                    src={att.dataUrl}
-                    muted
-                    playsInline
-                    className="w-full h-36 object-cover bg-black"
-                  />
-                ) : (
-                  <img
-                    src={att.dataUrl}
-                    alt={att.name}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-36 object-cover"
-                  />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onPreviewMedia(att)}
-                aria-label={`Preview ${att.name}`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-purple-400/35 dark:border-purple-300/25 bg-[#EAE2FB] dark:bg-[#312056] text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/50 dark:hover:bg-purple-500/30 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Maximize2 className="w-3 h-3" />
-                <span>Preview</span>
-              </button>
-            </div>
+              {!message.content && innerGlitterOverlay}
+              {att.kind === 'video' ? (
+                <video
+                  src={att.dataUrl}
+                  muted
+                  playsInline
+                  className="w-full h-36 object-cover bg-black"
+                />
+              ) : (
+                <img
+                  src={att.dataUrl}
+                  alt={att.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-36 object-cover"
+                />
+              )}
+            </button>
           ) : (
             <button
               key={att.id}
@@ -391,6 +446,188 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     );
   };
 
+  const reactionEntries = Object.entries(message.reactions || {}).filter(
+    ([emoji, voters]) => Boolean(emoji) && Array.isArray(voters) && voters.length > 0
+  );
+
+  const renderReactionBar = (align: 'start' | 'end') => {
+    if (reactionEntries.length === 0) return null;
+    return (
+      <div
+        className={`flex flex-wrap items-center ${
+          align === 'end' ? 'justify-end' : 'justify-start'
+        } gap-1.5 pt-0.5`}
+      >
+        {reactionEntries.map(([emoji, voters]) => {
+          const reacted = Boolean(currentMemberId && voters.includes(currentMemberId));
+          return (
+            <button
+              key={emoji}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleReaction?.(message.id, emoji);
+              }}
+              aria-pressed={reacted}
+              aria-label={`React with ${emoji} (${voters.length})`}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-xl border text-xs font-medium tabular-nums transition-all cursor-pointer ${
+                reacted
+                  ? 'border-purple-600/70 dark:border-purple-300/70 bg-purple-600/20 dark:bg-purple-400/25 text-[#210F3F] dark:text-white shadow-xs'
+                  : 'border-purple-400/35 dark:border-purple-300/20 bg-[#EAE2FB]/85 dark:bg-[#2F1F52]/85 text-[#210F3F] dark:text-purple-100 hover:border-purple-500/55'
+              }`}
+            >
+              <span>{emoji}</span>
+              <span className="text-[11px]">{voters.length}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderEmojiReactionPicker = (align: 'start' | 'end') => (
+    <AnimatePresence>
+      {reactionPickerOpen && !isEditing && !message.callLog && (
+        <motion.div
+          initial={{ opacity: 0, y: -6, scale: 0.94 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -4, scale: 0.94 }}
+          transition={{ type: 'spring', stiffness: 480, damping: 30 }}
+          onClick={(e) => e.stopPropagation()}
+          role="menu"
+          aria-label="Choose an emoji reaction"
+          className={`flex ${
+            align === 'end' ? 'justify-end' : 'justify-start'
+          } pt-1`}
+        >
+          <div className="inline-flex flex-wrap items-center gap-1 px-2.5 py-1.5 rounded-2xl border border-purple-400/45 dark:border-purple-300/30 bg-[#F0E9FD] dark:bg-[#312056] shadow-lg">
+            {QUICK_REACTION_EMOJIS.map((emoji) => {
+              const voters = message.reactions?.[emoji] || [];
+              const reacted = Boolean(currentMemberId && voters.includes(currentMemberId));
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => {
+                    onToggleReaction?.(message.id, emoji);
+                    setReactionPickerOpen(false);
+                  }}
+                  aria-label={`React with ${emoji}`}
+                  className={`w-7 h-7 rounded-xl text-sm flex items-center justify-center transition-transform hover:scale-125 cursor-pointer ${
+                    reacted
+                      ? 'bg-purple-600/25 dark:bg-purple-400/30 ring-1 ring-purple-500/60'
+                      : 'hover:bg-purple-300/45 dark:hover:bg-purple-500/25'
+                  }`}
+                >
+                  {emoji}
+                </button>
+              );
+            })}
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
+  const renderAnimatedContextMenu = (align: 'start' | 'end') => (
+    <AnimatePresence>
+      {isActionMenuOpen && !isEditing && !message.callLog && (
+        <motion.div
+          initial={{ opacity: 0, y: -8, scale: 0.94 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -6, scale: 0.94 }}
+          transition={{ type: 'spring', stiffness: 460, damping: 30 }}
+          onClick={(e) => e.stopPropagation()}
+          role="menu"
+          aria-label="Message actions"
+          className={`flex flex-col ${
+            align === 'end' ? 'items-end' : 'items-start'
+          } gap-1.5 pt-1`}
+        >
+          <div className="inline-flex flex-wrap items-center gap-1 px-2.5 py-1.5 rounded-2xl border border-purple-400/45 dark:border-purple-300/30 bg-[#F0E9FD] dark:bg-[#312056] shadow-lg">
+            {canPin && onTogglePin && (
+              <button
+                type="button"
+                onClick={() => {
+                  onTogglePin(message);
+                  onToggleActionMenu?.(message.id);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/50 dark:hover:bg-purple-500/25 transition-colors cursor-pointer"
+              >
+                {message.pinned ? (
+                  <>
+                    <PinOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300" />
+                    <span>Unpin</span>
+                  </>
+                ) : (
+                  <>
+                    <Pin className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300" />
+                    <span>Pin</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                onReplyMessage(message);
+                onToggleActionMenu?.(message.id);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/50 dark:hover:bg-purple-500/25 transition-colors cursor-pointer"
+            >
+              <CornerUpLeft className="w-3.5 h-3.5" />
+              <span>Reply</span>
+            </button>
+
+            {isOwn && !isVoiceOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftContent(message.content);
+                  setIsEditing(true);
+                  onToggleActionMenu?.(message.id);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/50 dark:hover:bg-purple-500/25 transition-colors cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit</span>
+              </button>
+            )}
+
+            {message.content && (
+              <button
+                type="button"
+                onClick={() => {
+                  void handleCopy();
+                  onToggleActionMenu?.(message.id);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/50 dark:hover:bg-purple-500/25 transition-colors cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy</span>
+              </button>
+            )}
+
+            {canDelete && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteMessage(message.id);
+                  onToggleActionMenu?.(message.id);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-medium text-red-600 dark:text-red-300 hover:bg-red-500/15 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete</span>
+              </button>
+            )}
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
   const renderMessageControls = (align: 'start' | 'end') => (
     <div
       className={`inline-flex flex-wrap items-center ${
@@ -399,7 +636,54 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     >
       <button
         type="button"
-        onClick={() => onReplyMessage(message)}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (isActionMenuOpen) {
+            onToggleActionMenu?.(message.id);
+          }
+          setReactionPickerOpen((prev) => !prev);
+        }}
+        aria-label="React with emoji"
+        aria-expanded={reactionPickerOpen}
+        title="React with emoji"
+        className={`p-1.5 rounded-lg transition-colors shrink-0 cursor-pointer ${
+          reactionPickerOpen
+            ? 'bg-purple-600/20 text-purple-900 dark:bg-purple-400/25 dark:text-white'
+            : 'text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/25'
+        }`}
+      >
+        <SmilePlus className="w-3.5 h-3.5" />
+      </button>
+
+      {canPin && onTogglePin && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onTogglePin(message);
+          }}
+          aria-label={message.pinned ? 'Unpin message' : 'Pin message'}
+          title={message.pinned ? 'Unpin message' : 'Pin message'}
+          className={`p-1.5 rounded-lg transition-colors shrink-0 cursor-pointer ${
+            message.pinned
+              ? 'text-amber-600 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25'
+              : 'text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/25'
+          }`}
+        >
+          {message.pinned ? (
+            <PinOff className="w-3.5 h-3.5" />
+          ) : (
+            <Pin className="w-3.5 h-3.5" />
+          )}
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onReplyMessage(message);
+        }}
         aria-label="Reply to message"
         title={isOwn ? 'Reply (or swipe left)' : 'Reply (or swipe right)'}
         className="p-1.5 rounded-lg text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
@@ -410,7 +694,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       {isOwn && !isVoiceOnly && !isEditing && (
         <button
           type="button"
-          onClick={() => {
+          onClick={(e) => {
+            e.stopPropagation();
             setDraftContent(message.content);
             setIsEditing(true);
           }}
@@ -425,7 +710,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       {message.content && (
         <button
           type="button"
-          onClick={handleCopy}
+          onClick={(e) => {
+            e.stopPropagation();
+            void handleCopy();
+          }}
           aria-label={copied ? 'Copied' : 'Copy message'}
           title={copied ? 'Copied' : 'Copy'}
           className="p-1.5 rounded-lg text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
@@ -441,7 +729,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       {canDelete && (
         <button
           type="button"
-          onClick={() => onDeleteMessage(message.id)}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDeleteMessage(message.id);
+          }}
           aria-label="Delete message"
           title="Delete message"
           className="p-1.5 rounded-lg text-purple-700 dark:text-purple-300 hover:text-red-500 hover:bg-purple-300/45 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
@@ -531,9 +822,14 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           </div>
         )}
 
-        <div className="max-w-[82%] md:max-w-[72%] space-y-1.5">
-          {/* Sender Name + Time at TOP */}
+        <div className="flex flex-col items-end max-w-[82%] md:max-w-[72%] min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-center justify-end gap-1.5 text-xs text-purple-800 dark:text-purple-200 tabular-nums">
+            {message.pinned && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                <Pin className="w-2.5 h-2.5" />
+                <span>Pinned</span>
+              </span>
+            )}
             <span className="font-semibold text-[#210F3F] dark:text-white">
               {message.senderName || 'You'}
             </span>
@@ -559,63 +855,78 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             )}
           </div>
 
-          {renderAttachments(true)}
+          <div
+            onClick={handleBubbleTap}
+            className="flex flex-col items-end max-w-full space-y-1.5 cursor-pointer"
+          >
+            {renderAttachments(true)}
 
-          {isEditing ? (
-            <div className="p-3 rounded-2xl border border-purple-400/50 dark:border-purple-300/35 bg-[#EAE2FB] dark:bg-[#332258] shadow-xs space-y-2 min-w-[240px] sm:min-w-[320px]">
-              {renderReplyQuote()}
-              <textarea
-                autoFocus
-                rows={3}
-                value={draftContent}
-                onChange={(e) => setDraftContent(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleSaveEdit();
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    handleCancelEdit();
-                  }
-                }}
-                placeholder="Edit your message…"
-                className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#210F3F] dark:text-purple-50 placeholder:text-purple-600/60 outline-none"
-              />
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={handleCancelEdit}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium text-purple-800 dark:text-purple-200 hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>Cancel</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!canSaveEdit}
-                  onClick={handleSaveEdit}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Save</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            (message.content || message.replyTo) && (
-              <div
-                className={`relative overflow-hidden px-4 py-3 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap bg-[#D1BFF3] text-[#210F3F] border border-purple-400/40 dark:bg-[#492F7E] dark:text-[#F5EEFF] dark:border-purple-300/25 shadow-xs space-y-2 transition-colors ${
-                  isHighlighted ? 'reply-bubble-glitter' : ''
-                }`}
-              >
-                {innerGlitterOverlay}
+            {isEditing ? (
+              <div className="p-3 rounded-2xl border border-purple-400/50 dark:border-purple-300/35 bg-[#EAE2FB] dark:bg-[#332258] shadow-xs space-y-2 min-w-[240px] sm:min-w-[320px]">
                 {renderReplyQuote()}
-                {message.content && (
-                  <div className="relative z-10">{message.content}</div>
-                )}
+                <textarea
+                  autoFocus
+                  rows={3}
+                  value={draftContent}
+                  onChange={(e) => setDraftContent(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSaveEdit();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      handleCancelEdit();
+                    }
+                  }}
+                  placeholder="Edit your message…"
+                  className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#210F3F] dark:text-purple-50 placeholder:text-purple-600/60 outline-none"
+                />
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCancelEdit}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium text-purple-800 dark:text-purple-200 hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Cancel</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canSaveEdit}
+                    onClick={handleSaveEdit}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Save</span>
+                  </button>
+                </div>
               </div>
-            )
-          )}
+            ) : (
+              (message.content || message.replyTo) && (
+                <motion.div
+                  animate={{ scale: isActionMenuOpen ? 1.015 : 1 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+                  className={`relative overflow-hidden w-fit max-w-full break-words px-4 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap bg-[#D1BFF3] text-[#210F3F] border border-purple-400/40 dark:bg-[#492F7E] dark:text-[#F5EEFF] dark:border-purple-300/25 shadow-xs space-y-2 transition-all ${
+                    isHighlighted ? 'reply-bubble-glitter' : ''
+                  } ${
+                    isActionMenuOpen
+                      ? 'ring-2 ring-purple-600/60 dark:ring-purple-300/60 shadow-md'
+                      : ''
+                  }`}
+                >
+                  {innerGlitterOverlay}
+                  {renderReplyQuote()}
+                  {message.content && (
+                    <div className="relative z-10">{message.content}</div>
+                  )}
+                </motion.div>
+              )
+            )}
+          </div>
+
+          {renderEmojiReactionPicker('end')}
+          {renderAnimatedContextMenu('end')}
+          {renderReactionBar('end')}
 
           {/* Icon-only Action Controls below message */}
           <div className="flex items-center justify-end">
@@ -692,7 +1003,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         )}
       </div>
 
-      <div className="flex-1 max-w-[85%] md:max-w-[78%] min-w-0 space-y-1.5">
+      <div className="flex flex-col items-start flex-1 max-w-[85%] md:max-w-[78%] min-w-0 space-y-1.5">
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-purple-800 dark:text-purple-200 tabular-nums">
           {isMrBot ? (
             <button
@@ -722,6 +1033,15 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               <span>Edited</span>
             </>
           )}
+          {message.pinned && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                <Pin className="w-2.5 h-2.5" />
+                <span>Pinned</span>
+              </span>
+            </>
+          )}
           {replyCount > 0 && (
             <>
               <span aria-hidden="true">·</span>
@@ -736,20 +1056,37 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           )}
         </div>
 
-        {renderAttachments(false)}
+        <div
+          onClick={handleBubbleTap}
+          className="flex flex-col items-start w-full max-w-full space-y-1.5 cursor-pointer"
+        >
+          {renderAttachments(false)}
 
-        {(message.content || message.replyTo || message.chart || isAssistant) && (
-          <div
-            className={`relative overflow-hidden rounded-2xl px-4 py-3 border border-purple-400/30 dark:border-purple-300/20 bg-[#EAE2FB] dark:bg-[#2C1C4C] text-sm leading-relaxed text-[#210F3F] dark:text-[#F5EEFF] whitespace-pre-wrap shadow-xs space-y-2 transition-colors ${
-              isHighlighted ? 'reply-bubble-glitter' : ''
-            }`}
-          >
-            {innerGlitterOverlay}
-            {renderReplyQuote()}
-            {visibleContent && <div className="relative z-10">{visibleContent}</div>}
-            {message.chart && <BotChartCard chart={message.chart} />}
-          </div>
-        )}
+          {(message.content || message.replyTo || message.chart || isAssistant) && (
+            <motion.div
+              animate={{ scale: isActionMenuOpen ? 1.015 : 1 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+              className={`relative overflow-hidden ${
+                message.chart ? 'w-full' : 'w-fit max-w-full'
+              } break-words rounded-2xl px-4 py-2.5 border border-purple-400/30 dark:border-purple-300/20 bg-[#EAE2FB] dark:bg-[#2C1C4C] text-sm leading-relaxed text-[#210F3F] dark:text-[#F5EEFF] whitespace-pre-wrap shadow-xs space-y-2 transition-all ${
+                isHighlighted ? 'reply-bubble-glitter' : ''
+              } ${
+                isActionMenuOpen
+                  ? 'ring-2 ring-purple-600/60 dark:ring-purple-300/60 shadow-md'
+                  : ''
+              }`}
+            >
+              {innerGlitterOverlay}
+              {renderReplyQuote()}
+              {visibleContent && <div className="relative z-10">{visibleContent}</div>}
+              {message.chart && <BotChartCard chart={message.chart} />}
+            </motion.div>
+          )}
+        </div>
+
+        {renderEmojiReactionPicker('start')}
+        {renderAnimatedContextMenu('start')}
+        {renderReactionBar('start')}
 
         <div className="flex flex-wrap items-center justify-start">
           {renderMessageControls('start')}
