@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { HashRouter } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { FirebaseProvider } from './contexts/FirebaseContext.tsx';
 import './index.css';
@@ -19,8 +20,10 @@ console.error = (...args: unknown[]) => {
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
+   <HashRouter>
     <FirebaseProvider>
       <App />
     </FirebaseProvider>
+   </HashRouter>
   </ErrorBoundary>
 );
