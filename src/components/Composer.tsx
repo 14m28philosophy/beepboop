@@ -3,19 +3,26 @@ import { motion } from 'motion/react';
 import {
   ArrowUp,
   Clock,
+  Compass,
   CornerUpLeft,
   Eye,
   FileText,
   Film,
+  Globe,
+  IndianRupee,
+  Loader2,
+  MapPin,
   Mic,
   MicOff,
+  Navigation,
   Paperclip,
   Phone,
+  Search,
   Trash2,
   Volume2,
   X,
 } from 'lucide-react';
-import { Attachment, ChatMessage } from '../types/chat';
+import { Attachment, ChatMessage, LocationMetadata, PaymentMetadata } from '../types/chat';
 
 interface ComposerProps {
   input: string;
@@ -40,6 +47,8 @@ interface ComposerProps {
   muteReason?: string | null;
   onCallClick: () => void;
   onSend: () => void;
+  onSendPayment?: (payment: PaymentMetadata) => void;
+  onSendLocation?: (location: LocationMetadata) => void;
   onPreviewDocument: (attachment: Attachment) => void;
   onPreviewMedia: (attachment: Attachment) => void;
   canUseBot?: boolean;
@@ -100,6 +109,8 @@ export const Composer: React.FC<ComposerProps> = ({
   muteReason = null,
   onCallClick,
   onSend,
+  onSendPayment,
+  onSendLocation,
   onPreviewDocument,
   onPreviewMedia,
   canUseBot = false,
@@ -110,6 +121,139 @@ export const Composer: React.FC<ComposerProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Payment Modal State
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentNote, setPaymentNote] = useState('');
+
+  // Location Modal State
+  const [showLocationModal, setShowLocationModal] = useState(false);
+  const [locationTab, setLocationTab] = useState<'current' | 'search'>('current');
+  const [locationPurpose, setLocationPurpose] = useState('🤝 Meeting');
+  const [customPurpose, setCustomPurpose] = useState('');
+  const [isDetectingGps, setIsDetectingGps] = useState(false);
+  const [gpsCoords, setGpsCoords] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [locationName, setLocationName] = useState('');
+  const [locationAddress, setLocationAddress] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [locationError, setLocationError] = useState<string | null>(null);
+
+  const getEffectivePurpose = () => {
+    if (locationPurpose === 'Other') {
+      return customPurpose.trim() || 'Location Share';
+    }
+    return locationPurpose;
+  };
+
+  const handleDetectGps = () => {
+    if (!navigator.geolocation) {
+      setLocationError('Geolocation is not supported by your browser.');
+      return;
+    }
+    setIsDetectingGps(true);
+    setLocationError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setIsDetectingGps(false);
+        const { latitude, longitude } = pos.coords;
+        setGpsCoords({ latitude, longitude });
+        if (!locationName.trim()) {
+          setLocationName('My Current Location');
+        }
+        setLocationAddress(`Coordinates: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+      },
+      (err) => {
+        setIsDetectingGps(false);
+        setLocationError(err.message || 'Unable to retrieve location permission.');
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 10000 }
+    );
+  };
+
+  const handleSendCurrentLocationDirectly = () => {
+    const purpose = getEffectivePurpose();
+    if (gpsCoords) {
+      onSendLocation?.({
+        latitude: gpsCoords.latitude,
+        longitude: gpsCoords.longitude,
+        name: locationName.trim() || 'My Current Location',
+        address: locationAddress.trim() || `GPS: ${gpsCoords.latitude.toFixed(5)}, ${gpsCoords.longitude.toFixed(5)}`,
+        purpose,
+        googleMapsUrl: `https://www.google.com/maps?q=${gpsCoords.latitude},${gpsCoords.longitude}`,
+      });
+      setShowLocationModal(false);
+      setGpsCoords(null);
+      setLocationName('');
+      setLocationAddress('');
+      return;
+    }
+
+    if (!navigator.geolocation) {
+      setLocationError('Geolocation is not supported by your browser.');
+      return;
+    }
+
+    setIsDetectingGps(true);
+    setLocationError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setIsDetectingGps(false);
+        const { latitude, longitude } = pos.coords;
+        onSendLocation?.({
+          latitude,
+          longitude,
+          name: 'My Current Location',
+          address: `GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`,
+          purpose,
+          googleMapsUrl: `https://www.google.com/maps?q=${latitude},${longitude}`,
+        });
+        setShowLocationModal(false);
+      },
+      (err) => {
+        setIsDetectingGps(false);
+        setLocationError(err.message || 'Unable to retrieve GPS location.');
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 10000 }
+    );
+  };
+
+  const handleSendCustomLocation = (e: React.FormEvent) => {
+    e.preventDefault();
+    const query = searchQuery.trim() || locationName.trim() || locationAddress.trim();
+    if (!query) return;
+
+    const purpose = getEffectivePurpose();
+    const gUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+
+    onSendLocation?.({
+      latitude: 0,
+      longitude: 0,
+      name: locationName.trim() || query,
+      address: locationAddress.trim() || query,
+      purpose,
+      googleMapsUrl: gUrl,
+    });
+
+    setSearchQuery('');
+    setLocationName('');
+    setLocationAddress('');
+    setShowLocationModal(false);
+  };
+
+  const handleSendPaymentSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = parseFloat(paymentAmount);
+    if (Number.isNaN(amt) || amt <= 0) return;
+    onSendPayment?.({
+      amount: amt,
+      currency: 'INR',
+      note: paymentNote.trim() || undefined,
+    });
+    setPaymentAmount('');
+    setPaymentNote('');
+    setShowPaymentModal(false);
+  };
 
   useEffect(() => {
     if (!isMuted || typeof mutedUntil !== 'number') return;
@@ -420,10 +564,11 @@ export const Composer: React.FC<ComposerProps> = ({
               type="button"
               disabled={isRecordingVoice && !disableVoiceComposer}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#2B174D] dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Attach files"
+              aria-label="Attach files"
+              className="p-2 rounded-xl text-[#2B174D] dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20 disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
             >
               <Paperclip className="w-4 h-4" />
-              <span className="hidden sm:inline">Attach</span>
             </button>
 
             <button
@@ -444,22 +589,35 @@ export const Composer: React.FC<ComposerProps> = ({
                     ? 'Join live audio call'
                     : 'Start group audio call'
               }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`p-2 rounded-xl transition-colors shrink-0 cursor-pointer ${
                 inCall || callActive
                   ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
                   : 'text-[#2B174D] dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20'
               }`}
             >
               <Phone className="w-4 h-4" />
-              <span className="hidden sm:inline">
-                {inCall
-                  ? 'In Call'
-                  : isConnectingCall
-                    ? 'Calling…'
-                    : callActive
-                      ? 'Join Call'
-                      : 'Call'}
-              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isRecordingVoice && !disableVoiceComposer}
+              onClick={() => setShowPaymentModal(true)}
+              aria-label="Send Payment (₹)"
+              title="Send Payment (₹)"
+              className="p-2 rounded-xl text-[#2B174D] dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20 disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
+            >
+              <IndianRupee className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              disabled={isRecordingVoice && !disableVoiceComposer}
+              onClick={() => setShowLocationModal(true)}
+              aria-label="Share Location via Google Maps"
+              title="Share Location via Google Maps"
+              className="p-2 rounded-xl text-[#2B174D] dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20 disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
+            >
+              <MapPin className="w-4 h-4" />
             </button>
           </div>
 
@@ -515,6 +673,428 @@ export const Composer: React.FC<ComposerProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Payment Modal */}
+      {showPaymentModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={() => setShowPaymentModal(false)}
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 10 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 10 }}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-label="Send Payment"
+            className="w-full max-w-sm rounded-3xl border border-purple-400/35 dark:border-purple-300/20 bg-[#F2ECFE] dark:bg-[#281848] p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 flex items-center justify-center font-bold">
+                  <IndianRupee className="w-5 h-5" />
+                </span>
+                <div>
+                  <h3 className="text-base font-bold text-[#210F3F] dark:text-white">
+                    Send Payment
+                  </h3>
+                  <p className="text-xs text-purple-800/80 dark:text-purple-200/80">
+                    Indian Rupee (₹)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPaymentModal(false)}
+                className="p-1.5 rounded-lg text-purple-700 dark:text-purple-300 hover:bg-purple-300/40 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSendPaymentSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[#210F3F] dark:text-purple-200 block">
+                  Amount (₹)
+                </label>
+                <div className="relative flex items-center">
+                  <span className="absolute left-3 text-purple-800 dark:text-purple-300 font-bold text-base">
+                    ₹
+                  </span>
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    autoFocus
+                    required
+                    value={paymentAmount}
+                    onChange={(e) => setPaymentAmount(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full pl-8 pr-3 py-2.5 rounded-xl border border-purple-400/40 dark:border-purple-300/20 bg-white/75 dark:bg-[#1C1033] text-lg font-bold text-[#210F3F] dark:text-white outline-none focus:ring-2 focus:ring-emerald-500/50"
+                  />
+                </div>
+              </div>
+
+              {/* Quick Amount Chips */}
+              <div className="space-y-1">
+                <span className="text-[11px] font-medium text-purple-800/80 dark:text-purple-300/80">
+                  Quick Select
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {['50', '100', '200', '500', '1000', '2000'].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setPaymentAmount(amt)}
+                      className="px-2.5 py-1 rounded-lg text-xs font-semibold border border-purple-400/30 dark:border-purple-300/20 bg-white/50 dark:bg-[#34225B] hover:bg-emerald-500/20 hover:border-emerald-500/50 text-[#210F3F] dark:text-purple-100 transition-colors cursor-pointer"
+                    >
+                      ₹{amt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[#210F3F] dark:text-purple-200 block">
+                  Note (Optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={paymentNote}
+                  onChange={(e) => setPaymentNote(e.target.value)}
+                  placeholder="e.g. Lunch split, Coffee, Thanks!"
+                  className="w-full px-3 py-2 rounded-xl border border-purple-400/40 dark:border-purple-300/20 bg-white/75 dark:bg-[#1C1033] text-xs text-[#210F3F] dark:text-white outline-none focus:ring-2 focus:ring-emerald-500/50"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowPaymentModal(false)}
+                  className="px-3 py-2 rounded-xl text-xs font-semibold text-purple-800 dark:text-purple-200 hover:bg-purple-300/40 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!paymentAmount || parseFloat(paymentAmount) <= 0}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 transition-colors cursor-pointer shadow-sm"
+                >
+                  <IndianRupee className="w-3.5 h-3.5" />
+                  <span>Send ₹{paymentAmount || '0'}</span>
+                </button>
+              </div>
+            </form>
+          </motion.div>
+        </div>
+      )}
+
+      {/* Google Maps Location Modal */}
+      {showLocationModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-xs overflow-y-auto"
+          onClick={() => setShowLocationModal(false)}
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 10 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 10 }}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-label="Share Location on Google Maps"
+            className="w-full max-w-md my-auto rounded-3xl border border-purple-400/35 dark:border-purple-300/20 bg-[#F2ECFE] dark:bg-[#261744] p-4 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between gap-3 pb-2 border-b border-purple-400/20 dark:border-purple-300/15">
+              <div className="flex items-center gap-2.5">
+                <span className="w-10 h-10 rounded-2xl bg-red-500/15 text-red-600 dark:text-red-400 flex items-center justify-center font-bold shadow-xs">
+                  <MapPin className="w-5 h-5" />
+                </span>
+                <div>
+                  <h3 className="text-base font-bold text-[#210F3F] dark:text-white">
+                    Google Maps Location
+                  </h3>
+                  <p className="text-xs text-purple-800/80 dark:text-purple-200/80">
+                    Select purpose &amp; share location
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLocationModal(false)}
+                className="p-1.5 rounded-xl text-purple-700 dark:text-purple-300 hover:bg-purple-300/40 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Step 1: Purpose Selection (Kis liye bheja ja raha hai) */}
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-[#210F3F] dark:text-purple-200 uppercase tracking-wider block">
+                1. Location Purpose (किस लिए भेजा जा रहा है)
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  '🤝 Meeting',
+                  '📍 Meetup',
+                  '☕ Coffee / Food',
+                  '🚗 Pick-up / Drop',
+                  '🏠 Home',
+                  '🏢 Office',
+                  '🎉 Event',
+                  'Other',
+                ].map((p) => {
+                  const isSelected = locationPurpose === p;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setLocationPurpose(p)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                        isSelected
+                          ? 'border-purple-600 bg-purple-700 text-white dark:bg-purple-500 dark:border-purple-400 shadow-xs'
+                          : 'border-purple-400/30 dark:border-purple-300/20 bg-white/60 dark:bg-[#34225B] text-[#210F3F] dark:text-purple-100 hover:border-purple-500/60'
+                      }`}
+                    >
+                      {p === 'Other' ? '✍️ Other' : p}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {locationPurpose === 'Other' && (
+                <input
+                  type="text"
+                  maxLength={60}
+                  autoFocus
+                  value={customPurpose}
+                  onChange={(e) => setCustomPurpose(e.target.value)}
+                  placeholder="Specify purpose (e.g. Project discussion, Client meet)…"
+                  className="w-full px-3 py-2 rounded-xl border border-purple-400/40 dark:border-purple-300/20 bg-white/80 dark:bg-[#1C1033] text-xs text-[#210F3F] dark:text-white outline-none focus:ring-2 focus:ring-purple-500/50 mt-1"
+                />
+              )}
+            </div>
+
+            {/* Step 2: Location Mode Tabs */}
+            <div className="space-y-3 pt-1">
+              <label className="text-xs font-bold text-[#210F3F] dark:text-purple-200 uppercase tracking-wider block">
+                2. Choose Location (लोकेशन चुनें)
+              </label>
+
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-white/50 dark:bg-[#1D1136] border border-purple-400/25 dark:border-purple-300/15">
+                <button
+                  type="button"
+                  onClick={() => setLocationTab('current')}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                    locationTab === 'current'
+                      ? 'bg-purple-700 text-white dark:bg-purple-500 shadow-xs'
+                      : 'text-purple-900/80 dark:text-purple-200/80 hover:text-purple-950 dark:hover:text-white'
+                  }`}
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                  <span>Current Location</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLocationTab('search')}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                    locationTab === 'search'
+                      ? 'bg-purple-700 text-white dark:bg-purple-500 shadow-xs'
+                      : 'text-purple-900/80 dark:text-purple-200/80 hover:text-purple-950 dark:hover:text-white'
+                  }`}
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>Choose / Edit Place</span>
+                </button>
+              </div>
+
+              {locationError && (
+                <div className="text-xs text-red-600 dark:text-red-300 bg-red-500/10 p-2.5 rounded-xl border border-red-500/25 flex items-center gap-2">
+                  <X className="w-4 h-4 shrink-0 text-red-500" />
+                  <span>{locationError}</span>
+                </div>
+              )}
+
+              {/* Tab 1 Content: Current GPS Location */}
+              {locationTab === 'current' ? (
+                <div className="space-y-3 pt-1">
+                  <div className="p-3 rounded-2xl border border-purple-400/30 dark:border-purple-300/20 bg-white/60 dark:bg-[#1E1138] space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                        <span className="text-xs font-bold text-[#210F3F] dark:text-white">
+                          GPS Live Location
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isDetectingGps}
+                        onClick={handleDetectGps}
+                        className="text-[11px] font-semibold text-purple-700 dark:text-purple-300 hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        {isDetectingGps ? 'Scanning…' : gpsCoords ? 'Re-scan GPS' : 'Detect GPS'}
+                      </button>
+                    </div>
+
+                    {gpsCoords ? (
+                      <div className="space-y-2">
+                        <div className="text-xs text-[#210F3F] dark:text-purple-200 font-mono bg-purple-500/10 p-2 rounded-xl">
+                          Lat: {gpsCoords.latitude.toFixed(5)}, Long: {gpsCoords.longitude.toFixed(5)}
+                        </div>
+                        {/* Live Map Preview Iframe */}
+                        <div className="w-full h-36 rounded-xl overflow-hidden border border-purple-400/30 dark:border-purple-300/20 relative bg-purple-900/10">
+                          <iframe
+                            title="Current Location Map"
+                            width="100%"
+                            height="100%"
+                            loading="lazy"
+                            src={`https://maps.google.com/maps?q=${gpsCoords.latitude},${gpsCoords.longitude}&z=15&output=embed`}
+                            className="border-0 w-full h-full"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="py-4 text-center space-y-2">
+                        <p className="text-xs text-purple-800/80 dark:text-purple-300/80">
+                          Click below to automatically detect and send your current GPS coordinates.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isDetectingGps}
+                    onClick={handleSendCurrentLocationDirectly}
+                    className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-2xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-all shadow-md cursor-pointer disabled:opacity-50"
+                  >
+                    {isDetectingGps ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Detecting GPS Location…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Navigation className="w-4 h-4" />
+                        <span>Send Current Location Directly ({getEffectivePurpose()})</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              ) : (
+                /* Tab 2 Content: Search / Choose Place on Map */
+                <form onSubmit={handleSendCustomLocation} className="space-y-3 pt-1">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-[#210F3F] dark:text-purple-200 block">
+                      Search Place or Landmark (जगह का नाम खोजें / एडिट करें)
+                    </label>
+                    <div className="relative flex items-center">
+                      <Search className="w-4 h-4 absolute left-3 text-purple-600 dark:text-purple-400" />
+                      <input
+                        type="text"
+                        autoFocus
+                        required
+                        value={searchQuery}
+                        onChange={(e) => {
+                          setSearchQuery(e.target.value);
+                          if (!locationName) setLocationName(e.target.value);
+                        }}
+                        placeholder="e.g. Connaught Place, Taj Mahal, Cyber Hub…"
+                        className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-purple-400/40 dark:border-purple-300/20 bg-white/80 dark:bg-[#1C1033] text-xs font-medium text-[#210F3F] dark:text-white outline-none focus:ring-2 focus:ring-purple-500/50"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Quick Place Suggestions */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {['Metro Station', 'Airport', 'Cafe / Starbucks', 'Railway Station', 'Shopping Mall'].map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery((prev) => (prev ? `${prev} ${chip}` : chip));
+                          setLocationName((prev) => (prev ? `${prev} ${chip}` : chip));
+                        }}
+                        className="px-2 py-1 rounded-lg text-[11px] font-medium border border-purple-400/25 dark:border-purple-300/15 bg-white/50 dark:bg-[#2D1C4D] text-purple-800 dark:text-purple-200 hover:bg-purple-300/40 cursor-pointer"
+                      >
+                        + {chip}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Interactive Map Preview for Searched Place */}
+                  {searchQuery.trim() && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-purple-800 dark:text-purple-300">
+                        <span>Google Map Preview:</span>
+                        <span className="truncate max-w-[200px]">{searchQuery}</span>
+                      </div>
+                      <div className="w-full h-36 rounded-xl overflow-hidden border border-purple-400/30 dark:border-purple-300/20 relative bg-purple-900/10">
+                        <iframe
+                          title="Search Place Map"
+                          width="100%"
+                          height="100%"
+                          loading="lazy"
+                          src={`https://maps.google.com/maps?q=${encodeURIComponent(searchQuery)}&z=15&output=embed`}
+                          className="border-0 w-full h-full"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-[#210F3F] dark:text-purple-200 block">
+                      Place Title / Label (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={locationName}
+                      onChange={(e) => setLocationName(e.target.value)}
+                      placeholder="e.g. Meeting Venue / Office Hub"
+                      className="w-full px-3 py-2 rounded-xl border border-purple-400/40 dark:border-purple-300/20 bg-white/80 dark:bg-[#1C1033] text-xs text-[#210F3F] dark:text-white outline-none focus:ring-2 focus:ring-purple-500/50"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-[#210F3F] dark:text-purple-200 block">
+                      Specific Address / Landmark (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={locationAddress}
+                      onChange={(e) => setLocationAddress(e.target.value)}
+                      placeholder="e.g. Near Gate No. 2, Tower A"
+                      className="w-full px-3 py-2 rounded-xl border border-purple-400/40 dark:border-purple-300/20 bg-white/80 dark:bg-[#1C1033] text-xs text-[#210F3F] dark:text-white outline-none focus:ring-2 focus:ring-purple-500/50"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowLocationModal(false)}
+                      className="px-3 py-2 rounded-xl text-xs font-semibold text-purple-800 dark:text-purple-200 hover:bg-purple-300/40 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!searchQuery.trim() && !locationName.trim()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-purple-700 hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 text-white disabled:opacity-40 transition-colors cursor-pointer shadow-sm"
+                    >
+                      <MapPin className="w-3.5 h-3.5" />
+                      <span>Send Selected Place</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </motion.div>
+        </div>
+      )}
+
     </div>
   );
 };

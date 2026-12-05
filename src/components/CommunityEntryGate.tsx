@@ -1,15 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowRight,
+  Camera,
+  Check,
   KeyRound,
+  Loader2,
   Lock,
   LogOut,
   Mail,
+  Pencil,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Unlock,
   User,
   X,
@@ -17,9 +23,9 @@ import {
 import { useFirebase } from '../contexts/FirebaseContext';
 import { auth } from '../firebase';
 import {
-  checkBannedReason,
   checkCommunityStatus,
   createFounderCommunity,
+  fetchOwnBanDetails,
   fetchOwnMemberAndEmail,
   generateCommunityCode,
   joinMemberWithCode,
@@ -27,9 +33,40 @@ import {
   submitNameChangeRequest,
   updateOwnProfile,
 } from '../services/communityFirestore';
-import { MemberProfile } from '../types/chat';
+import { BanDetails, MemberProfile } from '../types/chat';
+import { getAvatarColorClass, getFirstLetter } from '../data/communityProfiles';
+import { BannedAppealScreen } from './BannedAppealScreen';
 import { BeepBoopIcon } from './BeepBoopIcon';
 import { VerifiedBadge } from './VerifiedBadge';
+
+async function downscaleAnimatedAvatar(dataUrl: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const targetSize = 256;
+      const canvas = document.createElement('canvas');
+      canvas.width = targetSize;
+      canvas.height = targetSize;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Could not initialize image canvas.'));
+        return;
+      }
+      const srcSide = Math.min(img.width, img.height);
+      const sx = Math.max(0, Math.floor((img.width - srcSide) / 2));
+      const sy = Math.max(0, Math.floor((img.height - srcSide) / 2));
+      ctx.drawImage(img, sx, sy, srcSide, srcSide, 0, 0, targetSize, targetSize);
+
+      let out = canvas.toDataURL('image/jpeg', 0.84);
+      if (out.length > 165_000) {
+        out = canvas.toDataURL('image/jpeg', 0.72);
+      }
+      resolve(out);
+    };
+    img.onerror = () => reject(new Error('Could not process generated avatar image.'));
+    img.src = dataUrl;
+  });
+}
 
 interface CommunityEntryGateProps {
   initialProfile: MemberProfile | null;
@@ -62,11 +99,12 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
 
   const [checkingAccount, setCheckingAccount] = useState(false);
   const [isFirstMember, setIsFirstMember] = useState(false);
-  const [bannedReason, setBannedReason] = useState<string | null>(null);
+  const [banDetails, setBanDetails] = useState<BanDetails | null>(null);
 
   const [communityCode, setCommunityCode] = useState('');
   const [fullName, setFullName] = useState(initialProfile?.fullName || '');
   const [bio, setBio] = useState(initialProfile?.bio || '');
+  const [avatarDraft, setAvatarDraft] = useState<string>(initialProfile?.avatarUrl || '');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(initialNotice || null);
@@ -75,8 +113,79 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
   const [requestingNameChange, setRequestingNameChange] = useState(false);
   const [requestNotice, setRequestNotice] = useState<string | null>(null);
 
+  // Camera-only animated avatar studio (inside Edit Profile pencil flow)
+  const [showAvatarStudio, setShowAvatarStudio] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [generatingAvatar, setGeneratingAvatar] = useState(false);
+  const [generatedAvatarPreview, setGeneratedAvatarPreview] = useState<string | null>(null);
+  const [avatarStudioError, setAvatarStudioError] = useState<string | null>(null);
+
+  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+
   const canEditName = !isModal || Boolean(initialProfile?.nameChangeApproved);
   const isNamePending = Boolean(isModal && initialProfile?.nameChangePending);
+
+  const stopAvatarCamera = useCallback(() => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((track) => track.stop());
+      cameraStreamRef.current = null;
+    }
+    if (cameraVideoRef.current) {
+      cameraVideoRef.current.srcObject = null;
+    }
+    setCameraReady(false);
+  }, []);
+
+  const startAvatarCamera = useCallback(async () => {
+    stopAvatarCamera();
+    setCameraError(null);
+    setAvatarStudioError(null);
+    setGeneratedAvatarPreview(null);
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCameraError(
+        'Live camera is not supported in this browser. Profile picture can only be created with a live camera selfie.'
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: 'user' },
+          width: { ideal: 640 },
+          height: { ideal: 640 },
+        },
+        audio: false,
+      });
+      cameraStreamRef.current = stream;
+      if (cameraVideoRef.current) {
+        cameraVideoRef.current.srcObject = stream;
+        await cameraVideoRef.current.play().catch(() => {});
+      }
+      setCameraReady(true);
+    } catch {
+      setCameraError(
+        'Camera permission denied or unavailable. Please allow camera access to take a selfie.'
+      );
+    }
+  }, [stopAvatarCamera]);
+
+  useEffect(() => {
+    if (showAvatarStudio && !generatedAvatarPreview && !generatingAvatar) {
+      void startAvatarCamera();
+    } else if (!showAvatarStudio) {
+      stopAvatarCamera();
+    }
+  }, [showAvatarStudio, generatedAvatarPreview, generatingAvatar, startAvatarCamera, stopAvatarCamera]);
+
+  useEffect(() => {
+    return () => {
+      stopAvatarCamera();
+    };
+  }, [stopAvatarCamera]);
 
   useEffect(() => {
     if (initialNotice) {
@@ -94,39 +203,84 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
     if (isModal && initialProfile) {
       setFullName(initialProfile.fullName || '');
       setBio(initialProfile.bio || '');
+      setAvatarDraft(initialProfile.avatarUrl || '');
     }
   }, [
     isModal,
     initialProfile?.id,
     initialProfile?.fullName,
     initialProfile?.bio,
+    initialProfile?.avatarUrl,
     initialProfile?.nameChangeApproved,
   ]);
+
+  const inspectSignedInAccount = useCallback(async () => {
+    if (isModal || !authReady || !firebaseUser) return;
+    if (!auth.currentUser || auth.currentUser.uid !== firebaseUser.uid) {
+      setCheckingAccount(false);
+      return;
+    }
+    setCheckingAccount(true);
+    setError(null);
+    setBanDetails(null);
+    try {
+      const ban = await fetchOwnBanDetails(firebaseUser.uid);
+      if (ban) {
+        setBanDetails(ban);
+        setError(ban.reason);
+        return;
+      }
+
+      const existing = await fetchOwnMemberAndEmail(firebaseUser.uid);
+      if (existing) {
+        onEntered?.(existing);
+        return;
+      }
+
+      const status = await checkCommunityStatus();
+      const first = !status.initialized;
+      setIsFirstMember(first);
+      setFullName((prev) => prev || firebaseUser.displayName || '');
+      if (first) {
+        setCommunityCode((prev) => prev || generateCommunityCode());
+      } else {
+        setCommunityCode('');
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not check your community account.'
+      );
+    } finally {
+      setCheckingAccount(false);
+    }
+  }, [authReady, firebaseUser, isModal, onEntered]);
 
   // Whenever Google auth succeeds in gate mode, check if user already has a permanent profile
   useEffect(() => {
     if (isModal || !authReady) return;
     if (!firebaseUser) {
       setCheckingAccount(false);
-      setBannedReason(null);
+      setBanDetails(null);
       return;
     }
 
     let cancelled = false;
-    const inspectAccount = async () => {
+    const run = async () => {
       if (!auth.currentUser || auth.currentUser.uid !== firebaseUser.uid) {
         setCheckingAccount(false);
         return;
       }
       setCheckingAccount(true);
       setError(null);
-      setBannedReason(null);
+      setBanDetails(null);
       try {
-        const banMsg = await checkBannedReason(firebaseUser.uid);
+        const ban = await fetchOwnBanDetails(firebaseUser.uid);
         if (cancelled) return;
-        if (banMsg) {
-          setBannedReason(banMsg);
-          setError(banMsg);
+        if (ban) {
+          setBanDetails(ban);
+          setError(ban.reason);
           return;
         }
 
@@ -160,7 +314,7 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
       }
     };
 
-    void inspectAccount();
+    void run();
     return () => {
       cancelled = true;
     };
@@ -174,7 +328,7 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
 
   const handleSwitchGoogleAccount = async () => {
     setError(null);
-    setBannedReason(null);
+    setBanDetails(null);
     clearAuthError();
     await signOutFirebase();
   };
@@ -202,6 +356,85 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
     }
   };
 
+  const handleCaptureSelfieAndGenerate = async () => {
+    const video = cameraVideoRef.current;
+    if (!video || !cameraReady || generatingAvatar) return;
+    if (video.videoWidth < 32 || video.videoHeight < 32) {
+      setAvatarStudioError('Camera frame is still warming up. Please try again.');
+      return;
+    }
+
+    const side = Math.min(video.videoWidth, video.videoHeight);
+    const sx = Math.max(0, Math.floor((video.videoWidth - side) / 2));
+    const sy = Math.max(0, Math.floor((video.videoHeight - side) / 2));
+    const canvasSize = Math.min(512, side);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = canvasSize;
+    canvas.height = canvasSize;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      setAvatarStudioError('Unable to capture selfie frame.');
+      return;
+    }
+
+    // Mirror horizontally to match natural selfie preview
+    ctx.translate(canvasSize, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(video, sx, sy, side, side, 0, 0, canvasSize, canvasSize);
+
+    // Keep selfie strictly transient in local scope; stop camera immediately
+    const transientSelfie = canvas.toDataURL('image/jpeg', 0.88);
+    stopAvatarCamera();
+
+    setAvatarStudioError(null);
+    setGeneratingAvatar(true);
+
+    try {
+      const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+      const response = await fetch('/api/avatar/generate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
+        body: JSON.stringify({
+          selfieDataUrl: transientSelfie,
+          memberName: initialProfile?.fullName || fullName,
+        }),
+      });
+      const data = (await response.json()) as {
+        avatarDataUrl?: string;
+        error?: string;
+      };
+      if (!response.ok || !data.avatarDataUrl) {
+        throw new Error(
+          data.error || 'Could not generate animated avatar. Please retake your selfie.'
+        );
+      }
+
+      const compactAnimated = await downscaleAnimatedAvatar(data.avatarDataUrl);
+      setGeneratedAvatarPreview(compactAnimated);
+    } catch (err) {
+      setAvatarStudioError(
+        err instanceof Error
+          ? err.message
+          : 'Could not generate animated avatar right now.'
+      );
+      void startAvatarCamera();
+    } finally {
+      setGeneratingAvatar(false);
+    }
+  };
+
+  const handleCloseAvatarStudio = () => {
+    stopAvatarCamera();
+    setGeneratedAvatarPreview(null);
+    setAvatarStudioError(null);
+    setCameraError(null);
+    setShowAvatarStudio(false);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -213,12 +446,16 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
         return;
       }
 
+      const currentSavedAvatar = initialProfile.avatarUrl || '';
+      const avatarChanged = avatarDraft !== currentSavedAvatar;
+
       setSubmitting(true);
       try {
         const updated = await updateOwnProfile({
           member: initialProfile,
           fullName: canEditName ? cleanName : initialProfile.fullName,
           bio: bio.trim(),
+          avatarUrl: avatarChanged ? avatarDraft : undefined,
         });
         onProfileUpdated?.(updated);
       } catch (err) {
@@ -282,6 +519,19 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
     }
   };
 
+  if (!isModal && authReady && !checkingAccount && firebaseUser && banDetails) {
+    return (
+      <BannedAppealScreen
+        uid={firebaseUser.uid}
+        email={firebaseUser.email || `${firebaseUser.uid}@google.local`}
+        displayName={firebaseUser.displayName}
+        banDetails={banDetails}
+        onLogout={handleSwitchGoogleAccount}
+        onBanLifted={inspectSignedInAccount}
+      />
+    );
+  }
+
   return (
     <div
       className={
@@ -332,13 +582,89 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
         {/* Body */}
         {isModal ? (
           <form onSubmit={handleSubmit} className="p-6 space-y-4">
-            <div className="space-y-1">
-              <h2 className="text-base font-semibold text-[#210F3F] dark:text-white">
-                Edit Your Profile
-              </h2>
-              <p className="text-xs text-[#442874] dark:text-purple-200/85 leading-relaxed">
-                Role: {initialProfile?.roleTitle || 'Member'}
-              </p>
+            <div className="flex items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <h2 className="text-base font-semibold text-[#210F3F] dark:text-white">
+                  Edit Your Profile
+                </h2>
+                <p className="text-xs text-[#442874] dark:text-purple-200/85 leading-relaxed">
+                  Role: {initialProfile?.roleTitle || 'Member'}
+                </p>
+              </div>
+              {avatarDraft !== (initialProfile?.avatarUrl || '') && (
+                <span className="px-2 py-1 rounded-lg bg-purple-600/15 dark:bg-purple-400/20 text-[10px] font-semibold text-purple-800 dark:text-purple-200 shrink-0">
+                  Avatar unsaved
+                </span>
+              )}
+            </div>
+
+            {/* Optional Camera-Only Animated Avatar Card (Pencil Icon Entry) */}
+            <div className="p-3.5 rounded-2xl border border-purple-400/35 dark:border-purple-300/20 bg-[#DFD2F7]/90 dark:bg-[#312056] flex items-center gap-3.5">
+              <div className="relative shrink-0">
+                {avatarDraft ? (
+                  <img
+                    src={avatarDraft}
+                    alt={`${fullName || initialProfile?.fullName || 'Member'} animated avatar`}
+                    referrerPolicy="no-referrer"
+                    className="w-16 h-16 rounded-full object-cover ring-2 ring-purple-500/70 dark:ring-purple-300/60 shadow-sm"
+                  />
+                ) : (
+                  <div
+                    className={`w-16 h-16 rounded-full ${getAvatarColorClass(
+                      initialProfile?.avatarColor
+                    )} font-semibold text-xl flex items-center justify-center ring-2 ring-purple-400/45 shadow-sm`}
+                  >
+                    {getFirstLetter(fullName || initialProfile?.fullName)}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAvatarStudioError(null);
+                    setGeneratedAvatarPreview(null);
+                    setShowAvatarStudio(true);
+                  }}
+                  aria-label="Create animated profile picture using camera"
+                  title="Click selfie to create animated avatar"
+                  className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-purple-700 hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 text-white border-2 border-[#DFD2F7] dark:border-[#312056] flex items-center justify-center shadow-md transition-transform hover:scale-105 cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="text-xs font-semibold text-[#210F3F] dark:text-white">
+                  Animated Avatar (Optional)
+                </div>
+                <p className="text-[11px] text-[#442874] dark:text-purple-200/80 leading-snug">
+                  Tap the pencil icon to click a live selfie—an animated character matching your face and skin tone will be created. Real photos are never saved.
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAvatarStudioError(null);
+                      setGeneratedAvatarPreview(null);
+                      setShowAvatarStudio(true);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-700 dark:text-purple-300 hover:underline cursor-pointer"
+                  >
+                    <Camera className="w-3 h-3" />
+                    <span>{avatarDraft ? 'Retake Selfie' : 'Click Picture'}</span>
+                  </button>
+                  {avatarDraft && (
+                    <button
+                      type="button"
+                      onClick={() => setAvatarDraft('')}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 dark:text-red-300 hover:underline cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Remove</span>
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
             {/* Linked Google Email */}
@@ -566,20 +892,6 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
               <span>Real-time Google Auth · Permanent Database Account</span>
             </div>
           </div>
-        ) : bannedReason ? (
-          <div className="p-6 space-y-4">
-            <div className="px-4 py-3 rounded-xl border border-red-500/40 bg-red-500/15 text-xs text-red-800 dark:text-red-200 leading-relaxed">
-              {bannedReason}
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleSwitchGoogleAccount()}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold border border-purple-400/35 dark:border-purple-300/20 bg-[#DFD2F7] dark:bg-[#332258] text-[#210F3F] dark:text-white hover:bg-purple-300/50 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out &amp; Switch Google Account</span>
-            </button>
-          </div>
         ) : (
           <form onSubmit={handleSubmit} className="p-6 space-y-4">
             {/* Signed-in Google Account strip */}
@@ -750,6 +1062,165 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
           </form>
         )}
       </motion.div>
+
+      {/* Nested Popup: Camera-Only Live Selfie -> Cute Animated Avatar Creator */}
+      <AnimatePresence>
+        {isModal && showAvatarStudio && (
+          <div
+            className="fixed inset-0 z-[65] flex items-center justify-center p-4 bg-[#140B27]/80 backdrop-blur-sm"
+            onClick={handleCloseAvatarStudio}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              transition={{ duration: 0.18 }}
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-label="Create Animated Avatar from Camera"
+              className="w-full max-w-sm rounded-2xl border border-purple-400/40 dark:border-purple-300/25 bg-[#EAE2FB] dark:bg-[#291A48] p-5 shadow-2xl space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-9 h-9 rounded-xl bg-purple-700 text-white dark:bg-purple-500 flex items-center justify-center shrink-0">
+                    <Camera className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#210F3F] dark:text-white">
+                      {generatedAvatarPreview
+                        ? 'Your Animated Avatar'
+                        : generatingAvatar
+                          ? 'Creating Animated Avatar…'
+                          : 'Click Live Selfie'}
+                    </h3>
+                    <p className="text-[11px] text-purple-700 dark:text-purple-300">
+                      Camera only · Real photo never saved
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCloseAvatarStudio}
+                  aria-label="Close avatar camera"
+                  className="p-1.5 rounded-lg text-purple-700 dark:text-purple-300 hover:bg-purple-300/45 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-col items-center justify-center">
+                {generatedAvatarPreview ? (
+                  <div className="relative w-52 h-52 rounded-full overflow-hidden ring-4 ring-purple-500/75 dark:ring-purple-300/65 shadow-xl bg-[#DFD2F7] dark:bg-[#1E1336]">
+                    <img
+                      src={generatedAvatarPreview}
+                      alt="Generated cute animated profile avatar"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                ) : generatingAvatar ? (
+                  <div className="w-52 h-52 rounded-full border-2 border-dashed border-purple-500/60 dark:border-purple-300/50 bg-[#DFD2F7] dark:bg-[#1E1336] flex flex-col items-center justify-center gap-3 p-5 text-center">
+                    <Loader2 className="w-9 h-9 text-purple-700 dark:text-purple-300 animate-spin" />
+                    <p className="text-xs font-medium text-[#210F3F] dark:text-purple-100 leading-snug">
+                      Crafting your cute animated avatar matching your face &amp; skin tone…
+                    </p>
+                  </div>
+                ) : cameraError ? (
+                  <div className="w-full rounded-2xl border border-red-500/35 bg-red-500/12 p-4 text-center space-y-3">
+                    <p className="text-xs text-red-700 dark:text-red-200 leading-relaxed">
+                      {cameraError}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void startAvatarCamera()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Retry Camera</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="relative w-56 h-56 rounded-full overflow-hidden ring-4 ring-purple-500/60 dark:ring-purple-300/50 shadow-xl bg-[#180E2E]">
+                    <video
+                      ref={cameraVideoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      className="w-full h-full object-cover scale-x-[-1]"
+                    />
+                    {!cameraReady && (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#180E2E]/85 text-purple-100 text-xs">
+                        <Loader2 className="w-6 h-6 animate-spin" />
+                        <span>Starting camera…</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {avatarStudioError && (
+                <div className="px-3 py-2 rounded-xl border border-red-500/35 bg-red-500/15 text-xs text-red-700 dark:text-red-200">
+                  {avatarStudioError}
+                </div>
+              )}
+
+              <p className="text-[11px] text-center text-[#442874] dark:text-purple-200/80 leading-relaxed">
+                {generatedAvatarPreview
+                  ? 'Tap Use Avatar, then click Save Profile to update your profile.'
+                  : 'Center your face in good lighting. Gallery uploads are disabled for authenticity and privacy.'}
+              </p>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleCloseAvatarStudio}
+                  disabled={generatingAvatar}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold text-[#442874] dark:text-purple-200 hover:bg-purple-300/45 dark:hover:bg-white/10 disabled:opacity-45 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+
+                {generatedAvatarPreview ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGeneratedAvatarPreview(null);
+                        setAvatarStudioError(null);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border border-purple-400/40 dark:border-purple-300/25 text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/45 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Retake</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAvatarDraft(generatedAvatarPreview);
+                        handleCloseAvatarStudio();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 transition-colors cursor-pointer shadow-xs"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Use Avatar</span>
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!cameraReady || generatingAvatar || Boolean(cameraError)}
+                    onClick={() => void handleCaptureSelfieAndGenerate()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 disabled:opacity-45 transition-colors cursor-pointer shadow-xs"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{generatingAvatar ? 'Generating…' : 'Click Picture'}</span>
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Nested Popup: Request Founder Permission to Change Locked Name */}
       <AnimatePresence>

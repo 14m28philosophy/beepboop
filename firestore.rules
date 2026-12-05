@@ -118,6 +118,12 @@ service cloud.firestore {
       return status in ['available', 'focusing', 'dnd'];
     }
 
+    function isValidAvatarUrl(val) {
+      return val is string
+        && val.size() <= 180000
+        && (val == '' || val.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
+
     function isValidMemberProfile(data) {
       return data.keys().hasAll([
           'id', 'fullName', 'roleTitle', 'bio', 'avatarColor',
@@ -127,7 +133,8 @@ service cloud.firestore {
           'joinedAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'fullName', 'roleTitle', 'bio', 'avatarColor', 'availabilityStatus',
+          'id', 'fullName', 'roleTitle', 'bio', 'avatarColor', 'avatarUrl',
+          'availabilityStatus', 'lastReadAtMs',
           'isFounder', 'isAdmin', 'verified', 'inviteCodeHash',
           'nameChangePending', 'nameChangeApproved',
           'isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem',
@@ -138,7 +145,9 @@ service cloud.firestore {
         && data.roleTitle in ['Community Founder', 'Community Admin', 'Member']
         && data.bio is string && data.bio.size() <= 120
         && data.avatarColor == 'purple'
+        && (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl))
         && (!('availabilityStatus' in data) || isValidAvailabilityStatus(data.availabilityStatus))
+        && (!('lastReadAtMs' in data) || (data.lastReadAtMs is int && data.lastReadAtMs >= 0))
         && data.isFounder is bool
         && data.isAdmin is bool
         && data.verified is bool
@@ -191,7 +200,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'role', 'content', 'senderId', 'senderName',
           'senderRoleTitle', 'senderAvatarColor', 'senderVerified',
-          'attachments', 'replyTo', 'callLog', 'chart',
+          'attachments', 'replyTo', 'callLog', 'chart', 'payment', 'location', 'liveLink',
           'reactions', 'pinned', 'pinnedAtMs', 'pinnedBy', 'pinnedByName',
           'editedAtMs', 'createdAt', 'updatedAt'
         ])
@@ -208,6 +217,9 @@ service cloud.firestore {
         && (!('replyTo' in data) || data.replyTo is map)
         && (!('callLog' in data) || data.callLog is map)
         && (!('chart' in data) || data.chart is map)
+        && (!('payment' in data) || data.payment is map)
+        && (!('location' in data) || data.location is map)
+        && (!('liveLink' in data) || data.liveLink is map)
         && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 24))
         && (!('pinned' in data) || data.pinned is bool)
         && (!('pinnedAtMs' in data) || (data.pinnedAtMs is int && data.pinnedAtMs >= 0))
@@ -232,11 +244,52 @@ service cloud.firestore {
 
     function isValidBannedUser(data) {
       return data.keys().hasAll(['uid', 'bannedBy', 'reason', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'bannedBy', 'reason', 'createdAt'])
+        && data.keys().hasOnly([
+          'uid', 'bannedBy', 'reason', 'createdAt',
+          'memberName', 'memberBio', 'memberAvatarUrl', 'inviteCodeHash'
+        ])
         && isValidId(data.uid)
         && isValidId(data.bannedBy)
         && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 240
+        && (!('memberName' in data) || (data.memberName is string && data.memberName.size() <= 50))
+        && (!('memberBio' in data) || (data.memberBio is string && data.memberBio.size() <= 120))
+        && (!('memberAvatarUrl' in data) || isValidAvatarUrl(data.memberAvatarUrl))
+        && (!('inviteCodeHash' in data) || isValidCodeHash(data.inviteCodeHash))
         && data.createdAt is timestamp;
+    }
+
+    function isValidScreenshotUrl(val) {
+      return val is string
+        && val.size() >= 30
+        && val.size() <= 165000
+        && val.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$');
+    }
+
+    function isValidUnbanRequest(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'applicantName', 'applicantEmail', 'banReason',
+          'message', 'screenshots', 'status', 'resolvedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'applicantName', 'applicantEmail', 'banReason',
+          'message', 'screenshots', 'status', 'resolvedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 50
+        && data.applicantEmail is string && data.applicantEmail.size() >= 3 && data.applicantEmail.size() <= 160
+        && data.banReason is string && data.banReason.size() <= 240
+        && data.message is string && data.message.size() >= 10 && data.message.size() <= 1500
+        && data.screenshots is list && data.screenshots.size() <= 5
+        && (data.screenshots.size() < 1 || isValidScreenshotUrl(data.screenshots[0]))
+        && (data.screenshots.size() < 2 || isValidScreenshotUrl(data.screenshots[1]))
+        && (data.screenshots.size() < 3 || isValidScreenshotUrl(data.screenshots[2]))
+        && (data.screenshots.size() < 4 || isValidScreenshotUrl(data.screenshots[3]))
+        && (data.screenshots.size() < 5 || isValidScreenshotUrl(data.screenshots[4]))
+        && data.status in ['pending', 'accepted', 'rejected']
+        && data.resolvedAtMs is int && data.resolvedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // -------------------------------------------------------------------------
@@ -314,9 +367,7 @@ service cloud.firestore {
       allow create: if isSignedInAndVerified()
         && isValidId(memberId)
         && isValidMemberProfile(incoming())
-        && memberId == request.auth.uid
-        && incoming().id == request.auth.uid
-        && !isBannedUser()
+        && incoming().id == memberId
         && incoming().nameChangePending == false
         && incoming().nameChangeApproved == false
         && incoming().isMuted == false
@@ -327,29 +378,47 @@ service cloud.firestore {
         && incoming().mutedBySystem == false
         && incoming().joinedAt == request.time
         && incoming().updatedAt == request.time
-        && existsAfter(/databases/$(database)/documents/members/$(memberId)/private/info)
         && (
-          // Path A: First-ever Founder creating the community
           (
-            !exists(/databases/$(database)/documents/community/meta)
-            && incoming().isFounder == true
-            && incoming().isAdmin == false
-            && incoming().verified == true
-            && incoming().roleTitle == 'Community Founder'
-            && existsAfter(/databases/$(database)/documents/community/meta)
-            && existsAfter(/databases/$(database)/documents/community/invite)
-            && existsAfter(/databases/$(database)/documents/communityCodes/$(incoming().inviteCodeHash))
+            memberId == request.auth.uid
+            && !isBannedUser()
+            && existsAfter(/databases/$(database)/documents/members/$(memberId)/private/info)
+            && (
+              // Path A: First-ever Founder creating the community
+              (
+                !exists(/databases/$(database)/documents/community/meta)
+                && incoming().isFounder == true
+                && incoming().isAdmin == false
+                && incoming().verified == true
+                && incoming().roleTitle == 'Community Founder'
+                && existsAfter(/databases/$(database)/documents/community/meta)
+                && existsAfter(/databases/$(database)/documents/community/invite)
+                && existsAfter(/databases/$(database)/documents/communityCodes/$(incoming().inviteCodeHash))
+              )
+              ||
+              // Path B: Subsequent member joining with valid active invite code
+              (
+                exists(/databases/$(database)/documents/community/meta)
+                && incoming().isFounder == false
+                && incoming().isAdmin == false
+                && incoming().verified == false
+                && incoming().roleTitle == 'Member'
+                && exists(/databases/$(database)/documents/communityCodes/$(incoming().inviteCodeHash))
+                && get(/databases/$(database)/documents/communityCodes/$(incoming().inviteCodeHash)).data.active == true
+              )
+            )
           )
           ||
-          // Path B: Subsequent member joining with valid active invite code
+          // Path C: Founder restoring a member profile atomically while lifting their ban
           (
-            exists(/databases/$(database)/documents/community/meta)
+            isFounder()
+            && memberId != request.auth.uid
             && incoming().isFounder == false
             && incoming().isAdmin == false
             && incoming().verified == false
             && incoming().roleTitle == 'Member'
-            && exists(/databases/$(database)/documents/communityCodes/$(incoming().inviteCodeHash))
-            && get(/databases/$(database)/documents/communityCodes/$(incoming().inviteCodeHash)).data.active == true
+            && exists(/databases/$(database)/documents/bannedUsers/$(memberId))
+            && !existsAfter(/databases/$(database)/documents/bannedUsers/$(memberId))
           )
         );
 
@@ -362,10 +431,10 @@ service cloud.firestore {
         && incoming().joinedAt == existing().joinedAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Self bio edit (and 1-time approved name edit)
+          // Action 1: Self bio, avatar, and 1-time approved name edit
           (
             memberId == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'bio', 'nameChangeApproved', 'nameChangePending', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'bio', 'avatarUrl', 'nameChangeApproved', 'nameChangePending', 'updatedAt'])
             && (
               (incoming().fullName == existing().fullName && incoming().nameChangeApproved == existing().nameChangeApproved && incoming().nameChangePending == existing().nameChangePending) ||
               (existing().nameChangeApproved == true && incoming().nameChangeApproved == false && incoming().nameChangePending == false)
@@ -415,6 +484,16 @@ service cloud.firestore {
             && 'availabilityStatus' in incoming()
             && isValidAvailabilityStatus(incoming().availabilityStatus)
             && incoming().diff(existing()).affectedKeys().hasOnly(['availabilityStatus', 'updatedAt'])
+          )
+          ||
+          // Action 7: Self monotonic read receipt timestamp update
+          (
+            memberId == request.auth.uid
+            && 'lastReadAtMs' in incoming()
+            && incoming().lastReadAtMs is int
+            && incoming().lastReadAtMs >= 0
+            && (!('lastReadAtMs' in existing()) || incoming().lastReadAtMs >= existing().lastReadAtMs)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastReadAtMs', 'updatedAt'])
           )
         );
 
@@ -621,7 +700,42 @@ service cloud.firestore {
         && incoming().uid == uid
         && incoming().bannedBy == request.auth.uid
         && incoming().createdAt == request.time;
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isFounder() && isValidId(uid);
+    }
+
+    match /unbanRequests/{requestId} {
+      allow get: if isSignedInAndVerified()
+        && isValidId(requestId)
+        && (isFounder() || resource.data.uid == request.auth.uid);
+      allow list: if isSignedInAndVerified()
+        && (isFounder() || resource.data.uid == request.auth.uid);
+      allow create: if isSignedInAndVerified()
+        && isBannedUser()
+        && isValidId(requestId)
+        && isValidUnbanRequest(incoming())
+        && incoming().id == requestId
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().resolvedAtMs == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isFounder()
+        && isValidId(requestId)
+        && isValidUnbanRequest(incoming())
+        && existing().status == 'pending'
+        && incoming().status in ['accepted', 'rejected']
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().applicantName == existing().applicantName
+        && incoming().applicantEmail == existing().applicantEmail
+        && incoming().banReason == existing().banReason
+        && incoming().message == existing().message
+        && incoming().screenshots == existing().screenshots
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedAtMs', 'updatedAt']);
+      allow delete: if isFounder() && isValidId(requestId);
     }
   }
 }

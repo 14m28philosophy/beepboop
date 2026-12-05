@@ -75,6 +75,27 @@ export type MrBotAction =
 
 export type AvailabilityStatus = 'available' | 'focusing' | 'dnd';
 
+export interface LiveLinkMetadata {
+  url: string;
+  title: string;
+  description?: string;
+}
+
+export interface PaymentMetadata {
+  amount: number;
+  currency: string;
+  note?: string;
+}
+
+export interface LocationMetadata {
+  latitude: number;
+  longitude: number;
+  name?: string;
+  address?: string;
+  purpose?: string;
+  googleMapsUrl: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -90,6 +111,9 @@ export interface ChatMessage {
   replyTo?: ReplyReference;
   callLog?: CallLogMetadata;
   chart?: BotChartData;
+  payment?: PaymentMetadata;
+  location?: LocationMetadata;
+  liveLink?: LiveLinkMetadata;
   reactions?: Record<string, string[]>;
   pinned?: boolean;
   pinnedAt?: number;
@@ -105,7 +129,9 @@ export interface MemberProfile {
   email?: string;
   hasPassword?: boolean;
   avatarColor: AvatarColorId;
+  avatarUrl?: string;
   availabilityStatus?: AvailabilityStatus;
+  lastReadAtMs?: number;
   isFounder: boolean;
   isAdmin?: boolean;
   verified: boolean;
@@ -123,6 +149,27 @@ export interface NameChangeRequest {
   id: string;
   memberId: string;
   currentName: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  createdAt: number;
+  resolvedAt?: number;
+}
+
+export interface BanDetails {
+  uid: string;
+  reason: string;
+  bannedAt?: number;
+  memberName?: string;
+  memberBio?: string;
+}
+
+export interface UnbanRequest {
+  id: string;
+  uid: string;
+  applicantName: string;
+  applicantEmail: string;
+  banReason: string;
+  message: string;
+  screenshots: string[];
   status: 'pending' | 'accepted' | 'rejected';
   createdAt: number;
   resolvedAt?: number;

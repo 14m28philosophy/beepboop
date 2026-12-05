@@ -1,11 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
   Copy,
   CornerUpLeft,
+  CreditCard,
+  ExternalLink,
   Eye,
   FileText,
+  Globe,
+  IndianRupee,
+  MapPin,
+  Navigation,
   Pause,
   Pencil,
   Phone,
@@ -19,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { getAvatarColorClass, getFirstLetter } from '../data/communityProfiles';
-import { Attachment, ChatMessage } from '../types/chat';
+import { Attachment, ChatMessage, MemberProfile } from '../types/chat';
 import { BeepBoopIcon } from './BeepBoopIcon';
 import { BotChartCard } from './BotChartCard';
 import { MrBotAvatar } from './MrBotAvatar';
@@ -28,6 +34,8 @@ import { VerifiedBadge } from './VerifiedBadge';
 interface MessageItemProps {
   message: ChatMessage;
   currentMemberId: string | null;
+  senderAvatarUrl?: string;
+  readByMembers?: MemberProfile[];
   canFounderModerate?: boolean;
   canAdminModerate?: boolean;
   canDeleteBotMessages?: boolean;
@@ -35,6 +43,7 @@ interface MessageItemProps {
   isActionMenuOpen?: boolean;
   replyCount?: number;
   isHighlighted?: boolean;
+  searchQuery?: string;
   onToggleActionMenu?: (messageId: string) => void;
   onTogglePin?: (message: ChatMessage) => void;
   onToggleReaction?: (messageId: string, emoji: string) => void;
@@ -57,6 +66,78 @@ function formatAudioTime(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+const WAVEFORM_BAR_COUNT = 24;
+
+function buildWaveformProfile(seed: string): number[] {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const bars: number[] = [];
+  for (let i = 0; i < WAVEFORM_BAR_COUNT; i++) {
+    hash ^= i * 73 + 17;
+    hash = Math.imul(hash, 16777619);
+    const norm = ((hash >>> 0) % 100) / 100;
+    const envelope = 0.55 + 0.45 * Math.sin(((i + 1) / (WAVEFORM_BAR_COUNT + 1)) * Math.PI);
+    bars.push(Math.max(20, Math.min(92, Math.round((26 + norm * 64) * envelope))));
+  }
+  return bars;
+}
+
+function renderHighlightedText(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q || !text) return text;
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(${escaped})`, 'gi');
+  const parts = text.split(regex);
+  if (parts.length <= 1) return text;
+  const lowerQ = q.toLowerCase();
+  return parts.map((part, idx) =>
+    part.toLowerCase() === lowerQ ? (
+      <mark
+        key={idx}
+        className="search-match-glow inline rounded px-0.5 bg-amber-300/85 dark:bg-amber-400/35 text-[#210F3F] dark:text-amber-50 font-semibold ring-1 ring-amber-500/60 dark:ring-amber-300/60"
+      >
+        {part}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  );
+}
+
+const URL_REGEX = /(https?:\/\/[^\s]+)/g;
+
+function extractFirstUrl(text: string): string | null {
+  if (!text) return null;
+  const match = text.match(URL_REGEX);
+  return match ? match[0] : null;
+}
+
+function renderContentWithLinks(text: string, query: string): React.ReactNode {
+  if (!text) return null;
+  const parts = text.split(URL_REGEX);
+  return parts.map((part, i) => {
+    if (URL_REGEX.test(part)) {
+      URL_REGEX.lastIndex = 0;
+      return (
+        <a
+          key={i}
+          href={part}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="text-purple-600 dark:text-purple-300 underline font-medium hover:text-purple-800 dark:hover:text-white break-all"
+        >
+          {renderHighlightedText(part, query)}
+        </a>
+      );
+    }
+    return <React.Fragment key={i}>{renderHighlightedText(part, query)}</React.Fragment>;
+  });
+}
+
 interface VoiceNotePlayerProps {
   attachment: Attachment;
   isOwn: boolean;
@@ -64,25 +145,157 @@ interface VoiceNotePlayerProps {
 
 const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ attachment, isOwn }) => {
   const audioRef = useRef<HTMLAudioElement>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const freqDataRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const sourceConnectedRef = useRef(false);
+  const rafRef = useRef<number | null>(null);
+
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState<number>(attachment.durationSec || 0);
+
+  const baseBars = useMemo(
+    () => buildWaveformProfile(attachment.id || attachment.name),
+    [attachment.id, attachment.name]
+  );
+  const [liveBars, setLiveBars] = useState<number[]>(baseBars);
+
+  useEffect(() => {
+    setLiveBars(baseBars);
+  }, [baseBars]);
+
+  useEffect(() => {
+    if (!isPlaying) {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      setLiveBars(baseBars);
+      return;
+    }
+
+    const tick = (now: number) => {
+      const analyser = analyserRef.current;
+      const freqData = freqDataRef.current;
+      let hasLiveSignal = false;
+
+      if (analyser && freqData) {
+        analyser.getByteFrequencyData(freqData);
+        let energySum = 0;
+        for (let i = 0; i < freqData.length; i++) {
+          energySum += freqData[i];
+        }
+        if (energySum > 0) {
+          hasLiveSignal = true;
+          const nextBars = baseBars.map((base, idx) => {
+            const binStart = Math.floor((idx / WAVEFORM_BAR_COUNT) * Math.min(freqData.length, 24));
+            const binVal = freqData[binStart] || 0;
+            const ampRatio = binVal / 255;
+            return Math.max(18, Math.min(98, Math.round(base * 0.35 + ampRatio * 86)));
+          });
+          setLiveBars(nextBars);
+        }
+      }
+
+      if (!hasLiveSignal) {
+        const t = now * 0.0085;
+        const nextBars = baseBars.map((base, idx) => {
+          const waveA = Math.sin(t + idx * 0.62);
+          const waveB = Math.cos(t * 1.45 - idx * 0.38);
+          const mod = 0.56 + 0.44 * ((waveA + waveB) * 0.5 + 0.5);
+          return Math.max(18, Math.min(96, Math.round(base * (0.45 + mod * 0.72))));
+        });
+        setLiveBars(nextBars);
+      }
+
+      rafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    rafRef.current = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [baseBars, isPlaying]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+      }
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        void audioCtxRef.current.close().catch(() => {});
+      }
+    };
+  }, []);
+
+  const ensureAudioAnalyser = () => {
+    const audio = audioRef.current;
+    if (!audio || sourceConnectedRef.current) {
+      if (audioCtxRef.current?.state === 'suspended') {
+        void audioCtxRef.current.resume().catch(() => {});
+      }
+      return;
+    }
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.65;
+      const source = ctx.createMediaElementSource(audio);
+      source.connect(analyser);
+      analyser.connect(ctx.destination);
+      audioCtxRef.current = ctx;
+      analyserRef.current = analyser;
+      freqDataRef.current = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+      sourceConnectedRef.current = true;
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+    } catch {
+      // Fall back gracefully to harmonic playback animation
+    }
+  };
 
   const togglePlay = () => {
     const audio = audioRef.current;
     if (!audio) return;
     if (audio.paused) {
+      ensureAudioAnalyser();
       void audio.play().catch(() => setIsPlaying(false));
     } else {
       audio.pause();
     }
   };
 
+  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const audio = audioRef.current;
+    const effectiveDuration =
+      audio && Number.isFinite(audio.duration) && audio.duration > 0
+        ? audio.duration
+        : duration;
+    if (!audio || effectiveDuration <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    audio.currentTime = ratio * effectiveDuration;
+    setCurrentTime(audio.currentTime);
+  };
+
   const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
     <div
-      className={`flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border min-w-[220px] sm:min-w-[260px] ${
+      className={`flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border min-w-[235px] sm:min-w-[280px] ${
         isOwn
           ? 'bg-[#D2C1F2] dark:bg-[#4B3082] border-purple-400/40 dark:border-purple-300/25 text-[#210F3F] dark:text-purple-50'
           : 'bg-[#E3D8F9] dark:bg-[#2F1F52] border-purple-400/30 dark:border-purple-300/20 text-[#210F3F] dark:text-purple-50'
@@ -111,24 +324,50 @@ const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ attachment, isOwn }) 
 
       <button
         type="button"
-        onClick={togglePlay}
+        onClick={(e) => {
+          e.stopPropagation();
+          togglePlay();
+        }}
         aria-label={isPlaying ? 'Pause voice message' : 'Play voice message'}
         className="w-9 h-9 rounded-full bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
       >
         {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
       </button>
 
-      <div className="flex-1 min-w-0 space-y-1">
-        <div className="h-1.5 w-full rounded-full bg-purple-950/15 dark:bg-purple-200/20 overflow-hidden">
-          <div
-            style={{ width: `${progress}%` }}
-            className="h-full rounded-full bg-purple-700 dark:bg-purple-300 transition-[width] duration-100"
-          />
+      <div className="flex-1 min-w-0 space-y-1.5">
+        <div
+          onClick={handleSeek}
+          role="slider"
+          aria-label="Voice message waveform"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(duration)}
+          aria-valuenow={Math.round(currentTime)}
+          tabIndex={0}
+          className="h-7 w-full flex items-center justify-between gap-[2.5px] cursor-pointer select-none"
+        >
+          {liveBars.map((heightPct, idx) => {
+            const barProgress = ((idx + 0.5) / WAVEFORM_BAR_COUNT) * 100;
+            const isPlayed = barProgress <= progress;
+            return (
+              <span
+                key={idx}
+                style={{ height: `${heightPct}%` }}
+                className={`w-[3px] rounded-full transition-[height,background-color] duration-100 ${
+                  isPlayed
+                    ? 'bg-purple-700 dark:bg-purple-200'
+                    : isPlaying
+                      ? 'bg-purple-600/45 dark:bg-purple-300/45'
+                      : 'bg-purple-950/25 dark:bg-purple-200/25'
+                }`}
+              />
+            );
+          })}
         </div>
+
         <div className="flex items-center justify-between text-[11px] text-purple-800 dark:text-purple-200 tabular-nums">
           <span className="inline-flex items-center gap-1">
-            <Volume2 className="w-3 h-3" />
-            <span>Voice message</span>
+            <Volume2 className={`w-3 h-3 ${isPlaying ? 'animate-pulse text-purple-700 dark:text-purple-200' : ''}`} />
+            <span>{isPlaying ? 'Playing…' : 'Voice message'}</span>
           </span>
           <span>
             {formatAudioTime(isPlaying || currentTime > 0 ? currentTime : duration)}
@@ -145,6 +384,8 @@ const MAX_SWIPE = 76;
 export const MessageItem: React.FC<MessageItemProps> = ({
   message,
   currentMemberId,
+  senderAvatarUrl,
+  readByMembers = [],
   canFounderModerate = false,
   canAdminModerate = false,
   canDeleteBotMessages = false,
@@ -152,6 +393,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   isActionMenuOpen = false,
   replyCount = 0,
   isHighlighted = false,
+  searchQuery = '',
   onToggleActionMenu,
   onTogglePin,
   onToggleReaction,
@@ -366,10 +608,12 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       >
         <div className="flex items-center gap-1.5 text-[11px] font-semibold text-purple-800 dark:text-purple-200">
           <CornerUpLeft className="w-3 h-3 shrink-0" />
-          <span className="truncate">{quote.senderName}</span>
+          <span className="truncate">
+            {renderHighlightedText(quote.senderName, searchQuery)}
+          </span>
         </div>
         <div className="text-xs text-[#442874] dark:text-purple-200/85 truncate mt-0.5">
-          {quote.contentSnippet}
+          {renderHighlightedText(quote.contentSnippet, searchQuery)}
         </div>
       </button>
     );
@@ -432,7 +676,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               <FileText className="w-4 h-4 text-purple-700 dark:text-purple-300 shrink-0" />
               <div className="min-w-0">
                 <div className="text-xs font-medium text-[#210F3F] dark:text-purple-100 truncate max-w-[170px]">
-                  {att.name}
+                  {renderHighlightedText(att.name, searchQuery)}
                 </div>
                 <div className="text-[10px] text-purple-700 dark:text-purple-300 tabular-nums">
                   {Math.max(1, Math.round(att.size / 1024))} KB · Preview
@@ -443,6 +687,178 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           )
         )}
       </div>
+    );
+  };
+
+  const renderPaymentCard = () => {
+    if (!message.payment) return null;
+    const p = message.payment;
+    return (
+      <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border bg-emerald-500/15 dark:bg-emerald-950/40 border-emerald-500/35 text-emerald-900 dark:text-emerald-100 min-w-[220px]">
+        <div className="w-9 h-9 rounded-xl bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0 font-bold">
+          <IndianRupee className="w-5 h-5" />
+        </div>
+        <div className="min-w-0">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+            Payment Sent
+          </div>
+          <div className="text-base font-extrabold tabular-nums flex items-center">
+            <span>₹{p.amount.toLocaleString('en-IN')}</span>
+          </div>
+          {p.note && <div className="text-xs opacity-90 truncate mt-0.5">{p.note}</div>}
+        </div>
+      </div>
+    );
+  };
+
+  const renderLocationCard = () => {
+    if (!message.location) return null;
+    const loc = message.location;
+    const hasCoords = loc.latitude !== 0 || loc.longitude !== 0;
+    const mapsQuery = hasCoords
+      ? `${loc.latitude},${loc.longitude}`
+      : encodeURIComponent(loc.address || loc.name || 'Location');
+    const mapsLink =
+      loc.googleMapsUrl || `https://www.google.com/maps?q=${mapsQuery}`;
+    const directionsLink = `https://www.google.com/maps/dir/?api=1&destination=${mapsQuery}`;
+
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm rounded-2xl border border-purple-400/40 dark:border-purple-300/25 bg-[#F2ECFE] dark:bg-[#301F54] overflow-hidden shadow-xs space-y-2.5 p-3.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="w-7 h-7 rounded-lg bg-red-500/15 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+              <MapPin className="w-4 h-4" />
+            </span>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400 truncate">
+              Google Maps Location
+            </span>
+          </div>
+
+          {loc.purpose && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-600/15 text-purple-800 dark:bg-purple-400/20 dark:text-purple-200 shrink-0">
+              {loc.purpose}
+            </span>
+          )}
+        </div>
+
+        {/* Live Interactive Map Preview Thumbnail */}
+        <div className="w-full h-32 rounded-xl overflow-hidden border border-purple-400/30 dark:border-purple-300/20 relative bg-black/10">
+          <iframe
+            title="Google Maps Location Preview"
+            width="100%"
+            height="100%"
+            loading="lazy"
+            src={`https://maps.google.com/maps?q=${mapsQuery}&z=14&output=embed`}
+            className="border-0 w-full h-full pointer-events-none"
+          />
+        </div>
+
+        <div className="min-w-0 space-y-0.5">
+          <div className="text-sm font-bold text-[#210F3F] dark:text-white truncate">
+            {loc.name || 'Shared Location'}
+          </div>
+          {loc.address && (
+            <div className="text-xs text-purple-800/80 dark:text-purple-200/80 truncate">
+              {loc.address}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 pt-0.5">
+          <a
+            href={mapsLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold bg-purple-700 hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 text-white transition-colors shadow-xs"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>Open in Maps</span>
+          </a>
+          <a
+            href={directionsLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold border border-purple-400/40 dark:border-purple-300/25 bg-white/60 dark:bg-[#3B2569] text-purple-900 dark:text-purple-100 hover:bg-purple-300/40 transition-colors"
+          >
+            <Navigation className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300" />
+            <span>Directions</span>
+          </a>
+        </div>
+      </div>
+    );
+  };
+
+  const renderUrlPreviewCard = () => {
+    if (message.liveLink || !message.content) return null;
+    const firstUrl = extractFirstUrl(message.content);
+    if (!firstUrl) return null;
+
+    let domain = '';
+    try {
+      domain = new URL(firstUrl).hostname.replace(/^www\./, '');
+    } catch {
+      domain = 'Link';
+    }
+
+    return (
+      <a
+        href={firstUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        className="group/urlpreview flex items-center gap-3 px-3.5 py-2 rounded-2xl border border-purple-400/35 dark:border-purple-300/25 bg-[#F2ECFE] dark:bg-[#301F54] hover:border-purple-600 dark:hover:border-purple-400 transition-all cursor-pointer min-w-[220px] max-w-sm"
+      >
+        <div className="w-8 h-8 rounded-xl bg-purple-500/20 text-purple-700 dark:text-purple-300 flex items-center justify-center shrink-0 group-hover/urlpreview:scale-105 transition-transform">
+          <Globe className="w-4 h-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700 dark:text-purple-300 truncate">
+              {domain}
+            </span>
+            <ExternalLink className="w-3 h-3 text-purple-700 dark:text-purple-300 group-hover/urlpreview:translate-x-0.5 transition-transform shrink-0" />
+          </div>
+          <div className="text-xs text-[#210F3F] dark:text-purple-100 truncate mt-0.5 font-medium">
+            {firstUrl}
+          </div>
+        </div>
+      </a>
+    );
+  };
+
+  const renderLiveLinkCard = () => {
+    if (!message.liveLink) return null;
+    const l = message.liveLink;
+    return (
+      <a
+        href={l.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        className="group/link block p-3.5 rounded-2xl border border-purple-400/40 dark:border-purple-300/30 bg-[#EFE9FD] dark:bg-[#32205B] hover:border-purple-600 transition-all cursor-pointer min-w-[240px] sm:min-w-[280px]"
+      >
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-red-500/20 text-red-700 dark:text-red-300 text-[10px] font-bold uppercase tracking-wider">
+            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+            Live Link
+          </span>
+          <Globe className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 group-hover/link:translate-x-0.5 transition-transform" />
+        </div>
+        <div className="text-sm font-bold text-[#210F3F] dark:text-white truncate mb-0.5">
+          {l.title}
+        </div>
+        <div className="text-xs text-purple-800/80 dark:text-purple-200/80 truncate">
+          {l.url}
+        </div>
+        {l.description && (
+          <div className="text-xs text-purple-900/75 dark:text-purple-300/80 mt-1.5 line-clamp-2">
+            {l.description}
+          </div>
+        )}
+      </a>
     );
   };
 
@@ -743,6 +1159,52 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     </div>
   );
 
+  const renderReadByStrip = (align: 'start' | 'end') => {
+    if (!readByMembers || readByMembers.length === 0 || message.callLog) return null;
+    const maxVisible = 6;
+    const visibleReaders = readByMembers.slice(0, maxVisible);
+    const overflowCount = readByMembers.length - visibleReaders.length;
+    const seenLabel = `Read by ${readByMembers.map((m) => m.fullName).join(', ')}`;
+
+    return (
+      <div
+        title={seenLabel}
+        aria-label={seenLabel}
+        className={`flex items-center ${
+          align === 'end' ? 'justify-end' : 'justify-start'
+        } gap-1 pt-0.5`}
+      >
+        <div className="flex items-center -space-x-1">
+          {visibleReaders.map((reader) => (
+            <div
+              key={reader.id}
+              title={reader.fullName}
+              className={`w-4 h-4 rounded-full overflow-hidden ring-1 ring-[#EAE2FB] dark:ring-[#1E1336] ${getAvatarColorClass(
+                reader.avatarColor
+              )} text-[8px] font-bold flex items-center justify-center shrink-0 shadow-2xs`}
+            >
+              {reader.avatarUrl ? (
+                <img
+                  src={reader.avatarUrl}
+                  alt={reader.fullName}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                getFirstLetter(reader.fullName)
+              )}
+            </div>
+          ))}
+        </div>
+        {overflowCount > 0 && (
+          <span className="text-[10px] font-semibold text-purple-800/80 dark:text-purple-200/80 tabular-nums">
+            +{overflowCount}
+          </span>
+        )}
+      </div>
+    );
+  };
+
   if (message.callLog) {
     const isStarted = message.callLog.event === 'started';
     const dur = message.callLog.durationSec;
@@ -831,7 +1293,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               </span>
             )}
             <span className="font-semibold text-[#210F3F] dark:text-white">
-              {message.senderName || 'You'}
+              {renderHighlightedText(message.senderName || 'You', searchQuery)}
             </span>
             <span aria-hidden="true">·</span>
             <span>{formattedTime}</span>
@@ -860,6 +1322,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             className="flex flex-col items-end max-w-full space-y-1.5 cursor-pointer"
           >
             {renderAttachments(true)}
+            {renderPaymentCard()}
+            {renderLocationCard()}
+            {renderLiveLinkCard()}
+            {renderUrlPreviewCard()}
 
             {isEditing ? (
               <div className="p-3 rounded-2xl border border-purple-400/50 dark:border-purple-300/35 bg-[#EAE2FB] dark:bg-[#332258] shadow-xs space-y-2 min-w-[240px] sm:min-w-[320px]">
@@ -917,7 +1383,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   {innerGlitterOverlay}
                   {renderReplyQuote()}
                   {message.content && (
-                    <div className="relative z-10">{message.content}</div>
+                    <div className="relative z-10">
+                      {renderContentWithLinks(message.content, searchQuery)}
+                    </div>
                   )}
                 </motion.div>
               )
@@ -932,6 +1400,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           <div className="flex items-center justify-end">
             {renderMessageControls('end')}
           </div>
+
+          {renderReadByStrip('end')}
         </div>
       </motion.article>
     );
@@ -994,11 +1464,20 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           )
         ) : (
           <div
-            className={`w-8 h-8 rounded-full ${getAvatarColorClass(
+            className={`w-8 h-8 rounded-full overflow-hidden ${getAvatarColorClass(
               message.senderAvatarColor
             )} font-semibold text-xs flex items-center justify-center`}
           >
-            {getFirstLetter(message.senderName)}
+            {senderAvatarUrl ? (
+              <img
+                src={senderAvatarUrl}
+                alt={message.senderName || 'Member'}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              getFirstLetter(message.senderName)
+            )}
           </div>
         )}
       </div>
@@ -1011,13 +1490,16 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               onClick={() => setBotProfileOpen(true)}
               className="font-semibold text-[#210F3F] dark:text-white hover:text-purple-700 dark:hover:text-purple-300 transition-colors cursor-pointer"
             >
-              {message.senderName || 'MrBot'}
+              {renderHighlightedText(message.senderName || 'MrBot', searchQuery)}
             </button>
           ) : (
             <span className="font-semibold text-[#210F3F] dark:text-white">
-              {isAssistant
-                ? message.senderName || 'BeepBoop'
-                : message.senderName || 'Member'}
+              {renderHighlightedText(
+                isAssistant
+                  ? message.senderName || 'BeepBoop'
+                  : message.senderName || 'Member',
+                searchQuery
+              )}
             </span>
           )}
           {isMrBot ? (
@@ -1061,6 +1543,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           className="flex flex-col items-start w-full max-w-full space-y-1.5 cursor-pointer"
         >
           {renderAttachments(false)}
+          {renderPaymentCard()}
+          {renderLocationCard()}
+          {renderLiveLinkCard()}
+          {renderUrlPreviewCard()}
 
           {(message.content || message.replyTo || message.chart || isAssistant) && (
             <motion.div
@@ -1078,7 +1564,11 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             >
               {innerGlitterOverlay}
               {renderReplyQuote()}
-              {visibleContent && <div className="relative z-10">{visibleContent}</div>}
+              {visibleContent && (
+                <div className="relative z-10">
+                  {renderContentWithLinks(visibleContent, searchQuery)}
+                </div>
+              )}
               {message.chart && <BotChartCard chart={message.chart} />}
             </motion.div>
           )}
@@ -1091,6 +1581,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         <div className="flex flex-wrap items-center justify-start">
           {renderMessageControls('start')}
         </div>
+
+        {renderReadByStrip('start')}
       </div>
 
       {isMrBot && botProfileOpen && (

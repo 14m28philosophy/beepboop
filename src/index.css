@@ -293,12 +293,31 @@
   animation: typing-bubble-ring 1.35s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
+@keyframes search-glow-pulse {
+  0%, 100% {
+    box-shadow: 0 0 8px 1px rgba(245, 158, 11, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 14px 2px rgba(251, 191, 36, 0.72);
+  }
+}
+
+.search-match-glow {
+  box-shadow: 0 0 10px 1px rgba(245, 158, 11, 0.5);
+  animation: search-glow-pulse 2s ease-in-out infinite;
+}
+
+.dark .search-match-glow {
+  box-shadow: 0 0 12px 1px rgba(251, 191, 36, 0.45);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .gmc-shimmer-line,
   .reply-bubble-glitter,
   .reply-bubble-glitter-sweep,
   .typing-bubble-dot,
-  .typing-bubble-ring {
+  .typing-bubble-ring,
+  .search-match-glow {
     animation: none;
   }
 }

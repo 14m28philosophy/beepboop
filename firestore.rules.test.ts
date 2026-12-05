@@ -141,4 +141,20 @@ export const DIRTY_DOZEN_PAYLOADS = [
     path: '/messages/guard_notice_msg',
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '16. External HTTP URL injection in member avatarUrl',
+    auth: { uid: 'member_uid', token: { email_verified: true } },
+    operation: 'update',
+    path: '/members/member_uid',
+    payload: { avatarUrl: 'https://evil.example/tracker.png' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '17. Decreasing another member or own lastReadAtMs receipt',
+    auth: { uid: 'member_uid', token: { email_verified: true } },
+    operation: 'update',
+    path: '/members/other_member_uid',
+    payload: { lastReadAtMs: 1 },
+    expected: 'PERMISSION_DENIED',
+  },
 ] as const;

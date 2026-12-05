@@ -106,6 +106,7 @@ interface IncomingCallOverlayProps {
   inCall: boolean;
   isConnecting: boolean;
   participants: CallParticipant[];
+  avatarByMemberId?: Record<string, string>;
   onJoin: () => void;
   onDecline: () => void;
 }
@@ -115,10 +116,12 @@ export const IncomingCallOverlay: React.FC<IncomingCallOverlayProps> = ({
   inCall,
   isConnecting,
   participants,
+  avatarByMemberId = {},
   onJoin,
   onDecline,
 }) => {
   const show = Boolean(incomingCall && !inCall && participants.length > 0);
+  const callerAvatar = incomingCall ? avatarByMemberId[incomingCall.initiatorId] : undefined;
 
   return (
     <AnimatePresence>
@@ -155,8 +158,17 @@ export const IncomingCallOverlay: React.FC<IncomingCallOverlayProps> = ({
                   transition={{ duration: 1.5, delay: 0.45, repeat: Infinity, ease: 'easeOut' }}
                   className="absolute inset-0 rounded-full border border-purple-300/70"
                 />
-                <div className="relative w-11 h-11 rounded-full bg-purple-600 text-white font-semibold text-base flex items-center justify-center shadow-sm">
-                  {getFirstLetter(incomingCall.initiatorName)}
+                <div className="relative w-11 h-11 rounded-full overflow-hidden bg-purple-600 text-white font-semibold text-base flex items-center justify-center shadow-sm">
+                  {callerAvatar ? (
+                    <img
+                      src={callerAvatar}
+                      alt={incomingCall.initiatorName}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    getFirstLetter(incomingCall.initiatorName)
+                  )}
                 </div>
                 <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center border border-[#221342]">
                   <PhoneIncoming className="w-2.5 h-2.5" />
@@ -369,6 +381,7 @@ interface VoiceCallPageProps {
   participants: CallParticipant[];
   onlineInvitees: MemberProfile[];
   audioLevels: Record<string, number>;
+  avatarByMemberId?: Record<string, string>;
   onJoinCall: () => void;
   onLeaveCall: () => void;
   onEndCallForEveryone: () => void;
@@ -395,6 +408,7 @@ export const VoiceCallPage: React.FC<VoiceCallPageProps> = ({
   participants,
   onlineInvitees,
   audioLevels,
+  avatarByMemberId = {},
   onJoinCall,
   onLeaveCall,
   onEndCallForEveryone,
@@ -550,8 +564,17 @@ export const VoiceCallPage: React.FC<VoiceCallPageProps> = ({
                           className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-white/6"
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <div className="w-7 h-7 rounded-full bg-purple-600 text-white text-xs font-semibold flex items-center justify-center shrink-0">
-                              {getFirstLetter(m.fullName)}
+                            <div className="w-7 h-7 rounded-full overflow-hidden bg-purple-600 text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                              {(m.avatarUrl || avatarByMemberId[m.id]) ? (
+                                <img
+                                  src={m.avatarUrl || avatarByMemberId[m.id]}
+                                  alt={m.fullName}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                getFirstLetter(m.fullName)
+                              )}
                             </div>
                             <span className="text-xs font-medium text-white truncate">
                               {m.fullName}
@@ -706,13 +729,22 @@ export const VoiceCallPage: React.FC<VoiceCallPageProps> = ({
                         className="absolute inset-0 rounded-full border-2 border-emerald-400 transition-transform duration-100"
                       />
                       <div
-                        className={`relative w-20 h-20 sm:w-24 sm:h-24 rounded-full ${getAvatarColorClass(
+                        className={`relative w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden ${getAvatarColorClass(
                           p.avatarColor
                         )} text-3xl font-semibold flex items-center justify-center shadow-lg ${
                           activeSpeaking ? 'ring-2 ring-emerald-400/90' : ''
                         }`}
                       >
-                        {getFirstLetter(p.fullName)}
+                        {avatarByMemberId[p.memberId] ? (
+                          <img
+                            src={avatarByMemberId[p.memberId]}
+                            alt={p.fullName}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          getFirstLetter(p.fullName)
+                        )}
                       </div>
                     </div>
 
@@ -789,8 +821,17 @@ export const VoiceCallPage: React.FC<VoiceCallPageProps> = ({
                       onClick={() => handlePing(member.id)}
                       className="min-h-[38px] inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/8 hover:bg-white/14 border border-purple-300/15 text-xs text-purple-100 transition-colors cursor-pointer"
                     >
-                      <span className="w-6 h-6 rounded-full bg-purple-600 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
-                        {getFirstLetter(member.fullName)}
+                      <span className="w-6 h-6 rounded-full overflow-hidden bg-purple-600 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
+                        {(member.avatarUrl || avatarByMemberId[member.id]) ? (
+                          <img
+                            src={member.avatarUrl || avatarByMemberId[member.id]}
+                            alt={member.fullName}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          getFirstLetter(member.fullName)
+                        )}
                       </span>
                       <span className="truncate max-w-[120px]">
                         {member.fullName}

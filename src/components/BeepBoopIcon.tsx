@@ -7,9 +7,9 @@ interface BeepBoopIconProps {
 }
 
 /**
- * Transparent 2D BeepBoop "BB" icon.
- * - "emblem": circular BB badge used alongside Community Chat header
- * - "plain": pure purple BB lettermark used for BeepBoop AI/official profile & sidebar top
+ * Modern BeepBoop vector brand mark.
+ * - "emblem": Luminous violet squircle badge with twin speech-bubble "B" monogram & voice pulse
+ * - "plain": Pure currentColor twin speech-bubble "B" monogram for avatars, sidebar & inline alerts
  */
 export const BeepBoopIcon: React.FC<BeepBoopIconProps> = ({
   size = 34,
@@ -17,33 +17,41 @@ export const BeepBoopIcon: React.FC<BeepBoopIconProps> = ({
   className = '',
 }) => {
   const rawId = useId();
-  const maskId = `bb-icon-mask-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const bgGradId = `bb-bg-${safeId}`;
+  const sheenGradId = `bb-sheen-${safeId}`;
+
+  // Twin speech-bubble "B" monogram path (evenodd cutouts: upper "beep" dot + lower "boop" capsule)
+  const monogramPath =
+    'M 14.5 15.5 C 14.5 13.29 16.29 11.5 18.5 11.5 H 25.5 C 29.6 11.5 32.5 14.1 32.5 17.4 C 32.5 19.9 31.1 21.8 28.9 22.8 C 32.1 23.6 34.5 26.1 34.5 29.4 C 34.5 33.4 31.3 36.2 26.8 36.2 H 18.8 L 13.9 38.0 C 13.4 38.2 12.9 37.7 13.1 37.2 L 14.5 33.2 V 15.5 Z ' +
+    'M 23.5 14.7 A 2.7 2.7 0 1 0 23.5 20.1 A 2.7 2.7 0 1 0 23.5 14.7 Z ' +
+    'M 23.0 26.9 H 25.6 A 2.6 2.6 0 0 1 25.6 32.1 H 23.0 A 2.6 2.6 0 0 1 23.0 26.9 Z';
 
   if (variant === 'plain') {
     return (
       <svg
         width={size}
         height={size}
-        viewBox="0 0 40 40"
+        viewBox="0 0 48 48"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         role="img"
-        aria-label="BeepBoop BB"
+        aria-label="BeepBoop"
         className={`shrink-0 bg-transparent select-none ${className}`}
       >
-        <text
-          x="20"
-          y="21"
-          textAnchor="middle"
-          dominantBaseline="central"
+        <path
+          d={monogramPath}
           fill="currentColor"
-          fontSize="19"
-          fontWeight="800"
-          letterSpacing="0.5"
-          fontFamily="Plus Jakarta Sans, system-ui, -apple-system, sans-serif"
-        >
-          BB
-        </text>
+          fillRule="evenodd"
+          clipRule="evenodd"
+        />
+        <path
+          d="M 34.2 10.6 C 36.3 11.0 37.5 12.2 37.9 14.3"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeOpacity="0.85"
+        />
       </svg>
     );
   }
@@ -56,46 +64,71 @@ export const BeepBoopIcon: React.FC<BeepBoopIconProps> = ({
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       role="img"
-      aria-label="BeepBoop BB icon"
-      className={`shrink-0 bg-transparent select-none ${className}`}
+      aria-label="BeepBoop icon"
+      className={`shrink-0 bg-transparent select-none drop-shadow-[0_4px_10px_rgba(91,33,182,0.28)] ${className}`}
     >
       <defs>
-        <mask id={maskId}>
-          <rect width="48" height="48" fill="white" />
-          <rect x="6" y="15.5" width="36" height="17" rx="4" fill="black" />
-        </mask>
+        <linearGradient
+          id={bgGradId}
+          x1="5"
+          y1="3"
+          x2="43"
+          y2="45"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0%" stopColor="#9333EA" />
+          <stop offset="52%" stopColor="#6D28D9" />
+          <stop offset="100%" stopColor="#431886" />
+        </linearGradient>
+        <linearGradient
+          id={sheenGradId}
+          x1="8"
+          y1="3"
+          x2="38"
+          y2="24"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.34" />
+          <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.04" />
+        </linearGradient>
       </defs>
 
-      {/* Outer 2D Circular Ring */}
-      <circle
-        cx="24"
-        cy="24"
-        r="21"
-        stroke="currentColor"
-        strokeWidth="2.1"
+      {/* Rounded Squircle App Tile */}
+      <rect
+        x="3"
+        y="3"
+        width="42"
+        height="42"
+        rx="13"
+        fill={`url(#${bgGradId})`}
       />
 
-      {/* Inner 2D Orbital Lines (masked around center BB typography) */}
-      <g mask={`url(#${maskId})`} stroke="currentColor" strokeWidth="1.35" strokeOpacity="0.42">
-        <ellipse cx="24" cy="24" rx="11" ry="21" />
-        <path d="M6.4 14.5C11.6 17 17.6 18.2 24 18.2C30.4 18.2 36.4 17 41.6 14.5" />
-        <path d="M6.4 33.5C11.6 31 17.6 29.8 24 29.8C30.4 29.8 36.4 31 41.6 33.5" />
-      </g>
+      {/* Crisp Glass Rim Highlight */}
+      <rect
+        x="3.6"
+        y="3.6"
+        width="40.8"
+        height="40.8"
+        rx="12.4"
+        stroke={`url(#${sheenGradId})`}
+        strokeWidth="1.2"
+      />
 
-      {/* Center BB Typography */}
-      <text
-        x="24"
-        y="24.5"
-        textAnchor="middle"
-        dominantBaseline="central"
-        fill="currentColor"
-        fontSize="14.5"
-        fontWeight="800"
-        letterSpacing="0.8"
-        fontFamily="system-ui, -apple-system, sans-serif"
-      >
-        BB
-      </text>
+      {/* Acoustic Voice Spark */}
+      <path
+        d="M 34.4 10.6 C 36.4 11.0 37.6 12.2 38.0 14.2"
+        stroke="#E9D5FF"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+      />
+
+      {/* Twin Speech-Bubble "B" Monogram */}
+      <path
+        d={monogramPath}
+        fill="#FFFFFF"
+        fillRule="evenodd"
+        clipRule="evenodd"
+      />
     </svg>
   );
 };

@@ -144,10 +144,20 @@
           "enum": ["purple"],
           "description": "Avatar theme color."
         },
+        "avatarUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 180000,
+          "description": "Optional AI-generated cute animated avatar data URL."
+        },
         "availabilityStatus": {
           "type": "string",
           "enum": ["available", "focusing", "dnd"],
           "description": "Member availability status badge in directory."
+        },
+        "lastReadAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds of the latest message viewed by this member."
         },
         "isFounder": {
           "type": "boolean",
@@ -461,7 +471,7 @@
     },
     "BannedUserDoc": {
       "title": "BannedUserDoc",
-      "description": "Permanent ban record preventing a banned Google account from rejoining.",
+      "description": "Ban record preventing a banned Google account from accessing the community until unbanned by the Founder.",
       "type": "object",
       "properties": {
         "uid": {
@@ -481,12 +491,104 @@
           "minLength": 1,
           "maxLength": 240
         },
+        "memberName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 50
+        },
+        "memberBio": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "memberAvatarUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 180000
+        },
+        "inviteCodeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
         }
       },
       "required": ["uid", "bannedBy", "reason", "createdAt"]
+    },
+    "UnbanRequestDoc": {
+      "title": "UnbanRequestDoc",
+      "description": "Appeal request submitted by a banned user with an explanation message and up to 5 proof screenshots for Founder review.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicantName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "applicantEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "banReason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "message": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 1500
+        },
+        "screenshots": {
+          "type": "array",
+          "description": "Up to 5 compressed base64 proof screenshots."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"]
+        },
+        "resolvedAtMs": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "applicantName",
+        "applicantEmail",
+        "banReason",
+        "message",
+        "screenshots",
+        "status",
+        "resolvedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -524,7 +626,11 @@
     },
     "/bannedUsers/{uid}": {
       "schema": { "$ref": "#/entities/BannedUserDoc" },
-      "description": "Permanent ban registry."
+      "description": "Ban registry with snapshot details for Founder unban restoration."
+    },
+    "/unbanRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/UnbanRequestDoc" },
+      "description": "Banned member unban appeal requests with up to 5 proof screenshots."
     }
   }
 }

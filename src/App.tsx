@@ -4,6 +4,7 @@ import {
   ArrowDown,
   AtSign,
   Bell,
+  CheckCheck,
   ChevronDown,
   ChevronUp,
   Info,
@@ -27,6 +28,7 @@ import { MediaPreviewModal } from './components/MediaPreviewModal';
 import { MemberActionModal, MemberActionType } from './components/MemberActionModal';
 import { MessageItem } from './components/MessageItem';
 import { NotificationsModal } from './components/NotificationsModal';
+import { NotificationsPage } from './components/NotificationsPage';
 import { Sidebar } from './components/Sidebar';
 import { BeepBoopIcon } from './components/BeepBoopIcon';
 import { ScreenshotPrivacyShield } from './components/ScreenshotPrivacyShield';
@@ -47,6 +49,7 @@ import {
   applySelfAudioMute,
   checkBannedReason,
   deleteChatMessage,
+  deleteNameChangeRequest,
   fetchOwnMemberAndEmail,
   makeId,
   markNotificationDone,
@@ -67,6 +70,7 @@ import {
   toggleMessageReaction,
   updateChatMessageContent,
   updateMemberAvailabilityStatus,
+  updateMemberLastRead,
 } from './services/communityFirestore';
 import {
   AppNotification,
@@ -76,9 +80,12 @@ import {
   CallParticipant,
   ChatMessage,
   IncomingCallAlert,
+  LiveLinkMetadata,
+  LocationMetadata,
   MemberProfile,
   MrBotAction,
   NameChangeRequest,
+  PaymentMetadata,
   ReplyReference,
   TypingMember,
 } from './types/chat';
@@ -400,9 +407,10 @@ export default function App() {
   const [isModerating, setIsModerating] = useState(false);
 
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
-  const [activeView, setActiveView] = useState<'chat' | 'rules' | 'call'>('chat');
+  const [activeView, setActiveView] = useState<'chat' | 'rules' | 'call' | 'notifications'>('chat');
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [onlyReadByEveryone, setOnlyReadByEveryone] = useState(false);
   const [pinnedExpanded, setPinnedExpanded] = useState(false);
   const [activeMessageMenuId, setActiveMessageMenuId] = useState<string | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
@@ -431,6 +439,8 @@ export default function App() {
   const isLocallyTypingRef = useRef<boolean>(false);
   const messagesInitializedRef = useRef<boolean>(false);
   const knownMessageIdsRef = useRef<Set<string>>(new Set());
+  const readUpdateTimerRef = useRef<number | null>(null);
+  const lastSentReadAtRef = useRef<number>(0);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -628,11 +638,17 @@ export default function App() {
     setBotMode(false);
     setHeaderMenuOpen(false);
     setSearchQuery('');
+    setOnlyReadByEveryone(false);
     setPinnedExpanded(false);
     setActiveMessageMenuId(null);
     setActiveView('chat');
     messagesInitializedRef.current = false;
     knownMessageIdsRef.current.clear();
+    if (readUpdateTimerRef.current) {
+      window.clearTimeout(readUpdateTimerRef.current);
+      readUpdateTimerRef.current = null;
+    }
+    lastSentReadAtRef.current = 0;
   }, []);
 
   useEffect(() => {
@@ -1235,11 +1251,104 @@ export default function App() {
     [jumpToMessageById, latestReplyIdByTargetId]
   );
 
+  useEffect(() => {
+    const serverLastRead = memberProfile?.lastReadAtMs || 0;
+    if (serverLastRead > lastSentReadAtRef.current) {
+      lastSentReadAtRef.current = serverLastRead;
+    }
+  }, [memberProfile?.lastReadAtMs]);
+
+  useEffect(() => {
+    return () => {
+      if (readUpdateTimerRef.current) {
+        window.clearTimeout(readUpdateTimerRef.current);
+        readUpdateTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const syncReadProgressFromViewport = useCallback(() => {
+    const profile = memberProfileRef.current;
+    const container = mainScrollRef.current;
+    const allMsgs = messagesRef.current;
+    if (!profile || !container || allMsgs.length === 0) return;
+    if (activeView !== 'chat' || document.visibilityState !== 'visible') return;
+
+    const containerRect = container.getBoundingClientRect();
+    let maxVisibleTs = 0;
+
+    const nearBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight <= 64;
+
+    if (nearBottom && !searchQuery.trim() && !onlyReadByEveryone) {
+      for (const m of allMsgs) {
+        if (!m.callLog && m.createdAt > maxVisibleTs) {
+          maxVisibleTs = m.createdAt;
+        }
+      }
+    } else {
+      for (const m of allMsgs) {
+        if (m.callLog) continue;
+        const msgEl = document.getElementById(`msg-${m.id}`);
+        if (!msgEl) continue;
+        const rect = msgEl.getBoundingClientRect();
+        if (rect.top < containerRect.bottom - 8 && rect.bottom > containerRect.top + 8) {
+          if (m.createdAt > maxVisibleTs) {
+            maxVisibleTs = m.createdAt;
+          }
+        }
+      }
+    }
+
+    const baseline = Math.max(lastSentReadAtRef.current, profile.lastReadAtMs || 0);
+    if (maxVisibleTs <= baseline) return;
+
+    if (readUpdateTimerRef.current) {
+      window.clearTimeout(readUpdateTimerRef.current);
+    }
+    const targetMemberId = profile.id;
+    const targetTs = maxVisibleTs;
+    readUpdateTimerRef.current = window.setTimeout(() => {
+      readUpdateTimerRef.current = null;
+      const latestProfile = memberProfileRef.current;
+      if (!latestProfile || latestProfile.id !== targetMemberId) return;
+      const currentFloor = Math.max(
+        lastSentReadAtRef.current,
+        latestProfile.lastReadAtMs || 0
+      );
+      if (targetTs <= currentFloor) return;
+      lastSentReadAtRef.current = targetTs;
+      void updateMemberLastRead(targetMemberId, targetTs).catch(() => {
+        // Ignore transient write errors; next scroll/message will retry cleanly
+      });
+    }, 650);
+  }, [activeView, onlyReadByEveryone, searchQuery]);
+
+  useEffect(() => {
+    if (!memberProfile || activeView !== 'chat') return;
+    const rafId = window.requestAnimationFrame(() => {
+      syncReadProgressFromViewport();
+    });
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncReadProgressFromViewport();
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [activeView, memberProfile?.id, messages, syncReadProgressFromViewport]);
+
   const handleChatScroll = () => {
     const el = mainScrollRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     setIsScrolledUp(distanceFromBottom > 120);
+    syncReadProgressFromViewport();
   };
 
   const handleAddAttachments = async (files: FileList | null) => {
@@ -1338,7 +1447,10 @@ export default function App() {
       content: string,
       msgAttachments?: Attachment[],
       replyRef?: ReplyReference,
-      invokeBot = false
+      invokeBot = false,
+      liveLink?: LiveLinkMetadata,
+      payment?: PaymentMetadata,
+      location?: LocationMetadata
     ): Promise<boolean> => {
       const me = memberProfileRef.current;
       if (!me) return false;
@@ -1372,7 +1484,7 @@ export default function App() {
             : '@MrBot'
           : trimmed;
 
-      if (!finalContent && (!msgAttachments || msgAttachments.length === 0)) {
+      if (!finalContent && (!msgAttachments || msgAttachments.length === 0) && !payment && !location) {
         return false;
       }
 
@@ -1433,6 +1545,9 @@ export default function App() {
           content: finalContent,
           attachments: msgAttachments,
           replyTo: replyRef,
+          liveLink,
+          payment,
+          location,
         });
 
         if (wantsBot && canInvokeBot && idToken) {
@@ -1746,6 +1861,62 @@ export default function App() {
       if (ok) {
         setInput('');
         setAttachments([]);
+        setReplyingTo(null);
+      }
+    });
+  };
+
+  const handleSendPayment = (payment: PaymentMetadata) => {
+    if (!memberProfile || isModerating) return;
+    const replyRef = makeReplyReference(replyingTo);
+    void dispatchChatMessage(
+      `Sent ₹${payment.amount}${payment.note ? ` — "${payment.note}"` : ''}`,
+      undefined,
+      replyRef,
+      false,
+      undefined,
+      payment
+    ).then((ok) => {
+      if (ok) {
+        setReplyingTo(null);
+      }
+    });
+  };
+
+  const handleSendLocation = (location: LocationMetadata) => {
+    if (!memberProfile || isModerating) return;
+    const replyRef = makeReplyReference(replyingTo);
+    const purposePrefix = location.purpose ? `[${location.purpose}] ` : '';
+    const locText = location.name
+      ? `${purposePrefix}Shared location: ${location.name}${location.address ? ` (${location.address})` : ''}`
+      : `${purposePrefix}Shared Google Maps location`;
+    void dispatchChatMessage(
+      locText,
+      undefined,
+      replyRef,
+      false,
+      undefined,
+      undefined,
+      location
+    ).then((ok) => {
+      if (ok) {
+        setReplyingTo(null);
+      }
+    });
+  };
+
+  const handleSendLiveLink = (liveLink: LiveLinkMetadata) => {
+    if (!memberProfile || isModerating) return;
+    const replyRef = makeReplyReference(replyingTo);
+    void dispatchChatMessage(
+      `Shared live link: ${liveLink.title} (${liveLink.url})`,
+      undefined,
+      replyRef,
+      false,
+      liveLink,
+      undefined
+    ).then((ok) => {
+      if (ok) {
         setReplyingTo(null);
       }
     });
@@ -2107,6 +2278,20 @@ export default function App() {
     [showInfoNotice]
   );
 
+  const handleDeleteNameRequest = useCallback(
+    async (requestId: string) => {
+      try {
+        await deleteNameChangeRequest(requestId);
+        showInfoNotice('Request removed from list.');
+      } catch (err) {
+        showInfoNotice(
+          err instanceof Error ? err.message : 'Could not delete request.'
+        );
+      }
+    },
+    [showInfoNotice]
+  );
+
   const handleMemberAction = useCallback(
     async (
       targetId: string,
@@ -2263,9 +2448,50 @@ export default function App() {
 
   const trimmedSearchQuery = searchQuery.trim().toLowerCase();
 
+  const otherCommunityMembers = useMemo(
+    () => (memberProfile ? members.filter((m) => m.id !== memberProfile.id) : []),
+    [memberProfile, members]
+  );
+
+  const minOtherMemberReadAt = useMemo(() => {
+    if (otherCommunityMembers.length === 0) return 0;
+    let minTs = Infinity;
+    for (const m of otherCommunityMembers) {
+      const ts = m.lastReadAtMs || 0;
+      if (ts <= 0) return 0;
+      if (ts < minTs) minTs = ts;
+    }
+    return Number.isFinite(minTs) ? minTs : 0;
+  }, [otherCommunityMembers]);
+
+  const readByEveryoneCount = useMemo(() => {
+    if (!memberProfile || minOtherMemberReadAt <= 0) return 0;
+    return messages.filter(
+      (m) =>
+        m.role === 'user' &&
+        m.senderId === memberProfile.id &&
+        !m.callLog &&
+        m.createdAt <= minOtherMemberReadAt
+    ).length;
+  }, [memberProfile, messages, minOtherMemberReadAt]);
+
   const displayedMessages = useMemo(() => {
-    if (!trimmedSearchQuery) return messages;
-    return messages.filter((m) => {
+    let list = messages;
+    if (onlyReadByEveryone) {
+      if (!memberProfile || minOtherMemberReadAt <= 0) {
+        list = [];
+      } else {
+        list = list.filter(
+          (m) =>
+            m.role === 'user' &&
+            m.senderId === memberProfile.id &&
+            !m.callLog &&
+            m.createdAt <= minOtherMemberReadAt
+        );
+      }
+    }
+    if (!trimmedSearchQuery) return list;
+    return list.filter((m) => {
       if ((m.content || '').toLowerCase().includes(trimmedSearchQuery)) return true;
       if ((m.senderName || '').toLowerCase().includes(trimmedSearchQuery)) return true;
       if ((m.replyTo?.contentSnippet || '').toLowerCase().includes(trimmedSearchQuery)) {
@@ -2279,7 +2505,62 @@ export default function App() {
       }
       return false;
     });
-  }, [messages, trimmedSearchQuery]);
+  }, [
+    memberProfile,
+    messages,
+    minOtherMemberReadAt,
+    onlyReadByEveryone,
+    trimmedSearchQuery,
+  ]);
+
+  const avatarByMemberId = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const m of members) {
+      if (m.avatarUrl) {
+        map[m.id] = m.avatarUrl;
+      }
+    }
+    if (memberProfile?.id) {
+      if (memberProfile.avatarUrl) {
+        map[memberProfile.id] = memberProfile.avatarUrl;
+      } else {
+        delete map[memberProfile.id];
+      }
+    }
+    return map;
+  }, [members, memberProfile]);
+
+  const readByByMessageId = useMemo(() => {
+    const map: Record<string, MemberProfile[]> = {};
+    if (!memberProfile || messages.length === 0) return map;
+
+    const readableMessages = messages.filter((m) => !m.callLog);
+    if (readableMessages.length === 0) return map;
+
+    for (const reader of members) {
+      if (reader.id === memberProfile.id) continue;
+      const lastRead = reader.lastReadAtMs || 0;
+      if (lastRead <= 0) continue;
+
+      let furthestMsg: ChatMessage | null = null;
+      for (let i = readableMessages.length - 1; i >= 0; i--) {
+        const candidate = readableMessages[i];
+        if (candidate.createdAt <= lastRead) {
+          furthestMsg = candidate;
+          break;
+        }
+      }
+
+      if (furthestMsg && furthestMsg.senderId !== reader.id) {
+        if (!map[furthestMsg.id]) {
+          map[furthestMsg.id] = [];
+        }
+        map[furthestMsg.id].push(reader);
+      }
+    }
+
+    return map;
+  }, [memberProfile, members, messages]);
 
   const appContent = !memberProfile ? (
     restoringSession ? (
@@ -2322,7 +2603,10 @@ export default function App() {
           callParticipants={callParticipants}
           communityCode={communityCode}
           unreadNotificationCount={unreadNotificationCount}
-          onOpenNotifications={() => setNotificationsOpen(true)}
+          onOpenNotifications={() => {
+            setActiveView('notifications');
+            setSidebarMobileOpen(false);
+          }}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           onOpenRules={() => setActiveView('rules')}
           onEditProfile={() => setEditingProfile(true)}
@@ -2361,6 +2645,7 @@ export default function App() {
             inCall={voiceCall.inCall}
             isConnecting={voiceCall.isConnecting}
             participants={callParticipants}
+            avatarByMemberId={avatarByMemberId}
             onJoin={handleStartOrOpenCall}
             onDecline={() => setIncomingCall(null)}
           />
@@ -2380,6 +2665,7 @@ export default function App() {
               participants={callParticipants}
               onlineInvitees={onlineInvitees}
               audioLevels={voiceCall.audioLevels}
+              avatarByMemberId={avatarByMemberId}
               onJoinCall={() => void voiceCall.joinCall()}
               onLeaveCall={handleEndCall}
               onEndCallForEveryone={handleEndCallForEveryone}
@@ -2433,13 +2719,13 @@ export default function App() {
                     aria-label="Chat options and message search"
                     title="Search & chat options"
                     className={`relative inline-flex items-center justify-center w-9 h-9 rounded-xl transition-colors cursor-pointer ${
-                      headerMenuOpen || Boolean(trimmedSearchQuery)
+                      headerMenuOpen || Boolean(trimmedSearchQuery) || onlyReadByEveryone
                         ? 'bg-purple-700 text-white dark:bg-purple-500 shadow-xs'
                         : 'text-purple-900 dark:text-purple-100 hover:bg-white/35 dark:hover:bg-purple-500/25'
                     }`}
                   >
                     <MoreVertical className="w-4 h-4" />
-                    {Boolean(trimmedSearchQuery) && !headerMenuOpen && (
+                    {(Boolean(trimmedSearchQuery) || onlyReadByEveryone) && !headerMenuOpen && (
                       <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border border-white dark:border-[#190F30]" />
                     )}
                   </button>
@@ -2493,6 +2779,36 @@ export default function App() {
                         <div className="h-px bg-purple-400/25 dark:bg-purple-300/15" />
 
                         <div className="space-y-1">
+                          <button
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={onlyReadByEveryone}
+                            onClick={() => {
+                              setOnlyReadByEveryone((prev) => !prev);
+                              setActiveView('chat');
+                              setHeaderMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                              onlyReadByEveryone
+                                ? 'bg-emerald-500/20 text-emerald-950 dark:bg-emerald-500/25 dark:text-emerald-100 ring-1 ring-emerald-500/45'
+                                : 'text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/45 dark:hover:bg-purple-500/20'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0">
+                              <CheckCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300 shrink-0" />
+                              <span className="truncate">Read by Everyone</span>
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold tabular-nums shrink-0 ${
+                                onlyReadByEveryone
+                                  ? 'bg-emerald-600 text-white dark:bg-emerald-500'
+                                  : 'bg-purple-500/15 text-purple-800 dark:text-purple-200'
+                              }`}
+                            >
+                              {readByEveryoneCount}
+                            </span>
+                          </button>
+
                           {pinnedMessages.length > 0 && (
                             <button
                               type="button"
@@ -2520,7 +2836,7 @@ export default function App() {
                             role="menuitem"
                             onClick={() => {
                               setHeaderMenuOpen(false);
-                              setNotificationsOpen(true);
+                              setActiveView('notifications');
                             }}
                             className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors cursor-pointer"
                           >
@@ -2598,32 +2914,54 @@ export default function App() {
                   isFounder={memberProfile.isFounder}
                   nameRequests={nameRequests}
                   onResolveNameRequest={handleResolveNameRequest}
+                  onDeleteNameRequest={handleDeleteNameRequest}
                   onBackToChat={() => setActiveView('chat')}
                   onEditProfile={() => setEditingProfile(true)}
                 />
+              ) : activeView === 'notifications' ? (
+                <NotificationsPage
+                  notifications={notifications}
+                  onMarkDone={(id) => void handleMarkNotificationDone(id)}
+                  onRemove={(id) => void handleRemoveNotification(id)}
+                  onBackToChat={() => setActiveView('chat')}
+                />
               ) : (
                 <>
-                  {/* Active Keyword Search Filter Indicator */}
-                  {trimmedSearchQuery && (
+                  {/* Active Keyword Search / Read-by-Everyone Filter Indicator */}
+                  {(trimmedSearchQuery || onlyReadByEveryone) && (
                     <div className="relative z-20 px-4 sm:px-6 py-2 border-b border-purple-400/25 dark:border-purple-300/15 bg-[#EFE8FD]/85 dark:bg-[#231542]/85 backdrop-blur-md flex items-center justify-between gap-3 text-xs">
                       <div className="flex items-center gap-2 min-w-0 text-[#210F3F] dark:text-purple-100">
-                        <Search className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 shrink-0" />
+                        {onlyReadByEveryone ? (
+                          <CheckCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300 shrink-0" />
+                        ) : (
+                          <Search className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 shrink-0" />
+                        )}
                         <span className="truncate">
                           Showing{' '}
                           <strong className="tabular-nums">
                             {displayedMessages.length}
                           </strong>{' '}
-                          result{displayedMessages.length === 1 ? '' : 's'} for &ldquo;
-                          {searchQuery.trim()}&rdquo;
+                          {onlyReadByEveryone
+                            ? `sent message${displayedMessages.length === 1 ? '' : 's'} read by everyone`
+                            : `result${displayedMessages.length === 1 ? '' : 's'}`}
+                          {trimmedSearchQuery ? (
+                            <>
+                              {' '}
+                              for &ldquo;{searchQuery.trim()}&rdquo;
+                            </>
+                          ) : null}
                         </span>
                       </div>
                       <button
                         type="button"
-                        onClick={() => setSearchQuery('')}
+                        onClick={() => {
+                          setSearchQuery('');
+                          setOnlyReadByEveryone(false);
+                        }}
                         className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-purple-800 dark:text-purple-200 hover:bg-purple-300/50 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
                       >
                         <X className="w-3 h-3" />
-                        <span>Clear</span>
+                        <span>{onlyReadByEveryone && !trimmedSearchQuery ? 'Show All' : 'Clear'}</span>
                       </button>
                     </div>
                   )}
@@ -2760,18 +3098,27 @@ export default function App() {
                     >
                       {messages.length === 0 && activeOtherTypers.length === 0 ? (
                         <WelcomeHero memberProfile={memberProfile} />
-                      ) : displayedMessages.length === 0 && trimmedSearchQuery ? (
+                      ) : displayedMessages.length === 0 && (trimmedSearchQuery || onlyReadByEveryone) ? (
                         <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-14 text-center space-y-3">
                           <p className="text-sm font-medium text-[#210F3F] dark:text-purple-100">
-                            No messages match &ldquo;{searchQuery.trim()}&rdquo;.
+                            {onlyReadByEveryone && !trimmedSearchQuery
+                              ? otherCommunityMembers.length === 0
+                                ? 'No other community members have joined yet to read your messages.'
+                                : 'None of your sent messages have been read by everyone yet.'
+                              : onlyReadByEveryone && trimmedSearchQuery
+                                ? `No sent messages read by everyone match “${searchQuery.trim()}”.`
+                                : `No messages match “${searchQuery.trim()}”.`}
                           </p>
                           <button
                             type="button"
-                            onClick={() => setSearchQuery('')}
+                            onClick={() => {
+                              setSearchQuery('');
+                              setOnlyReadByEveryone(false);
+                            }}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 transition-colors cursor-pointer"
                           >
                             <X className="w-3.5 h-3.5" />
-                            <span>Reset search</span>
+                            <span>{onlyReadByEveryone && !trimmedSearchQuery ? 'Show all messages' : 'Reset filters'}</span>
                           </button>
                         </div>
                       ) : (
@@ -2781,6 +3128,10 @@ export default function App() {
                               key={msg.id}
                               message={msg}
                               currentMemberId={memberProfile.id}
+                              senderAvatarUrl={
+                                msg.senderId ? avatarByMemberId[msg.senderId] : undefined
+                              }
+                              readByMembers={readByByMessageId[msg.id]}
                               canFounderModerate={memberProfile.isFounder}
                               canAdminModerate={Boolean(
                                 memberProfile.isFounder || memberProfile.isAdmin
@@ -2796,6 +3147,7 @@ export default function App() {
                               isActionMenuOpen={activeMessageMenuId === msg.id}
                               replyCount={replyCountByTargetId[msg.id] || 0}
                               isHighlighted={msg.id === highlightedMessageId}
+                              searchQuery={trimmedSearchQuery}
                               onToggleActionMenu={handleToggleMessageMenu}
                               onTogglePin={handleTogglePin}
                               onToggleReaction={handleToggleReaction}
@@ -2819,6 +3171,9 @@ export default function App() {
                             const isBotTyper =
                               typer.memberId === '__mrbot__' ||
                               typer.fullName === 'MrBot';
+                            const typerAvatarUrl = !isBotTyper
+                              ? avatarByMemberId[typer.memberId]
+                              : undefined;
                             return (
                               <motion.div
                                 key={typer.memberId}
@@ -2834,11 +3189,20 @@ export default function App() {
                                   </div>
                                 ) : (
                                   <div
-                                    className={`w-8 h-8 rounded-full ${getAvatarColorClass(
+                                    className={`w-8 h-8 rounded-full overflow-hidden ${getAvatarColorClass(
                                       typer.avatarColor
                                     )} font-semibold text-xs flex items-center justify-center shrink-0 mt-0.5`}
                                   >
-                                    {getFirstLetter(typer.fullName)}
+                                    {typerAvatarUrl ? (
+                                      <img
+                                        src={typerAvatarUrl}
+                                        alt={typer.fullName}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      getFirstLetter(typer.fullName)
+                                    )}
                                   </div>
                                 )}
 
@@ -3036,6 +3400,8 @@ export default function App() {
                     muteReason={memberProfile.muteReason ?? null}
                     onCallClick={handleStartOrOpenCall}
                     onSend={sendMessage}
+                    onSendPayment={handleSendPayment}
+                    onSendLocation={handleSendLocation}
                     onPreviewDocument={(att) => setPreviewAttachment(att)}
                     onPreviewMedia={(att) => setPreviewMedia(att)}
                     canUseBot={canUseBot}

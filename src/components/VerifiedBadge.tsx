@@ -50,26 +50,26 @@ export const VerifiedBadge: React.FC<VerifiedBadgeProps> = ({
         )}
       </defs>
 
-      {/* Scalloped starburst rosette */}
+      {/* Symmetric 12-petal scalloped starburst rosette centered at (12, 12) */}
       <path
-        d="M12 1.8L14.55 3.38L17.52 3.12L18.78 5.83L21.42 7.22L21.02 10.17L22.48 12.77L20.62 15.1L20.52 18.08L17.68 18.99L16.01 21.45L13.12 20.73L10.37 21.86L8.35 19.68L5.39 19.22L4.85 16.29L2.63 14.3L3.71 11.53L2.95 8.65L5.39 6.95L6.26 4.1L9.24 3.96L12 1.8Z"
+        d="M9.75 3.6Q12 0.3 14.25 3.6Q17.85 1.87 18.15 5.85Q22.13 6.15 20.4 9.75Q23.7 12 20.4 14.25Q22.13 17.85 18.15 18.15Q17.85 22.13 14.25 20.4Q12 23.7 9.75 20.4Q6.15 22.13 5.85 18.15Q1.87 17.85 3.6 14.25Q0.3 12 3.6 9.75Q1.87 6.15 5.85 5.85Q6.15 1.87 9.75 3.6Z"
         fill={`url(#${gradId})`}
       />
 
       {isAi ? (
-        <text
-          x="12"
-          y="12.5"
-          textAnchor="middle"
-          dominantBaseline="central"
-          fill="#FFFFFF"
-          fontSize="8.8"
-          fontWeight="800"
-          letterSpacing="0.3"
-          fontFamily="Plus Jakarta Sans, system-ui, -apple-system, sans-serif"
+        <g
+          stroke="#FFFFFF"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+          strokeLinejoin="round"
         >
-          AI
-        </text>
+          {/* Crisp vector 'A' + 'I' centered symmetrically at (12, 12) */}
+          <path d="M6.9 15.3L9.2 8.7L11.5 15.3" />
+          <path d="M7.75 13.2H10.65" />
+          <path d="M14.1 8.7H17.1" />
+          <path d="M15.6 8.7V15.3" />
+          <path d="M14.1 15.3H17.1" />
+        </g>
       ) : (
         <path
           d="M8.4 12.3L10.95 14.85L16.1 9.4"

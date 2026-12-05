@@ -129,7 +129,7 @@ interface SidebarProps {
   isOpenMobile: boolean;
   onCloseMobile: () => void;
   theme: 'dark' | 'light';
-  activeView: 'chat' | 'rules' | 'call';
+  activeView: 'chat' | 'rules' | 'call' | 'notifications';
   memberProfile: MemberProfile | null;
   members: MemberProfile[];
   onlineMemberIds: string[];
@@ -234,11 +234,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="relative shrink-0 mt-0.5">
           <div
             title={`Status: ${statusMeta.fullTitle}`}
-            className={`w-9 h-9 rounded-full ${getAvatarColorClass(
+            className={`w-9 h-9 rounded-full overflow-hidden ${getAvatarColorClass(
               member.avatarColor
             )} ${statusMeta.avatarRingClass} ${ringOffsetClass} font-semibold text-sm flex items-center justify-center transition-all duration-300`}
           >
-            {getFirstLetter(member.fullName)}
+            {member.avatarUrl ? (
+              <img
+                src={member.avatarUrl}
+                alt={member.fullName}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              getFirstLetter(member.fullName)
+            )}
           </div>
           {isOnline && (
             <span
@@ -332,10 +341,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="font-display text-lg font-semibold tracking-tight text-[#210F3F] dark:text-white whitespace-nowrap truncate">
                 BeepBoop
               </span>
-              <VerifiedBadge size={15} />
             </div>
             <div className="text-[10px] tracking-wide text-purple-700 dark:text-purple-300 whitespace-nowrap truncate">
-              Community Chat
+              Dashboard
             </div>
           </div>
         </div>
@@ -540,11 +548,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className="relative shrink-0">
                   <div
                     title={`Status: ${selfMeta.fullTitle}`}
-                    className={`w-9 h-9 rounded-full ${getAvatarColorClass(
+                    className={`w-9 h-9 rounded-full overflow-hidden ${getAvatarColorClass(
                       memberProfile.avatarColor
                     )} ${selfMeta.avatarRingClass} ring-offset-2 ring-offset-[#DFD2F7] dark:ring-offset-[#312056] font-semibold text-sm flex items-center justify-center transition-all duration-300`}
                   >
-                    {getFirstLetter(memberProfile.fullName)}
+                    {memberProfile.avatarUrl ? (
+                      <img
+                        src={memberProfile.avatarUrl}
+                        alt={memberProfile.fullName}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      getFirstLetter(memberProfile.fullName)
+                    )}
                   </div>
                   <span
                     title="Online"

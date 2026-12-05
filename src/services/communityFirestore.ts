@@ -21,13 +21,18 @@ import type {
   AppNotification,
   Attachment,
   AvailabilityStatus,
+  BanDetails,
   BotChartData,
   CallLogMetadata,
   ChatMessage,
+  LiveLinkMetadata,
+  LocationMetadata,
   MemberProfile,
   NameChangeRequest,
   NotificationType,
+  PaymentMetadata,
   ReplyReference,
+  UnbanRequest,
 } from '../types/chat';
 import type { MemberActionType } from '../components/MemberActionModal';
 
@@ -127,6 +132,14 @@ function mapMemberDoc(raw: Record<string, unknown>, email?: string): MemberProfi
   const rawStatus = raw.availabilityStatus;
   const availabilityStatus: AvailabilityStatus =
     rawStatus === 'focusing' || rawStatus === 'dnd' ? rawStatus : 'available';
+  const rawAvatarUrl =
+    typeof raw.avatarUrl === 'string' && raw.avatarUrl.startsWith('data:image/')
+      ? raw.avatarUrl
+      : undefined;
+  const rawLastReadAtMs =
+    typeof raw.lastReadAtMs === 'number' && Number.isFinite(raw.lastReadAtMs) && raw.lastReadAtMs > 0
+      ? Math.round(raw.lastReadAtMs)
+      : undefined;
 
   return {
     id: String(raw.id || ''),
@@ -135,7 +148,9 @@ function mapMemberDoc(raw: Record<string, unknown>, email?: string): MemberProfi
     bio: String(raw.bio || ''),
     email,
     avatarColor: 'purple',
+    avatarUrl: rawAvatarUrl,
     availabilityStatus,
+    lastReadAtMs: rawLastReadAtMs,
     isFounder,
     isAdmin,
     verified,
@@ -178,6 +193,15 @@ function mapMessageDoc(raw: Record<string, unknown>): ChatMessage {
   }
   if (raw.chart && typeof raw.chart === 'object') {
     msg.chart = raw.chart as BotChartData;
+  }
+  if (raw.liveLink && typeof raw.liveLink === 'object') {
+    msg.liveLink = raw.liveLink as LiveLinkMetadata;
+  }
+  if (raw.payment && typeof raw.payment === 'object') {
+    msg.payment = raw.payment as PaymentMetadata;
+  }
+  if (raw.location && typeof raw.location === 'object') {
+    msg.location = raw.location as LocationMetadata;
   }
   if (raw.reactions && typeof raw.reactions === 'object' && !Array.isArray(raw.reactions)) {
     const cleanReactions: Record<string, string[]> = {};
@@ -236,6 +260,31 @@ function mapNameRequestDoc(raw: Record<string, unknown>): NameChangeRequest {
   };
 }
 
+function mapUnbanRequestDoc(raw: Record<string, unknown>): UnbanRequest {
+  const resolvedAtMs =
+    typeof raw.resolvedAtMs === 'number' && raw.resolvedAtMs > 0
+      ? raw.resolvedAtMs
+      : undefined;
+  const rawScreenshots = Array.isArray(raw.screenshots)
+    ? raw.screenshots.filter(
+        (s): s is string => typeof s === 'string' && s.startsWith('data:image/')
+      )
+    : [];
+  return {
+    id: String(raw.id || ''),
+    uid: String(raw.uid || ''),
+    applicantName: String(raw.applicantName || 'Member'),
+    applicantEmail: String(raw.applicantEmail || ''),
+    banReason: String(raw.banReason || ''),
+    message: String(raw.message || ''),
+    screenshots: rawScreenshots.slice(0, 5),
+    status:
+      raw.status === 'accepted' || raw.status === 'rejected' ? raw.status : 'pending',
+    createdAt: toMillis(raw.createdAt),
+    resolvedAt: resolvedAtMs,
+  };
+}
+
 export async function checkCommunityStatus(): Promise<{
   initialized: boolean;
   founderName?: string;
@@ -256,7 +305,7 @@ export async function checkCommunityStatus(): Promise<{
   }
 }
 
-export async function checkBannedReason(uid: string): Promise<string | null> {
+export async function fetchOwnBanDetails(uid: string): Promise<BanDetails | null> {
   const currentUser = auth.currentUser;
   if (!currentUser || currentUser.uid !== uid || !currentUser.emailVerified) {
     return null;
@@ -269,14 +318,71 @@ export async function checkBannedReason(uid: string): Promise<string | null> {
     }
     const snap = await getDoc(doc(db, 'bannedUsers', uid));
     if (!snap.exists()) return null;
-    const data = snap.data() as { reason?: string };
-    return data.reason || 'You have been permanently banned from this BeepBoop community.';
+    const data = snap.data() as Record<string, unknown>;
+    return {
+      uid,
+      reason:
+        typeof data.reason === 'string' && data.reason.trim()
+          ? data.reason
+          : 'You have been banned from this BeepBoop community by the Founder.',
+      bannedAt: data.createdAt ? toMillis(data.createdAt) : undefined,
+      memberName:
+        typeof data.memberName === 'string' && data.memberName.trim()
+          ? data.memberName
+          : undefined,
+      memberBio:
+        typeof data.memberBio === 'string' && data.memberBio.trim()
+          ? data.memberBio
+          : undefined,
+    };
   } catch (err) {
     if (!auth.currentUser) {
       return null;
     }
     handleFirestoreError(err, OperationType.GET, path);
   }
+}
+
+export async function checkBannedReason(uid: string): Promise<string | null> {
+  const details = await fetchOwnBanDetails(uid);
+  return details ? details.reason : null;
+}
+
+export function subscribeOwnBanStatus(
+  uid: string,
+  onBanChange: (details: BanDetails | null) => void
+): () => void {
+  const path = `bannedUsers/${uid}`;
+  return onSnapshot(
+    doc(db, 'bannedUsers', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onBanChange(null);
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      onBanChange({
+        uid,
+        reason:
+          typeof data.reason === 'string' && data.reason.trim()
+            ? data.reason
+            : 'You have been banned from this BeepBoop community by the Founder.',
+        bannedAt: data.createdAt ? toMillis(data.createdAt) : undefined,
+        memberName:
+          typeof data.memberName === 'string' && data.memberName.trim()
+            ? data.memberName
+            : undefined,
+        memberBio:
+          typeof data.memberBio === 'string' && data.memberBio.trim()
+            ? data.memberBio
+            : undefined,
+      });
+    },
+    (err) => {
+      if (!auth.currentUser) return;
+      handleFirestoreError(err, OperationType.GET, path);
+    }
+  );
 }
 
 export async function fetchOwnMemberAndEmail(uid: string): Promise<MemberProfile | null> {
@@ -568,6 +674,7 @@ export async function updateOwnProfile(params: {
   member: MemberProfile;
   fullName: string;
   bio: string;
+  avatarUrl?: string | null;
 }): Promise<MemberProfile> {
   const cleanName = params.fullName.trim().slice(0, 50);
   const cleanBio = params.bio.trim().slice(0, 120);
@@ -584,15 +691,35 @@ export async function updateOwnProfile(params: {
     }
   }
 
+  let nextAvatarUrl = params.member.avatarUrl;
+  const updatePayload: Record<string, unknown> = {
+    fullName: nameChanged ? cleanName : params.member.fullName,
+    bio: cleanBio,
+    nameChangeApproved: nameChanged ? false : Boolean(params.member.nameChangeApproved),
+    nameChangePending: nameChanged ? false : Boolean(params.member.nameChangePending),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (params.avatarUrl !== undefined) {
+    const trimmedAvatar = typeof params.avatarUrl === 'string' ? params.avatarUrl.trim() : '';
+    if (trimmedAvatar) {
+      if (
+        !trimmedAvatar.match(/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i) ||
+        trimmedAvatar.length > 178_000
+      ) {
+        throw new Error('Generated avatar is too large or invalid. Please retake your selfie.');
+      }
+      updatePayload.avatarUrl = trimmedAvatar;
+      nextAvatarUrl = trimmedAvatar;
+    } else {
+      updatePayload.avatarUrl = '';
+      nextAvatarUrl = undefined;
+    }
+  }
+
   const path = `members/${params.member.id}`;
   try {
-    await updateDoc(doc(db, 'members', params.member.id), {
-      fullName: nameChanged ? cleanName : params.member.fullName,
-      bio: cleanBio,
-      nameChangeApproved: nameChanged ? false : Boolean(params.member.nameChangeApproved),
-      nameChangePending: nameChanged ? false : Boolean(params.member.nameChangePending),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'members', params.member.id), updatePayload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -601,6 +728,7 @@ export async function updateOwnProfile(params: {
     ...params.member,
     fullName: nameChanged ? cleanName : params.member.fullName,
     bio: cleanBio,
+    avatarUrl: nextAvatarUrl,
     nameChangeApproved: nameChanged ? false : Boolean(params.member.nameChangeApproved),
     nameChangePending: nameChanged ? false : Boolean(params.member.nameChangePending),
   };
@@ -700,6 +828,15 @@ export async function resolveNameChangeRequest(params: {
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `nameRequests/${request.id}`);
+  }
+}
+
+export async function deleteNameChangeRequest(requestId: string): Promise<void> {
+  const path = `nameRequests/${requestId}`;
+  try {
+    await deleteDoc(doc(db, 'nameRequests', requestId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 
@@ -950,19 +1087,289 @@ export async function performMemberAction(params: {
   }
 
   if (action === 'ban') {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'bannedUsers', target.id), {
+    let existingRaw: Record<string, unknown> | null = null;
+    try {
+      const targetSnap = await getDoc(targetRef);
+      if (targetSnap.exists()) {
+        existingRaw = targetSnap.data() as Record<string, unknown>;
+      }
+    } catch {
+      // Proceed with available target profile fields
+    }
+
+    const banRecord: Record<string, unknown> = {
       uid: target.id,
       bannedBy: actor.id,
-      reason: 'You were permanently banned and removed by the Community Founder.',
+      reason: 'You were banned and removed from the community by the Founder.',
+      memberName: (
+        (typeof existingRaw?.fullName === 'string' && existingRaw.fullName) ||
+        target.fullName ||
+        'Member'
+      )
+        .trim()
+        .slice(0, 50),
+      memberBio: (
+        (typeof existingRaw?.bio === 'string' && existingRaw.bio) ||
+        target.bio ||
+        ''
+      )
+        .trim()
+        .slice(0, 120),
       createdAt: serverTimestamp(),
-    });
+    };
+
+    const rawAvatar =
+      (typeof existingRaw?.avatarUrl === 'string' && existingRaw.avatarUrl) ||
+      target.avatarUrl ||
+      '';
+    if (
+      rawAvatar &&
+      rawAvatar.length <= 180_000 &&
+      /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(rawAvatar)
+    ) {
+      banRecord.memberAvatarUrl = rawAvatar;
+    }
+
+    const rawInviteHash =
+      typeof existingRaw?.inviteCodeHash === 'string' ? existingRaw.inviteCodeHash : '';
+    if (/^[a-f0-9]{64}$/.test(rawInviteHash)) {
+      banRecord.inviteCodeHash = rawInviteHash;
+    }
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'bannedUsers', target.id), banRecord);
     batch.delete(targetRef);
     try {
       await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `bannedUsers/${target.id}`);
     }
+  }
+}
+
+export async function submitUnbanRequest(params: {
+  uid: string;
+  applicantName: string;
+  applicantEmail: string;
+  banReason: string;
+  message: string;
+  screenshots: string[];
+}): Promise<UnbanRequest> {
+  const cleanMessage = params.message.trim().slice(0, 1500);
+  if (cleanMessage.length < 10) {
+    throw new Error('Please write at least 10 characters explaining your unban appeal.');
+  }
+
+  const cleanScreenshots = params.screenshots
+    .slice(0, 5)
+    .filter(
+      (s) =>
+        typeof s === 'string' &&
+        s.length >= 30 &&
+        s.length <= 165_000 &&
+        /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(s)
+    );
+
+  if (cleanScreenshots.length !== Math.min(params.screenshots.length, 5)) {
+    throw new Error(
+      'One or more screenshots could not be processed. Please attach valid images.'
+    );
+  }
+
+  const payloadBytes = JSON.stringify({
+    message: cleanMessage,
+    screenshots: cleanScreenshots,
+  }).length;
+  if (payloadBytes > 860_000) {
+    throw new Error(
+      'Total screenshot size is too large. Please remove or retake a screenshot.'
+    );
+  }
+
+  const existingQ = query(
+    collection(db, 'unbanRequests'),
+    where('uid', '==', params.uid)
+  );
+  let existingSnap;
+  try {
+    existingSnap = await getDocs(existingQ);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'unbanRequests');
+  }
+
+  if (existingSnap.docs.some((d) => (d.data() as { status?: string }).status === 'pending')) {
+    throw new Error(
+      'You already have a pending unban request under review by the Founder.'
+    );
+  }
+
+  const reqId = makeId();
+  const cleanName = (params.applicantName || 'Member').trim().slice(0, 50) || 'Member';
+  const cleanEmail =
+    (params.applicantEmail || `${params.uid}@google.local`).trim().slice(0, 160);
+  const cleanBanReason = (params.banReason || '').trim().slice(0, 240);
+
+  const path = `unbanRequests/${reqId}`;
+  try {
+    await setDoc(doc(db, 'unbanRequests', reqId), {
+      id: reqId,
+      uid: params.uid,
+      applicantName: cleanName,
+      applicantEmail: cleanEmail,
+      banReason: cleanBanReason,
+      message: cleanMessage,
+      screenshots: cleanScreenshots,
+      status: 'pending',
+      resolvedAtMs: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+
+  return {
+    id: reqId,
+    uid: params.uid,
+    applicantName: cleanName,
+    applicantEmail: cleanEmail,
+    banReason: cleanBanReason,
+    message: cleanMessage,
+    screenshots: cleanScreenshots,
+    status: 'pending',
+    createdAt: Date.now(),
+  };
+}
+
+export async function resolveUnbanRequest(params: {
+  request: UnbanRequest;
+  decision: 'accept' | 'reject';
+}): Promise<void> {
+  const { request, decision } = params;
+  const accepted = decision === 'accept';
+
+  if (!accepted) {
+    const path = `unbanRequests/${request.id}`;
+    try {
+      await updateDoc(doc(db, 'unbanRequests', request.id), {
+        status: 'rejected',
+        resolvedAtMs: Date.now(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+    return;
+  }
+
+  let banSnap;
+  let memberSnap;
+  let fallbackInviteHash = '0'.repeat(64);
+  try {
+    banSnap = await getDoc(doc(db, 'bannedUsers', request.uid));
+    memberSnap = await getDoc(doc(db, 'members', request.uid));
+    const inviteSnap = await getDoc(doc(db, 'community', 'invite'));
+    if (inviteSnap.exists()) {
+      const codeHash = (inviteSnap.data() as { codeHash?: string }).codeHash;
+      if (typeof codeHash === 'string' && /^[a-f0-9]{64}$/.test(codeHash)) {
+        fallbackInviteHash = codeHash;
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `bannedUsers/${request.uid}`);
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'unbanRequests', request.id), {
+    status: 'accepted',
+    resolvedAtMs: Date.now(),
+    updatedAt: serverTimestamp(),
+  });
+
+  if (banSnap.exists()) {
+    const banData = banSnap.data() as Record<string, unknown>;
+    batch.delete(doc(db, 'bannedUsers', request.uid));
+
+    if (!memberSnap.exists()) {
+      const restoredName = (
+        (typeof banData.memberName === 'string' && banData.memberName.trim()) ||
+        request.applicantName ||
+        'Member'
+      )
+        .trim()
+        .slice(0, 50);
+      const safeName = restoredName.length >= 2 ? restoredName : 'Member';
+      const restoredBio =
+        typeof banData.memberBio === 'string' ? banData.memberBio.trim().slice(0, 120) : '';
+      const rawHash =
+        typeof banData.inviteCodeHash === 'string' ? banData.inviteCodeHash : '';
+      const inviteCodeHash = /^[a-f0-9]{64}$/.test(rawHash)
+        ? rawHash
+        : fallbackInviteHash;
+
+      const restoredMember: Record<string, unknown> = {
+        id: request.uid,
+        fullName: safeName,
+        roleTitle: 'Member',
+        bio: restoredBio,
+        avatarColor: 'purple',
+        availabilityStatus: 'available',
+        isFounder: false,
+        isAdmin: false,
+        verified: false,
+        inviteCodeHash,
+        nameChangePending: false,
+        nameChangeApproved: false,
+        isMuted: false,
+        mutedUntil: 0,
+        muteIsTimed: false,
+        muteLabel: '',
+        muteReason: '',
+        mutedBySystem: false,
+        joinedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      const rawAvatar =
+        typeof banData.memberAvatarUrl === 'string' ? banData.memberAvatarUrl : '';
+      if (
+        rawAvatar &&
+        rawAvatar.length <= 180_000 &&
+        /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(rawAvatar)
+      ) {
+        restoredMember.avatarUrl = rawAvatar;
+      }
+
+      batch.set(doc(db, 'members', request.uid), restoredMember);
+    }
+  }
+
+  const notifId = makeId();
+  batch.set(doc(db, 'members', request.uid, 'notifications', notifId), {
+    id: notifId,
+    memberId: request.uid,
+    type: 'account_update',
+    title: 'Unban Appeal Accepted',
+    message:
+      'Your unban request was accepted by the Community Founder. Welcome back to BeepBoop!',
+    read: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `unbanRequests/${request.id}`);
+  }
+}
+
+export async function deleteUnbanRequest(requestId: string): Promise<void> {
+  const path = `unbanRequests/${requestId}`;
+  try {
+    await deleteDoc(doc(db, 'unbanRequests', requestId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 
@@ -1028,12 +1435,32 @@ export async function updateMemberAvailabilityStatus(
   }
 }
 
+export async function updateMemberLastRead(
+  memberId: string,
+  lastReadAtMs: number
+): Promise<void> {
+  const safeTs = Math.max(0, Math.round(lastReadAtMs));
+  if (!safeTs || !memberId) return;
+  const path = `members/${memberId}`;
+  try {
+    await updateDoc(doc(db, 'members', memberId), {
+      lastReadAtMs: safeTs,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 export async function saveUserChatMessage(params: {
   id: string;
   sender: MemberProfile;
   content: string;
   attachments?: Attachment[];
   replyTo?: ReplyReference;
+  liveLink?: LiveLinkMetadata;
+  payment?: PaymentMetadata;
+  location?: LocationMetadata;
 }): Promise<void> {
   const path = `messages/${params.id}`;
   const cleanContent = params.content.trim().slice(0, 4000);
@@ -1043,6 +1470,9 @@ export async function saveUserChatMessage(params: {
   const estimatedBytes = JSON.stringify({
     content: cleanContent,
     attachments: cleanAttachments,
+    liveLink: params.liveLink,
+    payment: params.payment,
+    location: params.location,
   }).length;
   if (estimatedBytes > 850_000) {
     throw new Error(
@@ -1067,6 +1497,15 @@ export async function saveUserChatMessage(params: {
 
   if (params.replyTo) {
     payload.replyTo = stripUndefinedDeep(params.replyTo);
+  }
+  if (params.liveLink) {
+    payload.liveLink = stripUndefinedDeep(params.liveLink);
+  }
+  if (params.payment) {
+    payload.payment = stripUndefinedDeep(params.payment);
+  }
+  if (params.location) {
+    payload.location = stripUndefinedDeep(params.location);
   }
 
   try {
@@ -1344,6 +1783,47 @@ export function subscribeNameRequests(
     (snap) => {
       const list = snap.docs
         .map((d) => mapNameRequestDoc(d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAt - a.createdAt);
+      onRequests(list);
+    },
+    (err) => {
+      if (!auth.currentUser) return;
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeOwnUnbanRequests(
+  uid: string,
+  onRequests: (list: UnbanRequest[]) => void
+): () => void {
+  const path = 'unbanRequests';
+  const q = query(collection(db, 'unbanRequests'), where('uid', '==', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapUnbanRequestDoc(d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAt - a.createdAt);
+      onRequests(list);
+    },
+    (err) => {
+      if (!auth.currentUser) return;
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeFounderUnbanRequests(
+  onRequests: (list: UnbanRequest[]) => void
+): () => void {
+  const path = 'unbanRequests';
+  const q = query(collection(db, 'unbanRequests'), orderBy('createdAt', 'desc'));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapUnbanRequestDoc(d.data() as Record<string, unknown>))
         .sort((a, b) => b.createdAt - a.createdAt);
       onRequests(list);
     },

@@ -2145,6 +2145,93 @@ app.post('/api/mrbot', requireFirebaseAuth, async (req: FirebaseAuthedRequest, r
   }
 });
 
+app.post('/api/avatar/generate', requireFirebaseAuth, async (req: FirebaseAuthedRequest, res) => {
+  try {
+    const body = (req.body || {}) as {
+      selfieDataUrl?: string;
+      memberName?: string;
+    };
+    const selfieDataUrl =
+      typeof body.selfieDataUrl === 'string' ? body.selfieDataUrl.trim() : '';
+    const match = selfieDataUrl.match(
+      /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/i
+    );
+    if (!match) {
+      res.status(400).json({ error: 'Please capture a valid camera selfie image.' });
+      return;
+    }
+
+    const mimeType = match[1].toLowerCase();
+    const base64Data = match[2];
+    if (!base64Data || base64Data.length > 2_200_000) {
+      res.status(413).json({ error: 'Captured selfie image is too large. Please try again.' });
+      return;
+    }
+
+    const geminiClient = getGeminiClient();
+    if (!geminiClient) {
+      res.status(503).json({
+        error:
+          'Gemini API key is required to generate your animated avatar. Please configure GEMINI_API_KEY.',
+      });
+      return;
+    }
+
+    const prompt = [
+      'Transform the person in this selfie into a cute, stylized 3D-illustrated animated character profile avatar.',
+      'Carefully preserve the person\'s natural skin tone, face shape, hairstyle, hair color, eye expression, facial hair (if any), and eyewear (if worn) so the avatar clearly resembles them while looking purely animated and charming—never photorealistic.',
+      'Frame as a clean, friendly head-and-shoulders circular portrait centered in the square.',
+      'Use a soft warm studio rim light and a smooth pastel lavender-violet gradient background (#EDE9FE to #C4B5FD).',
+      'Strictly NO text, NO letters, NO logos, NO badges, and NO watermarks.',
+    ].join(' ');
+
+    const response = await geminiClient.models.generateContent({
+      model: 'gemini-3.1-flash-lite-image',
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              data: base64Data,
+              mimeType,
+            },
+          },
+          { text: prompt },
+        ],
+      },
+    });
+
+    const parts = response.candidates?.[0]?.content?.parts ?? [];
+    for (const part of parts) {
+      if (part.inlineData?.data) {
+        const outMime = part.inlineData.mimeType || 'image/png';
+        res.json({
+          avatarDataUrl: `data:${outMime};base64,${part.inlineData.data}`,
+        });
+        return;
+      }
+    }
+
+    res.status(502).json({
+      error: 'Could not generate an animated avatar from that frame. Please take a clearer selfie.',
+    });
+  } catch (err) {
+    const rawMsg =
+      err instanceof Error && err.message
+        ? err.message
+        : 'Unable to generate animated avatar right now.';
+    const lower = rawMsg.toLowerCase();
+    const status =
+      lower.includes('429') || lower.includes('quota') || lower.includes('rate')
+        ? 429
+        : lower.includes('403') || lower.includes('permission') || lower.includes('api key')
+          ? 403
+          : lower.includes('400') || lower.includes('invalid')
+            ? 400
+            : 500;
+    res.status(status).json({ error: rawMsg });
+  }
+});
+
 app.post(
   '/api/community/call/audio-check',
   requireFirebaseAuth,
