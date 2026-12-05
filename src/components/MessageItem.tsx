@@ -4,14 +4,13 @@ import {
   Check,
   Copy,
   CornerUpLeft,
-  CreditCard,
+  Download,
   ExternalLink,
   Eye,
   FileText,
-  Globe,
   IndianRupee,
   MapPin,
-  Navigation,
+  Music,
   Pause,
   Pencil,
   Phone,
@@ -21,15 +20,18 @@ import {
   Play,
   SmilePlus,
   Trash2,
+  Users,
   Volume2,
   X,
 } from 'lucide-react';
 import { getAvatarColorClass, getFirstLetter } from '../data/communityProfiles';
-import { Attachment, ChatMessage, MemberProfile } from '../types/chat';
+import { Attachment, ChatMessage, LocationMetadata, MemberProfile } from '../types/chat';
 import { BeepBoopIcon } from './BeepBoopIcon';
 import { BotChartCard } from './BotChartCard';
 import { MrBotAvatar } from './MrBotAvatar';
+import { PlatformLinkIcon, getUrlHostname } from './PlatformLinkIcon';
 import { VerifiedBadge } from './VerifiedBadge';
+import { findMemberMentionRanges } from '../utils/mentions';
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -39,21 +41,25 @@ interface MessageItemProps {
   canFounderModerate?: boolean;
   canAdminModerate?: boolean;
   canDeleteBotMessages?: boolean;
+  canUseBot?: boolean;
   canPin?: boolean;
-  isActionMenuOpen?: boolean;
+  selectionMode?: boolean;
+  isSelected?: boolean;
   replyCount?: number;
   isHighlighted?: boolean;
   searchQuery?: string;
-  onToggleActionMenu?: (messageId: string) => void;
+  onToggleSelect?: (messageId: string) => void;
   onTogglePin?: (message: ChatMessage) => void;
   onToggleReaction?: (messageId: string, emoji: string) => void;
   onReplyMessage: (message: ChatMessage) => void;
   onJumpToMessage: (messageId: string) => void;
   onJumpToLatestReply: (targetMessageId: string) => void;
   onEditMessage: (id: string, nextContent: string) => void;
-  onDeleteMessage: (id: string) => void;
+  onDeleteMessage: (message: ChatMessage, canDeleteForEveryone: boolean) => void;
   onPreviewDocument: (attachment: Attachment) => void;
   onPreviewMedia: (attachment: Attachment) => void;
+  onViewLocation?: (location: LocationMetadata) => void;
+  memberNames?: string[];
 }
 
 const QUICK_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '🔥', '🙏'] as const;
@@ -108,6 +114,7 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
 }
 
 const URL_REGEX = /(https?:\/\/[^\s]+)/g;
+const PURE_URL_REGEX = /^https?:\/\/[^\s]+$/i;
 
 function extractFirstUrl(text: string): string | null {
   if (!text) return null;
@@ -115,7 +122,59 @@ function extractFirstUrl(text: string): string | null {
   return match ? match[0] : null;
 }
 
-function renderContentWithLinks(text: string, query: string): React.ReactNode {
+function renderTextWithMentions(
+  text: string,
+  query: string,
+  memberNames: string[],
+  isOwn: boolean
+): React.ReactNode {
+  if (!text) return null;
+  const ranges = findMemberMentionRanges(text, memberNames);
+  if (ranges.length === 0) {
+    return renderHighlightedText(text, query);
+  }
+
+  const mentionClassName = isOwn
+    ? 'inline font-semibold text-[#5B21B6] dark:text-[#EDE9FE] bg-white/55 dark:bg-purple-950/60 ring-1 ring-purple-600/35 dark:ring-purple-300/45 px-1 rounded-md'
+    : 'inline font-semibold text-[#6D28D9] dark:text-[#DDD6FE] bg-purple-600/18 dark:bg-purple-500/28 ring-1 ring-purple-600/30 dark:ring-purple-300/35 px-1 rounded-md';
+
+  const nodes: React.ReactNode[] = [];
+  let cursor = 0;
+
+  ranges.forEach((range, idx) => {
+    if (range.start > cursor) {
+      nodes.push(
+        <React.Fragment key={`plain_${idx}`}>
+          {renderHighlightedText(text.slice(cursor, range.start), query)}
+        </React.Fragment>
+      );
+    }
+    const mentionText = text.slice(range.start, range.end);
+    nodes.push(
+      <span key={`mention_${idx}`} className={mentionClassName}>
+        {renderHighlightedText(mentionText, query)}
+      </span>
+    );
+    cursor = range.end;
+  });
+
+  if (cursor < text.length) {
+    nodes.push(
+      <React.Fragment key="plain_end">
+        {renderHighlightedText(text.slice(cursor), query)}
+      </React.Fragment>
+    );
+  }
+
+  return nodes;
+}
+
+function renderContentWithLinks(
+  text: string,
+  query: string,
+  memberNames: string[],
+  isOwn: boolean
+): React.ReactNode {
   if (!text) return null;
   const parts = text.split(URL_REGEX);
   return parts.map((part, i) => {
@@ -134,7 +193,11 @@ function renderContentWithLinks(text: string, query: string): React.ReactNode {
         </a>
       );
     }
-    return <React.Fragment key={i}>{renderHighlightedText(part, query)}</React.Fragment>;
+    return (
+      <React.Fragment key={i}>
+        {renderTextWithMentions(part, query, memberNames, isOwn)}
+      </React.Fragment>
+    );
   });
 }
 
@@ -378,6 +441,192 @@ const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ attachment, isOwn }) 
   );
 };
 
+function isVoiceMessageAttachment(att: Attachment): boolean {
+  if (att.attachmentSource === 'file') return false;
+  if (att.attachmentSource === 'voice') return true;
+  return /^voice-message-/i.test(att.name || '');
+}
+
+function triggerAttachmentDownload(att: Attachment): void {
+  const fileName = att.name || 'download';
+  const saveBlob = (blob: Blob) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  if (att.dataUrl) {
+    fetch(att.dataUrl)
+      .then((res) => res.blob())
+      .then((blob) => saveBlob(blob))
+      .catch(() => {
+        const link = document.createElement('a');
+        link.href = att.dataUrl;
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      });
+    return;
+  }
+
+  if (typeof att.textContent === 'string') {
+    const blob = new Blob([att.textContent], {
+      type: att.mimeType || 'text/plain;charset=utf-8',
+    });
+    saveBlob(blob);
+  }
+}
+
+interface SharedAudioFilePlayerProps {
+  attachment: Attachment;
+  onDownload: () => void;
+}
+
+const SharedAudioFilePlayer: React.FC<SharedAudioFilePlayerProps> = ({
+  attachment,
+  onDownload,
+}) => {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState<number>(attachment.durationSec || 0);
+
+  const togglePlay = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.paused) {
+      void audio.play().catch(() => setIsPlaying(false));
+    } else {
+      audio.pause();
+    }
+  };
+
+  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const audio = audioRef.current;
+    const effectiveDuration =
+      audio && Number.isFinite(audio.duration) && audio.duration > 0
+        ? audio.duration
+        : duration;
+    if (!audio || effectiveDuration <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    audio.currentTime = ratio * effectiveDuration;
+    setCurrentTime(audio.currentTime);
+  };
+
+  const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const extMatch = /\.([a-z0-9]{2,5})$/i.exec(attachment.name || '');
+  const formatBadge = (extMatch?.[1] || attachment.mimeType.split('/')[1] || 'AUDIO').toUpperCase();
+  const sizeKb = Math.max(1, Math.round((attachment.size || 0) / 1024));
+
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className="flex flex-col gap-2.5 p-3 rounded-2xl border border-indigo-400/40 dark:border-indigo-300/25 bg-white/85 dark:bg-[#231643]/95 text-[#210F3F] dark:text-purple-50 min-w-[250px] sm:min-w-[300px] max-w-[340px] shadow-xs"
+    >
+      <audio
+        ref={audioRef}
+        src={attachment.dataUrl}
+        preload="metadata"
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        onEnded={() => {
+          setIsPlaying(false);
+          setCurrentTime(0);
+        }}
+        onLoadedMetadata={(e) => {
+          const d = e.currentTarget.duration;
+          if (Number.isFinite(d) && d > 0) {
+            setDuration(d);
+          }
+        }}
+        onTimeUpdate={(e) => {
+          setCurrentTime(e.currentTarget.currentTime);
+        }}
+      />
+
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div
+          className={`w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-purple-600 text-white flex items-center justify-center shrink-0 shadow-xs ${
+            isPlaying ? 'animate-pulse' : ''
+          }`}
+        >
+          <Music className="w-5 h-5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-bold text-[#130728] dark:text-white truncate">
+            {attachment.name}
+          </div>
+          <div className="flex items-center gap-1.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 tabular-nums mt-0.5">
+            <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/15 dark:bg-indigo-400/20">
+              {formatBadge}
+            </span>
+            <span>{sizeKb} KB</span>
+            <span aria-hidden="true">·</span>
+            <span>Audio Track</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDownload();
+          }}
+          aria-label={`Download ${attachment.name}`}
+          title={`Download ${attachment.name}`}
+          className="p-2 rounded-xl border border-indigo-400/30 dark:border-indigo-300/20 text-indigo-700 dark:text-indigo-200 hover:bg-indigo-500/15 transition-colors shrink-0 cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            togglePlay();
+          }}
+          aria-label={isPlaying ? 'Pause audio track' : 'Play audio track'}
+          className="w-8 h-8 rounded-full bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+        >
+          {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
+        </button>
+
+        <div className="flex-1 min-w-0 space-y-1">
+          <div
+            onClick={handleSeek}
+            role="slider"
+            aria-label="Audio track scrubber"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration)}
+            aria-valuenow={Math.round(currentTime)}
+            tabIndex={0}
+            className="h-2 w-full rounded-full bg-indigo-500/20 dark:bg-indigo-300/20 overflow-hidden cursor-pointer relative"
+          >
+            <div
+              style={{ width: `${progress}%` }}
+              className="h-full rounded-full bg-indigo-600 dark:bg-indigo-300 transition-[width] duration-100"
+            />
+          </div>
+          <div className="flex items-center justify-between text-[10px] text-indigo-800/80 dark:text-indigo-200/80 tabular-nums">
+            <span>{formatAudioTime(currentTime)}</span>
+            <span>{formatAudioTime(duration)}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const SWIPE_THRESHOLD = 52;
 const MAX_SWIPE = 76;
 
@@ -389,12 +638,14 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   canFounderModerate = false,
   canAdminModerate = false,
   canDeleteBotMessages = false,
+  canUseBot = false,
   canPin = false,
-  isActionMenuOpen = false,
+  selectionMode = false,
+  isSelected = false,
   replyCount = 0,
   isHighlighted = false,
   searchQuery = '',
-  onToggleActionMenu,
+  onToggleSelect,
   onTogglePin,
   onToggleReaction,
   onReplyMessage,
@@ -404,6 +655,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   onDeleteMessage,
   onPreviewDocument,
   onPreviewMedia,
+  onViewLocation,
+  memberNames = [],
 }) => {
   const [copied, setCopied] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -429,8 +682,32 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     (!message.senderId || message.senderId === currentMemberId);
   const isVoiceOnly =
     Boolean(message.attachments?.length) &&
-    message.attachments!.every((a) => a.kind === 'audio') &&
+    message.attachments!.every((a) => a.kind === 'audio' && isVoiceMessageAttachment(a)) &&
     !message.content.trim();
+  const trimmedMessageText = message.content.trim();
+  const isPureUrlMessage = PURE_URL_REGEX.test(trimmedMessageText);
+  const isAutoLocationText = Boolean(
+    message.location && /^Shared (?:Google Maps )?location\b/i.test(trimmedMessageText)
+  );
+  const hideTextBubble = Boolean(
+    message.payment ||
+    message.liveLink ||
+    isPureUrlMessage ||
+    isAutoLocationText ||
+    (message.location && !trimmedMessageText) ||
+    (message.attachments && message.attachments.length > 0 && !trimmedMessageText)
+  );
+  const canEditMessage =
+    isOwn &&
+    !isVoiceOnly &&
+    !message.payment &&
+    !message.location &&
+    !message.liveLink &&
+    !isPureUrlMessage &&
+    !(message.attachments && message.attachments.length > 0) &&
+    Boolean(trimmedMessageText);
+  const canReplyToThisMessage = !isMrBot || canUseBot;
+
   const isGuardMessage = isAssistant && message.senderId === '__guard__';
   const isSystemMessage = isAssistant && message.senderId === '__system__';
   const canDelete = isOwn
@@ -452,10 +729,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   }, [isEditing, message.content]);
 
   useEffect(() => {
-    if (isActionMenuOpen) {
+    if (isSelected) {
       setReactionPickerOpen(false);
     }
-  }, [isActionMenuOpen]);
+  }, [isSelected]);
 
   useEffect(() => {
     if (!reactionPickerOpen) return;
@@ -536,7 +813,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       }
       if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15) {
         const validDirection = isOwn ? dx < 0 : dx > 0;
-        if (!validDirection) {
+        if (!validDirection || !canReplyToThisMessage) {
           tracker.mode = 'vertical';
           return;
         }
@@ -574,12 +851,15 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       return;
     }
     const target = e.target as HTMLElement | null;
-    if (target && target.closest('button, a, input, textarea, select, video, audio')) {
+    if (
+      target &&
+      target.closest('button, a, input, textarea, select, video, audio, [role="slider"]')
+    ) {
       return;
     }
     e.stopPropagation();
     setReactionPickerOpen(false);
-    onToggleActionMenu?.(message.id);
+    onToggleSelect?.(message.id);
   };
 
   const swipeReady = Math.abs(swipeOffsetX) >= SWIPE_THRESHOLD;
@@ -636,7 +916,14 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               }`}
             >
               {!message.content && innerGlitterOverlay}
-              <VoiceNotePlayer attachment={att} isOwn={isOwn} />
+              {isVoiceMessageAttachment(att) ? (
+                <VoiceNotePlayer attachment={att} isOwn={isOwn} />
+              ) : (
+                <SharedAudioFilePlayer
+                  attachment={att}
+                  onDownload={() => triggerAttachmentDownload(att)}
+                />
+              )}
             </div>
           ) : att.kind === 'image' || att.kind === 'video' ? (
             <button
@@ -679,7 +966,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   {renderHighlightedText(att.name, searchQuery)}
                 </div>
                 <div className="text-[10px] text-purple-700 dark:text-purple-300 tabular-nums">
-                  {Math.max(1, Math.round(att.size / 1024))} KB · Preview
+                  {Math.max(1, Math.round(att.size / 1024))} KB ·{' '}
+                  {att.mimeType === 'application/pdf' || /\.pdf$/i.test(att.name)
+                    ? 'PDF Preview'
+                    : 'Preview'}
                 </div>
               </div>
               <Eye className="w-3.5 h-3.5 text-purple-600 dark:text-purple-300 shrink-0" />
@@ -694,19 +984,62 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     if (!message.payment) return null;
     const p = message.payment;
     return (
-      <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border bg-emerald-500/15 dark:bg-emerald-950/40 border-emerald-500/35 text-emerald-900 dark:text-emerald-100 min-w-[220px]">
-        <div className="w-9 h-9 rounded-xl bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0 font-bold">
-          <IndianRupee className="w-5 h-5" />
-        </div>
-        <div className="min-w-0">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-            Payment Sent
+      <div className="flex flex-col gap-2 p-3.5 rounded-2xl border bg-emerald-500/12 dark:bg-emerald-500/15 backdrop-blur-md border-emerald-500/35 text-emerald-950 dark:text-emerald-100 min-w-[240px] max-w-sm shadow-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0 font-bold">
+              <IndianRupee className="w-4 h-4" />
+            </div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+              {p.isAllMembers ? 'Community Split' : 'Community Payment'}
+            </div>
           </div>
-          <div className="text-base font-extrabold tabular-nums flex items-center">
-            <span>₹{p.amount.toLocaleString('en-IN')}</span>
-          </div>
-          {p.note && <div className="text-xs opacity-90 truncate mt-0.5">{p.note}</div>}
+          <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-500/20 text-emerald-800 dark:text-emerald-200">
+            Success
+          </span>
         </div>
+
+        <div className="flex items-center justify-between gap-3 pt-0.5">
+          <div className="space-y-0.5">
+            <div className="text-xl font-black tabular-nums tracking-tight text-emerald-950 dark:text-white">
+              ₹{p.amount.toLocaleString('en-IN')}
+            </div>
+            {p.isAllMembers && p.amountPerMember && (
+              <div className="text-[10px] font-semibold text-emerald-800/85 dark:text-emerald-200/80 tabular-nums">
+                ₹{p.amountPerMember.toLocaleString('en-IN')} / member
+              </div>
+            )}
+          </div>
+          {p.isAllMembers ? (
+            <div className="flex items-center gap-1.5 min-w-0 bg-white/40 dark:bg-[#1E1138]/55 px-2.5 py-1 rounded-xl border border-emerald-500/25">
+              <Users className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300 shrink-0" />
+              <span className="text-xs font-bold text-emerald-900 dark:text-emerald-100 truncate">
+                All Members ({p.recipientCount || 'All'})
+              </span>
+            </div>
+          ) : (
+            p.recipientName && (
+              <div className="flex items-center gap-1.5 min-w-0 bg-white/40 dark:bg-[#1E1138]/55 px-2 py-1 rounded-xl border border-emerald-500/25">
+                <span
+                  className={`w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center shrink-0 ${getAvatarColorClass(
+                    p.recipientAvatarColor || 'purple'
+                  )}`}
+                >
+                  {getFirstLetter(p.recipientName)}
+                </span>
+                <span className="text-xs font-bold text-emerald-900 dark:text-emerald-100 truncate max-w-[120px]">
+                  @{p.recipientName}
+                </span>
+              </div>
+            )
+          )}
+        </div>
+
+        {p.note && (
+          <div className="text-xs text-emerald-950/85 dark:text-emerald-100/85 bg-white/35 dark:bg-black/20 px-2.5 py-1.5 rounded-xl truncate">
+            {p.note}
+          </div>
+        )}
       </div>
     );
   };
@@ -718,14 +1051,24 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     const mapsQuery = hasCoords
       ? `${loc.latitude},${loc.longitude}`
       : encodeURIComponent(loc.address || loc.name || 'Location');
-    const mapsLink =
-      loc.googleMapsUrl || `https://www.google.com/maps?q=${mapsQuery}`;
-    const directionsLink = `https://www.google.com/maps/dir/?api=1&destination=${mapsQuery}`;
 
     return (
       <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-2xl border border-purple-400/40 dark:border-purple-300/25 bg-[#F2ECFE] dark:bg-[#301F54] overflow-hidden shadow-xs space-y-2.5 p-3.5"
+        role="button"
+        tabIndex={0}
+        onClick={(e) => {
+          e.stopPropagation();
+          onViewLocation?.(loc);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            onViewLocation?.(loc);
+          }
+        }}
+        aria-label={`Open ${loc.name || 'Google Maps Location'} in full screen`}
+        className="w-full max-w-sm rounded-2xl border border-purple-400/40 dark:border-purple-300/25 bg-purple-500/10 dark:bg-purple-500/15 backdrop-blur-md hover:border-purple-500/70 dark:hover:border-purple-300/50 overflow-hidden shadow-xs space-y-2.5 p-3.5 text-left transition-all cursor-pointer"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -738,14 +1081,14 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           </div>
 
           {loc.purpose && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-600/15 text-purple-800 dark:bg-purple-400/20 dark:text-purple-200 shrink-0">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-purple-600/15 text-purple-800 dark:bg-purple-400/20 dark:text-purple-200 shrink-0">
               {loc.purpose}
             </span>
           )}
         </div>
 
         {/* Live Interactive Map Preview Thumbnail */}
-        <div className="w-full h-32 rounded-xl overflow-hidden border border-purple-400/30 dark:border-purple-300/20 relative bg-black/10">
+        <div className="w-full h-36 rounded-xl overflow-hidden border border-purple-400/30 dark:border-purple-300/20 relative bg-black/10">
           <iframe
             title="Google Maps Location Preview"
             width="100%"
@@ -760,32 +1103,11 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           <div className="text-sm font-bold text-[#210F3F] dark:text-white truncate">
             {loc.name || 'Shared Location'}
           </div>
-          {loc.address && (
-            <div className="text-xs text-purple-800/80 dark:text-purple-200/80 truncate">
+          {loc.address && loc.address !== loc.name && (
+            <div className="text-xs text-purple-900/80 dark:text-purple-200/80 truncate">
               {loc.address}
             </div>
           )}
-        </div>
-
-        <div className="flex items-center gap-2 pt-0.5">
-          <a
-            href={mapsLink}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold bg-purple-700 hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 text-white transition-colors shadow-xs"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span>Open in Maps</span>
-          </a>
-          <a
-            href={directionsLink}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold border border-purple-400/40 dark:border-purple-300/25 bg-white/60 dark:bg-[#3B2569] text-purple-900 dark:text-purple-100 hover:bg-purple-300/40 transition-colors"
-          >
-            <Navigation className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300" />
-            <span>Directions</span>
-          </a>
         </div>
       </div>
     );
@@ -796,12 +1118,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     const firstUrl = extractFirstUrl(message.content);
     if (!firstUrl) return null;
 
-    let domain = '';
-    try {
-      domain = new URL(firstUrl).hostname.replace(/^www\./, '');
-    } catch {
-      domain = 'Link';
-    }
+    const domain = getUrlHostname(firstUrl) || 'Link';
 
     return (
       <a
@@ -809,19 +1126,19 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         target="_blank"
         rel="noopener noreferrer"
         onClick={(e) => e.stopPropagation()}
-        className="group/urlpreview flex items-center gap-3 px-3.5 py-2 rounded-2xl border border-purple-400/35 dark:border-purple-300/25 bg-[#F2ECFE] dark:bg-[#301F54] hover:border-purple-600 dark:hover:border-purple-400 transition-all cursor-pointer min-w-[220px] max-w-sm"
+        className="group/urlpreview flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border border-purple-500/40 dark:border-purple-300/30 bg-purple-500/12 dark:bg-purple-500/15 backdrop-blur-md hover:bg-purple-500/20 hover:border-purple-600 dark:hover:border-purple-300/60 transition-all cursor-pointer min-w-[220px] max-w-sm shadow-xs"
       >
-        <div className="w-8 h-8 rounded-xl bg-purple-500/20 text-purple-700 dark:text-purple-300 flex items-center justify-center shrink-0 group-hover/urlpreview:scale-105 transition-transform">
-          <Globe className="w-4 h-4" />
+        <div className="w-9 h-9 rounded-xl bg-purple-500/15 dark:bg-purple-400/20 flex items-center justify-center shrink-0 group-hover/urlpreview:scale-105 transition-transform">
+          <PlatformLinkIcon url={firstUrl} />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700 dark:text-purple-300 truncate">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-purple-800 dark:text-purple-200 truncate">
               {domain}
             </span>
             <ExternalLink className="w-3 h-3 text-purple-700 dark:text-purple-300 group-hover/urlpreview:translate-x-0.5 transition-transform shrink-0" />
           </div>
-          <div className="text-xs text-[#210F3F] dark:text-purple-100 truncate mt-0.5 font-medium">
+          <div className="text-xs text-[#210F3F] dark:text-purple-50 truncate mt-0.5 font-medium">
             {firstUrl}
           </div>
         </div>
@@ -838,19 +1155,19 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         target="_blank"
         rel="noopener noreferrer"
         onClick={(e) => e.stopPropagation()}
-        className="group/link block p-3.5 rounded-2xl border border-purple-400/40 dark:border-purple-300/30 bg-[#EFE9FD] dark:bg-[#32205B] hover:border-purple-600 transition-all cursor-pointer min-w-[240px] sm:min-w-[280px]"
+        className="group/link block p-3.5 rounded-2xl border border-purple-500/40 dark:border-purple-300/30 bg-purple-500/12 dark:bg-purple-500/15 backdrop-blur-md hover:bg-purple-500/20 hover:border-purple-600 transition-all cursor-pointer min-w-[240px] sm:min-w-[280px] shadow-xs"
       >
         <div className="flex items-center justify-between gap-2 mb-1">
           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-red-500/20 text-red-700 dark:text-red-300 text-[10px] font-bold uppercase tracking-wider">
             <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
             Live Link
           </span>
-          <Globe className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 group-hover/link:translate-x-0.5 transition-transform" />
+          <PlatformLinkIcon url={l.url} />
         </div>
         <div className="text-sm font-bold text-[#210F3F] dark:text-white truncate mb-0.5">
           {l.title}
         </div>
-        <div className="text-xs text-purple-800/80 dark:text-purple-200/80 truncate">
+        <div className="text-xs text-purple-900/80 dark:text-purple-200/80 truncate">
           {l.url}
         </div>
         {l.description && (
@@ -945,104 +1262,42 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     </AnimatePresence>
   );
 
-  const renderAnimatedContextMenu = (align: 'start' | 'end') => (
-    <AnimatePresence>
-      {isActionMenuOpen && !isEditing && !message.callLog && (
-        <motion.div
-          initial={{ opacity: 0, y: -8, scale: 0.94 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -6, scale: 0.94 }}
-          transition={{ type: 'spring', stiffness: 460, damping: 30 }}
-          onClick={(e) => e.stopPropagation()}
-          role="menu"
-          aria-label="Message actions"
-          className={`flex flex-col ${
-            align === 'end' ? 'items-end' : 'items-start'
-          } gap-1.5 pt-1`}
-        >
-          <div className="inline-flex flex-wrap items-center gap-1 px-2.5 py-1.5 rounded-2xl border border-purple-400/45 dark:border-purple-300/30 bg-[#F0E9FD] dark:bg-[#312056] shadow-lg">
-            {canPin && onTogglePin && (
-              <button
-                type="button"
-                onClick={() => {
-                  onTogglePin(message);
-                  onToggleActionMenu?.(message.id);
-                }}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/50 dark:hover:bg-purple-500/25 transition-colors cursor-pointer"
-              >
-                {message.pinned ? (
-                  <>
-                    <PinOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300" />
-                    <span>Unpin</span>
-                  </>
-                ) : (
-                  <>
-                    <Pin className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300" />
-                    <span>Pin</span>
-                  </>
-                )}
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                onReplyMessage(message);
-                onToggleActionMenu?.(message.id);
-              }}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/50 dark:hover:bg-purple-500/25 transition-colors cursor-pointer"
-            >
-              <CornerUpLeft className="w-3.5 h-3.5" />
-              <span>Reply</span>
-            </button>
-
-            {isOwn && !isVoiceOnly && (
-              <button
-                type="button"
-                onClick={() => {
-                  setDraftContent(message.content);
-                  setIsEditing(true);
-                  onToggleActionMenu?.(message.id);
-                }}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/50 dark:hover:bg-purple-500/25 transition-colors cursor-pointer"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-                <span>Edit</span>
-              </button>
-            )}
-
-            {message.content && (
-              <button
-                type="button"
-                onClick={() => {
-                  void handleCopy();
-                  onToggleActionMenu?.(message.id);
-                }}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/50 dark:hover:bg-purple-500/25 transition-colors cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>Copy</span>
-              </button>
-            )}
-
-            {canDelete && (
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteMessage(message.id);
-                  onToggleActionMenu?.(message.id);
-                }}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-medium text-red-600 dark:text-red-300 hover:bg-red-500/15 transition-colors cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete</span>
-              </button>
-            )}
-          </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+  const hasDownloadableAttachments = Boolean(
+    message.attachments?.some((att) => Boolean(att.dataUrl || typeof att.textContent === 'string'))
   );
+
+  const handleDownloadMessageAttachments = () => {
+    if (!message.attachments?.length) return;
+    message.attachments.forEach((att, idx) => {
+      if (idx === 0) {
+        triggerAttachmentDownload(att);
+      } else {
+        window.setTimeout(() => triggerAttachmentDownload(att), idx * 140);
+      }
+    });
+  };
+
+  const renderSelectCircle = () => {
+    if (!selectionMode) return null;
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleSelect?.(message.id);
+        }}
+        aria-pressed={isSelected}
+        aria-label={isSelected ? 'Deselect message' : 'Select message'}
+        className={`mt-2 shrink-0 w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all cursor-pointer ${
+          isSelected
+            ? 'bg-purple-600 border-purple-600 dark:bg-purple-400 dark:border-purple-400 text-white dark:text-[#190F30] scale-105 shadow-xs'
+            : 'border-purple-600/60 dark:border-purple-300/60 bg-white/70 dark:bg-[#231542]/70 hover:border-purple-700'
+        }`}
+      >
+        {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+      </button>
+    );
+  };
 
   const renderMessageControls = (align: 'start' | 'end') => (
     <div
@@ -1054,9 +1309,6 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-          if (isActionMenuOpen) {
-            onToggleActionMenu?.(message.id);
-          }
           setReactionPickerOpen((prev) => !prev);
         }}
         aria-label="React with emoji"
@@ -1070,6 +1322,21 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       >
         <SmilePlus className="w-3.5 h-3.5" />
       </button>
+
+      {hasDownloadableAttachments && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleDownloadMessageAttachments();
+          }}
+          aria-label="Download attachment"
+          title="Download"
+          className="p-1.5 rounded-lg text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5" />
+        </button>
+      )}
 
       {canPin && onTogglePin && (
         <button
@@ -1094,20 +1361,22 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         </button>
       )}
 
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onReplyMessage(message);
-        }}
-        aria-label="Reply to message"
-        title={isOwn ? 'Reply (or swipe left)' : 'Reply (or swipe right)'}
-        className="p-1.5 rounded-lg text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
-      >
-        <CornerUpLeft className="w-3.5 h-3.5" />
-      </button>
+      {canReplyToThisMessage && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onReplyMessage(message);
+          }}
+          aria-label="Reply to message"
+          title={isOwn ? 'Reply (or swipe left)' : 'Reply (or swipe right)'}
+          className="p-1.5 rounded-lg text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
+        >
+          <CornerUpLeft className="w-3.5 h-3.5" />
+        </button>
+      )}
 
-      {isOwn && !isVoiceOnly && !isEditing && (
+      {canEditMessage && !isEditing && (
         <button
           type="button"
           onClick={(e) => {
@@ -1123,7 +1392,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         </button>
       )}
 
-      {message.content && (
+      {message.content && !isAutoLocationText && !message.payment && (
         <button
           type="button"
           onClick={(e) => {
@@ -1142,20 +1411,18 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         </button>
       )}
 
-      {canDelete && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDeleteMessage(message.id);
-          }}
-          aria-label="Delete message"
-          title="Delete message"
-          className="p-1.5 rounded-lg text-purple-700 dark:text-purple-300 hover:text-red-500 hover:bg-purple-300/45 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onDeleteMessage(message, canDelete);
+        }}
+        aria-label="Delete message"
+        title={canDelete ? 'Delete message' : 'Delete for me'}
+        className="p-1.5 rounded-lg text-purple-700 dark:text-purple-300 hover:text-red-500 hover:bg-purple-300/45 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
+      >
+        <Trash2 className="w-3.5 h-3.5" />
+      </button>
     </div>
   );
 
@@ -1261,10 +1528,23 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         style={{
           transform: swipeOffsetX ? `translateX(${swipeOffsetX}px)` : undefined,
         }}
-        className={`relative flex justify-end w-full group touch-pan-y select-none ${
+        onClick={(e) => {
+          if (selectionMode) {
+            handleBubbleTap(e);
+          }
+        }}
+        className={`relative flex items-start ${
+          selectionMode ? 'justify-between gap-3' : 'justify-end'
+        } w-full group touch-pan-y select-none rounded-2xl transition-colors ${
           swipeOffsetX === 0 ? 'transition-transform duration-200' : ''
+        } ${
+          isSelected
+            ? 'bg-purple-600/14 dark:bg-purple-400/18 px-2.5 py-1.5 -mx-2.5 ring-1 ring-purple-500/45 dark:ring-purple-300/40'
+            : ''
         }`}
       >
+        {renderSelectCircle()}
+
         {swipeOffsetX < -8 && (
           <div
             aria-hidden="true"
@@ -1284,7 +1564,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           </div>
         )}
 
-        <div className="flex flex-col items-end max-w-[82%] md:max-w-[72%] min-w-0 space-y-1.5">
+        <div className="flex flex-col items-end max-w-[82%] md:max-w-[72%] min-w-0 space-y-1.5 ml-auto">
           <div className="flex flex-wrap items-center justify-end gap-1.5 text-xs text-purple-800 dark:text-purple-200 tabular-nums">
             {message.pinned && (
               <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
@@ -1368,23 +1648,23 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 </div>
               </div>
             ) : (
-              (message.content || message.replyTo) && (
+              (!hideTextBubble || Boolean(message.replyTo)) && (
                 <motion.div
-                  animate={{ scale: isActionMenuOpen ? 1.015 : 1 }}
+                  animate={{ scale: isSelected ? 1.01 : 1 }}
                   transition={{ type: 'spring', stiffness: 420, damping: 28 }}
                   className={`relative overflow-hidden w-fit max-w-full break-words px-4 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap bg-[#D1BFF3] text-[#210F3F] border border-purple-400/40 dark:bg-[#492F7E] dark:text-[#F5EEFF] dark:border-purple-300/25 shadow-xs space-y-2 transition-all ${
                     isHighlighted ? 'reply-bubble-glitter' : ''
                   } ${
-                    isActionMenuOpen
-                      ? 'ring-2 ring-purple-600/60 dark:ring-purple-300/60 shadow-md'
+                    isSelected
+                      ? 'ring-2 ring-purple-600/70 dark:ring-purple-300/70 shadow-md'
                       : ''
                   }`}
                 >
                   {innerGlitterOverlay}
                   {renderReplyQuote()}
-                  {message.content && (
+                  {!hideTextBubble && message.content && (
                     <div className="relative z-10">
-                      {renderContentWithLinks(message.content, searchQuery)}
+                      {renderContentWithLinks(message.content, searchQuery, memberNames, true)}
                     </div>
                   )}
                 </motion.div>
@@ -1393,7 +1673,6 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           </div>
 
           {renderEmojiReactionPicker('end')}
-          {renderAnimatedContextMenu('end')}
           {renderReactionBar('end')}
 
           {/* Icon-only Action Controls below message */}
@@ -1420,10 +1699,21 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       style={{
         transform: swipeOffsetX ? `translateX(${swipeOffsetX}px)` : undefined,
       }}
-      className={`relative flex items-start gap-3 w-full group touch-pan-y select-none ${
+      onClick={(e) => {
+        if (selectionMode) {
+          handleBubbleTap(e);
+        }
+      }}
+      className={`relative flex items-start gap-3 w-full group touch-pan-y select-none rounded-2xl transition-colors ${
         swipeOffsetX === 0 ? 'transition-transform duration-200' : ''
+      } ${
+        isSelected
+          ? 'bg-purple-600/14 dark:bg-purple-400/18 px-2.5 py-1.5 -mx-2.5 ring-1 ring-purple-500/45 dark:ring-purple-300/40'
+          : ''
       }`}
     >
+      {renderSelectCircle()}
+
       {swipeOffsetX > 8 && (
         <div
           aria-hidden="true"
@@ -1548,25 +1838,28 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           {renderLiveLinkCard()}
           {renderUrlPreviewCard()}
 
-          {(message.content || message.replyTo || message.chart || isAssistant) && (
+          {((!hideTextBubble && Boolean(message.content)) ||
+            Boolean(message.replyTo) ||
+            Boolean(message.chart) ||
+            isAssistant) && (
             <motion.div
-              animate={{ scale: isActionMenuOpen ? 1.015 : 1 }}
+              animate={{ scale: isSelected ? 1.01 : 1 }}
               transition={{ type: 'spring', stiffness: 420, damping: 28 }}
               className={`relative overflow-hidden ${
                 message.chart ? 'w-full' : 'w-fit max-w-full'
               } break-words rounded-2xl px-4 py-2.5 border border-purple-400/30 dark:border-purple-300/20 bg-[#EAE2FB] dark:bg-[#2C1C4C] text-sm leading-relaxed text-[#210F3F] dark:text-[#F5EEFF] whitespace-pre-wrap shadow-xs space-y-2 transition-all ${
                 isHighlighted ? 'reply-bubble-glitter' : ''
               } ${
-                isActionMenuOpen
-                  ? 'ring-2 ring-purple-600/60 dark:ring-purple-300/60 shadow-md'
+                isSelected
+                  ? 'ring-2 ring-purple-600/70 dark:ring-purple-300/70 shadow-md'
                   : ''
               }`}
             >
               {innerGlitterOverlay}
               {renderReplyQuote()}
-              {visibleContent && (
+              {!hideTextBubble && visibleContent && (
                 <div className="relative z-10">
-                  {renderContentWithLinks(visibleContent, searchQuery)}
+                  {renderContentWithLinks(visibleContent, searchQuery, memberNames, false)}
                 </div>
               )}
               {message.chart && <BotChartCard chart={message.chart} />}
@@ -1575,7 +1868,6 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         </div>
 
         {renderEmojiReactionPicker('start')}
-        {renderAnimatedContextMenu('start')}
         {renderReactionBar('start')}
 
         <div className="flex flex-wrap items-center justify-start">

@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { Bell, CheckCheck, Trash2, ArrowLeft, AlertCircle, Phone, Info } from 'lucide-react';
+import { Bell, CheckCheck, Trash2, ArrowLeft, AlertCircle, IndianRupee, Phone, Info } from 'lucide-react';
 import { AppNotification } from '../types/chat';
 
 interface NotificationsPageProps {
@@ -19,7 +19,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
-    <div className="flex-1 min-w-0 h-full flex flex-col bg-[#F3EEFC] dark:bg-[#1C1033] overflow-y-auto p-4 sm:p-8">
+    <div className="relative z-10 flex-1 min-w-0 h-full flex flex-col bg-[#F3EEFC]/95 dark:bg-[#1C1033]/95 backdrop-blur-sm overflow-y-auto p-4 sm:p-8">
       <div className="max-w-3xl mx-auto w-full space-y-6">
         {/* Header */}
         <div className="flex items-center justify-between gap-4">
@@ -28,16 +28,16 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
               type="button"
               onClick={onBackToChat}
               aria-label="Back to chat"
-              className="p-2.5 rounded-2xl bg-white/70 dark:bg-[#2B1B4E] text-[#210F3F] dark:text-white hover:bg-white dark:hover:bg-[#34225B] transition-colors shadow-xs cursor-pointer"
+              className="p-2.5 rounded-2xl bg-white/80 dark:bg-[#2B1B4E] text-[#120624] dark:text-white hover:bg-white dark:hover:bg-[#34225B] transition-colors shadow-xs cursor-pointer"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
             <div>
-              <h1 className="text-xl sm:text-2xl font-bold font-display text-[#210F3F] dark:text-white flex items-center gap-2">
-                <Bell className="w-6 h-6 text-purple-600 dark:text-purple-400" />
+              <h1 className="text-2xl sm:text-3xl font-extrabold font-sans text-[#120624] dark:text-white tracking-tight flex items-center gap-2.5">
+                <Bell className="w-7 h-7 text-purple-700 dark:text-purple-300 shrink-0" />
                 <span>Notifications</span>
               </h1>
-              <p className="text-xs sm:text-sm text-purple-800/80 dark:text-purple-200/80">
+              <p className="text-xs sm:text-sm font-semibold text-[#3B1E6D] dark:text-purple-200">
                 {unreadCount > 0 ? `${unreadCount} unread updates` : 'All caught up'}
               </p>
             </div>
@@ -84,6 +84,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
 
               const isCall = n.type === 'call';
               const isWarning = n.type === 'abuse_warning';
+              const isPayment = n.type === 'payment_received';
 
               return (
                 <motion.div
@@ -99,7 +100,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                   <div className="flex items-start gap-3.5 min-w-0">
                     <span
                       className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                        isCall
+                        isCall || isPayment
                           ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
                           : isWarning
                             ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
@@ -108,6 +109,8 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                     >
                       {isCall ? (
                         <Phone className="w-5 h-5" />
+                      ) : isPayment ? (
+                        <IndianRupee className="w-5 h-5" />
                       ) : isWarning ? (
                         <AlertCircle className="w-5 h-5" />
                       ) : (

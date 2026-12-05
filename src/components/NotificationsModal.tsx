@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import {
   Bell,
   Check,
+  IndianRupee,
   Phone,
   ShieldAlert,
   UserCheck,
@@ -39,6 +40,8 @@ function getNotificationIcon(type: AppNotification['type']) {
       return <UserX className="w-4 h-4 text-amber-600 dark:text-amber-300" />;
     case 'account_update':
       return <UserCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-300" />;
+    case 'payment_received':
+      return <IndianRupee className="w-4 h-4 text-emerald-600 dark:text-emerald-300" />;
   }
 }
 

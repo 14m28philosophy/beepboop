@@ -34,7 +34,7 @@ const AVAILABILITY_STATUS_CONFIG: Record<
 > = {
   available: {
     label: 'Available',
-    fullTitle: 'Available',
+    fullTitle: 'Available — Full call rings & live alerts',
     iconColorClass: 'text-emerald-500 dark:text-emerald-400',
     badgeClass:
       'text-emerald-800 dark:text-emerald-200 bg-emerald-500/12 border-emerald-500/30',
@@ -43,7 +43,7 @@ const AVAILABILITY_STATUS_CONFIG: Record<
   },
   focusing: {
     label: 'Focusing',
-    fullTitle: 'Focusing',
+    fullTitle: 'Focusing — Mutes incoming call ringtone',
     iconColorClass: 'text-amber-500 dark:text-amber-300',
     badgeClass:
       'text-amber-800 dark:text-amber-200 bg-amber-500/12 border-amber-500/35',
@@ -52,7 +52,7 @@ const AVAILABILITY_STATUS_CONFIG: Record<
   },
   dnd: {
     label: 'DND',
-    fullTitle: 'Do Not Disturb',
+    fullTitle: 'Do Not Disturb — Blocks call rings & popups',
     iconColorClass: 'text-rose-500 dark:text-rose-400',
     badgeClass:
       'text-rose-800 dark:text-rose-200 bg-rose-500/12 border-rose-500/35',
@@ -129,7 +129,16 @@ interface SidebarProps {
   isOpenMobile: boolean;
   onCloseMobile: () => void;
   theme: 'dark' | 'light';
-  activeView: 'chat' | 'rules' | 'call' | 'notifications';
+  activeView:
+    | 'chat'
+    | 'rules'
+    | 'call'
+    | 'notifications'
+    | 'location'
+    | 'location_view'
+    | 'payment'
+    | 'payment_setup'
+    | 'shared_history';
   memberProfile: MemberProfile | null;
   members: MemberProfile[];
   onlineMemberIds: string[];

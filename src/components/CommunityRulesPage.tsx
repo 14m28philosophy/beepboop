@@ -210,10 +210,10 @@ export const CommunityRulesPage: React.FC<CommunityRulesPageProps> = ({
           <button
             type="button"
             onClick={onBackToChat}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border border-purple-400/35 dark:border-purple-300/20 bg-[#EAE2FB] dark:bg-[#291A48] text-[#210F3F] dark:text-purple-100 hover:bg-[#DFD2F7] dark:hover:bg-[#332258] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label="Back to chat"
+            className="p-2.5 rounded-2xl bg-white/70 dark:bg-[#2B1B4E] text-[#210F3F] dark:text-white hover:bg-white dark:hover:bg-[#34225B] transition-colors shadow-xs cursor-pointer"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Chat</span>
+            <ArrowLeft className="w-5 h-5" />
           </button>
 
           <button

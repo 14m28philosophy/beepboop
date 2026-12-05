@@ -134,7 +134,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'fullName', 'roleTitle', 'bio', 'avatarColor', 'avatarUrl',
-          'availabilityStatus', 'lastReadAtMs',
+          'availabilityStatus', 'lastReadAtMs', 'paymentConfigured', 'paymentVerified', 'paymentIntegrityHash',
           'isFounder', 'isAdmin', 'verified', 'inviteCodeHash',
           'nameChangePending', 'nameChangeApproved',
           'isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem',
@@ -148,6 +148,9 @@ service cloud.firestore {
         && (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl))
         && (!('availabilityStatus' in data) || isValidAvailabilityStatus(data.availabilityStatus))
         && (!('lastReadAtMs' in data) || (data.lastReadAtMs is int && data.lastReadAtMs >= 0))
+        && (!('paymentConfigured' in data) || data.paymentConfigured is bool)
+        && (!('paymentVerified' in data) || data.paymentVerified is bool)
+        && (!('paymentIntegrityHash' in data) || (data.paymentIntegrityHash is string && (data.paymentIntegrityHash == '' || isValidCodeHash(data.paymentIntegrityHash))))
         && data.isFounder is bool
         && data.isAdmin is bool
         && data.verified is bool
@@ -178,12 +181,70 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMemberPrivatePayment(data) {
+      return data.keys().hasAll([
+          'uid', 'accountHolderName', 'upiId', 'bankName',
+          'accountLast4', 'ifscCode', 'preferredApp', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'accountHolderName', 'upiId', 'bankName',
+          'accountLast4', 'ifscCode', 'preferredApp', 'otherUpiApp', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.accountHolderName is string && data.accountHolderName.size() >= 2 && data.accountHolderName.size() <= 80
+        && data.upiId is string && data.upiId.size() >= 5 && data.upiId.size() <= 100 && data.upiId.matches('^[a-zA-Z0-9.\\-_]+@[a-zA-Z0-9.\\-]+$')
+        && data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 80
+        && data.accountLast4 is string && (data.accountLast4 == '' || data.accountLast4.matches('^[0-9]{4}$'))
+        && data.ifscCode is string && (data.ifscCode == '' || data.ifscCode.matches('^[A-Z]{4}0[A-Z0-9]{6}$'))
+        && data.preferredApp in ['any', 'gpay', 'phonepe', 'paytm', 'bhim', 'amazonpay', 'cred', 'whatsapp', 'supermoney', 'navi', 'other']
+        && (!('otherUpiApp' in data) || (data.otherUpiApp is string && data.otherUpiApp.size() <= 50))
+        && (data.preferredApp != 'other' || ('otherUpiApp' in data && data.otherUpiApp is string && data.otherUpiApp.size() >= 2 && data.otherUpiApp.size() <= 50))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberPrivateHidden(data) {
+      return data.keys().hasAll(['uid', 'hiddenIds', 'hiddenBeforeMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'hiddenIds', 'hiddenBeforeMs', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.hiddenIds is list
+        && data.hiddenIds.size() <= 600
+        && (data.hiddenIds.size() == 0 || (data.hiddenIds[0] is string && data.hiddenIds[0].size() <= 128))
+        && data.hiddenBeforeMs is int && data.hiddenBeforeMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityPayment(data) {
+      return data.keys().hasAll([
+          'id', 'senderId', 'senderName', 'recipientId', 'recipientName',
+          'amount', 'currency', 'note', 'isAllMembers', 'recipientCount', 'amountPerMember', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'senderId', 'senderName', 'recipientId', 'recipientName',
+          'amount', 'currency', 'note', 'isAllMembers', 'recipientCount', 'amountPerMember', 'status', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && data.recipientId is string && data.recipientId.size() >= 1 && data.recipientId.size() <= 128
+        && data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 80
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 10000000
+        && data.currency == 'INR'
+        && data.note is string && data.note.size() <= 140
+        && data.isAllMembers is bool
+        && data.recipientCount is int && data.recipientCount >= 1 && data.recipientCount <= 500
+        && (data.amountPerMember is int || data.amountPerMember is float) && data.amountPerMember > 0 && data.amountPerMember <= 10000000
+        && data.status in ['completed']
+        && data.createdAt is timestamp;
+    }
+
     function isValidNotification(data) {
       return data.keys().hasAll(['id', 'memberId', 'type', 'title', 'message', 'read', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'memberId', 'type', 'title', 'message', 'read', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.memberId)
-        && data.type in ['call', 'abuse_warning', 'name_approved', 'name_rejected', 'account_update']
+        && data.type in ['call', 'abuse_warning', 'name_approved', 'name_rejected', 'account_update', 'payment_received']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 500
         && data.read is bool
@@ -376,6 +437,9 @@ service cloud.firestore {
         && incoming().muteLabel == ''
         && incoming().muteReason == ''
         && incoming().mutedBySystem == false
+        && (!('paymentConfigured' in incoming()) || incoming().paymentConfigured == false)
+        && (!('paymentVerified' in incoming()) || incoming().paymentVerified == false)
+        && (!('paymentIntegrityHash' in incoming()) || incoming().paymentIntegrityHash == '')
         && incoming().joinedAt == request.time
         && incoming().updatedAt == request.time
         && (
@@ -458,11 +522,9 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem', 'updatedAt'])
           )
           ||
-          // Action 4: Founder resolves name-change request on non-founder members
+          // Action 4: Founder resolves name-change request (including Founder's own pending request)
           (
             isFounder()
-            && memberId != request.auth.uid
-            && existing().isFounder == false
             && incoming().diff(existing()).affectedKeys().hasOnly(['nameChangePending', 'nameChangeApproved', 'updatedAt'])
           )
           ||
@@ -495,6 +557,16 @@ service cloud.firestore {
             && (!('lastReadAtMs' in existing()) || incoming().lastReadAtMs >= existing().lastReadAtMs)
             && incoming().diff(existing()).affectedKeys().hasOnly(['lastReadAtMs', 'updatedAt'])
           )
+          ||
+          // Action 8: Self paymentConfigured / verification flags update
+          (
+            memberId == request.auth.uid
+            && 'paymentConfigured' in incoming()
+            && incoming().paymentConfigured is bool
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'paymentConfigured', 'paymentVerified', 'paymentIntegrityHash', 'updatedAt'
+            ])
+          )
         );
 
       allow delete: if isActiveVerifiedMember()
@@ -505,28 +577,88 @@ service cloud.firestore {
       match /private/{docId} {
         allow get: if isSignedInAndVerified()
           && isValidId(memberId)
-          && docId == 'info'
-          && (memberId == request.auth.uid || isAdmin());
+          && (
+            (docId == 'info' && (memberId == request.auth.uid || isAdmin())) ||
+            (docId == 'payment' && memberId == request.auth.uid) ||
+            (docId == 'hidden' && memberId == request.auth.uid)
+          );
         allow list: if false;
         allow create: if isSignedInAndVerified()
           && isValidId(memberId)
-          && docId == 'info'
           && memberId == request.auth.uid
-          && isValidMemberPrivateInfo(incoming())
-          && incoming().uid == request.auth.uid
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && existsAfter(/databases/$(database)/documents/members/$(memberId));
+          && (
+            (
+              docId == 'info'
+              && isValidMemberPrivateInfo(incoming())
+              && incoming().uid == request.auth.uid
+              && incoming().createdAt == request.time
+              && incoming().updatedAt == request.time
+              && existsAfter(/databases/$(database)/documents/members/$(memberId))
+            )
+            ||
+            (
+              docId == 'payment'
+              && isActiveMember()
+              && isValidMemberPrivatePayment(incoming())
+              && incoming().uid == request.auth.uid
+              && incoming().createdAt == request.time
+              && incoming().updatedAt == request.time
+            )
+            ||
+            (
+              docId == 'hidden'
+              && isActiveMember()
+              && isValidMemberPrivateHidden(incoming())
+              && incoming().uid == request.auth.uid
+              && incoming().createdAt == request.time
+              && incoming().updatedAt == request.time
+            )
+          );
         allow update: if isSignedInAndVerified()
           && isValidId(memberId)
-          && docId == 'info'
           && memberId == request.auth.uid
-          && isValidMemberPrivateInfo(incoming())
-          && incoming().uid == existing().uid
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
-        allow delete: if isFounder() && isValidId(memberId) && docId == 'info';
+          && (
+            (
+              docId == 'info'
+              && isValidMemberPrivateInfo(incoming())
+              && incoming().uid == existing().uid
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
+            )
+            ||
+            (
+              docId == 'payment'
+              && isActiveMember()
+              && isValidMemberPrivatePayment(incoming())
+              && incoming().uid == existing().uid
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'accountHolderName', 'upiId', 'bankName',
+                'accountLast4', 'ifscCode', 'preferredApp', 'otherUpiApp', 'updatedAt'
+              ])
+            )
+            ||
+            (
+              docId == 'hidden'
+              && isActiveMember()
+              && isValidMemberPrivateHidden(incoming())
+              && incoming().uid == existing().uid
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'hiddenIds', 'hiddenBeforeMs', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isSignedInAndVerified()
+          && isValidId(memberId)
+          && (
+            (docId == 'info' && isFounder()) ||
+            (docId == 'payment' && (memberId == request.auth.uid || isFounder())) ||
+            (docId == 'hidden' && (memberId == request.auth.uid || isFounder()))
+          );
       }
 
       match /notifications/{notificationId} {
@@ -549,6 +681,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             incoming().type == 'call' ||
+            (incoming().type == 'payment_received' && memberId != request.auth.uid) ||
             (incoming().type == 'abuse_warning' && (memberId == request.auth.uid || (isActiveVerifiedMember() && !isFounderUid(memberId)))) ||
             (incoming().type in ['name_approved', 'name_rejected'] && isFounder()) ||
             (incoming().type == 'account_update' && isActiveVerifiedMember() && !isFounderUid(memberId))
@@ -571,6 +704,31 @@ service cloud.firestore {
           && isValidId(notificationId)
           && (memberId == request.auth.uid || isFounder());
       }
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isActiveMember()
+        && isValidId(paymentId)
+        && (
+          resource.data.senderId == request.auth.uid ||
+          resource.data.recipientId == request.auth.uid ||
+          resource.data.isAllMembers == true
+        );
+      allow list: if isActiveMember()
+        && (
+          resource.data.senderId == request.auth.uid ||
+          resource.data.recipientId == request.auth.uid ||
+          resource.data.isAllMembers == true
+        );
+      allow create: if isActiveMember()
+        && !isCallerMutedNow()
+        && isValidId(paymentId)
+        && isValidCommunityPayment(incoming())
+        && incoming().id == paymentId
+        && incoming().senderId == request.auth.uid
+        && incoming().status == 'completed'
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
 
     match /messages/{messageId} {

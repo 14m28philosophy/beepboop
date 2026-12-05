@@ -21,6 +21,12 @@ import type {
   MrBotMemberActionKind,
   TypingMember,
 } from './src/types/chat';
+import {
+  resolveIndianBank,
+  validateBankNameLocal,
+  validateHolderNameLocal,
+  validateUpiIdLocal,
+} from './src/data/indianBanks';
 
 dotenv.config();
 
@@ -2026,6 +2032,231 @@ app.post('/api/parse-mute-duration', requireFirebaseAuth, async (req, res) => {
   }
 });
 
+function getServerMapsApiKey(): string {
+  return (
+    process.env.GOOGLE_MAPS_API_KEY ||
+    process.env.VITE_GOOGLE_MAPS_API_KEY ||
+    ''
+  ).trim();
+}
+
+function extractPlaceShortName(
+  formattedAddress: string,
+  addressComponents?: Array<{
+    longText?: string;
+    shortText?: string;
+    long_name?: string;
+    short_name?: string;
+    types?: string[];
+  }>
+): string {
+  if (Array.isArray(addressComponents) && addressComponents.length > 0) {
+    const preferredTypes = [
+      'point_of_interest',
+      'establishment',
+      'premise',
+      'sublocality_level_1',
+      'sublocality',
+      'neighborhood',
+      'locality',
+      'administrative_area_level_2',
+    ];
+    for (const targetType of preferredTypes) {
+      const match = addressComponents.find((c) => c.types?.includes(targetType));
+      const text = match?.longText || match?.long_name || match?.shortText || match?.short_name;
+      if (text && text.trim()) {
+        return text.trim();
+      }
+    }
+  }
+  const firstPart = formattedAddress.split(',')[0]?.trim();
+  return firstPart || formattedAddress || 'Selected Location';
+}
+
+app.post('/api/geolocation', requireFirebaseAuth, async (_req, res) => {
+  const apiKey = getServerMapsApiKey();
+  if (!apiKey) {
+    res.status(503).json({ error: 'Google Maps API key is not configured.' });
+    return;
+  }
+
+  try {
+    const response = await fetch(
+      `https://www.googleapis.com/geolocation/v1/geolocate?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+        },
+        body: JSON.stringify({ considerIp: true }),
+      }
+    );
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      location?: { lat?: number; lng?: number };
+      accuracy?: number;
+      error?: { code?: number; status?: string; message?: string };
+    };
+
+    if (
+      response.status === 429 ||
+      payload.error?.status === 'RESOURCE_EXHAUSTED' ||
+      payload.error?.code === 429
+    ) {
+      res.status(429).json({ error: 'Google Maps Platform quota reached.', quotaExceeded: true });
+      return;
+    }
+
+    if (!response.ok || typeof payload.location?.lat !== 'number' || typeof payload.location?.lng !== 'number') {
+      res.status(response.ok ? 404 : response.status).json({
+        error: 'Unable to determine approximate network location.',
+      });
+      return;
+    }
+
+    res.json({
+      latitude: payload.location.lat,
+      longitude: payload.location.lng,
+      accuracy: typeof payload.accuracy === 'number' ? payload.accuracy : 1000,
+    });
+  } catch {
+    res.status(502).json({ error: 'Network error while reaching Google Geolocation API.' });
+  }
+});
+
+app.post('/api/geocode', requireFirebaseAuth, async (req, res) => {
+  const apiKey = getServerMapsApiKey();
+  if (!apiKey) {
+    res.status(503).json({ error: 'Google Maps API key is not configured.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    query?: string;
+    latitude?: number;
+    longitude?: number;
+  };
+
+  const hasCoords =
+    typeof body.latitude === 'number' &&
+    Number.isFinite(body.latitude) &&
+    typeof body.longitude === 'number' &&
+    Number.isFinite(body.longitude);
+  const searchQuery = typeof body.query === 'string' ? body.query.trim().slice(0, 300) : '';
+
+  if (!hasCoords && !searchQuery) {
+    res.status(400).json({ error: 'Provide either query or latitude/longitude.' });
+    return;
+  }
+
+  try {
+    // Primary: Geocoding API v4 (recommended modern REST contract)
+    const v4Url = hasCoords
+      ? `https://geocode.googleapis.com/v4/geocode/location?location.latitude=${encodeURIComponent(String(body.latitude))}&location.longitude=${encodeURIComponent(String(body.longitude))}&languageCode=en`
+      : `https://geocode.googleapis.com/v4/geocode/address/${encodeURIComponent(searchQuery)}?languageCode=en`;
+
+    const v4Res = await fetch(v4Url, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask':
+          'results.placeId,results.formattedAddress,results.addressComponents,results.location,results.types',
+        'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+      },
+    });
+
+    const v4Json = (await v4Res.json().catch(() => ({}))) as {
+      results?: Array<{
+        placeId?: string;
+        formattedAddress?: string;
+        location?: { latitude?: number; longitude?: number };
+        addressComponents?: Array<{
+          longText?: string;
+          shortText?: string;
+          types?: string[];
+        }>;
+      }>;
+      error?: { status?: string; code?: number; message?: string };
+    };
+
+    if (
+      v4Res.status === 429 ||
+      v4Json.error?.status === 'RESOURCE_EXHAUSTED' ||
+      v4Json.error?.code === 429
+    ) {
+      res.status(429).json({ error: 'Google Maps Platform quota reached.', quotaExceeded: true });
+      return;
+    }
+
+    if (v4Res.ok) {
+      const mapped = (v4Json.results || [])
+        .filter((r) => typeof r.location?.latitude === 'number' && typeof r.location?.longitude === 'number')
+        .slice(0, 5)
+        .map((r) => {
+          const formatted = r.formattedAddress || searchQuery || 'Selected Location';
+          return {
+            placeId: r.placeId || '',
+            name: extractPlaceShortName(formatted, r.addressComponents),
+            address: formatted,
+            latitude: r.location!.latitude!,
+            longitude: r.location!.longitude!,
+          };
+        });
+      res.json({ results: mapped });
+      return;
+    }
+
+    // Fallback: Standard Geocoding REST JSON endpoint if v4 SKU isn't active on the demo key
+    const v3Url = hasCoords
+      ? `https://maps.googleapis.com/maps/api/geocode/json?latlng=${encodeURIComponent(`${body.latitude},${body.longitude}`)}&key=${encodeURIComponent(apiKey)}`
+      : `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(searchQuery)}&key=${encodeURIComponent(apiKey)}`;
+
+    const v3Res = await fetch(v3Url, {
+      headers: {
+        'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+      },
+    });
+    const v3Json = (await v3Res.json().catch(() => ({}))) as {
+      status?: string;
+      results?: Array<{
+        place_id?: string;
+        formatted_address?: string;
+        geometry?: { location?: { lat?: number; lng?: number } };
+        address_components?: Array<{
+          long_name?: string;
+          short_name?: string;
+          types?: string[];
+        }>;
+      }>;
+    };
+
+    if (v3Res.status === 429 || v3Json.status === 'OVER_QUERY_LIMIT') {
+      res.status(429).json({ error: 'Google Maps Platform quota reached.', quotaExceeded: true });
+      return;
+    }
+
+    const mappedFallback = (v3Json.results || [])
+      .filter((r) => typeof r.geometry?.location?.lat === 'number' && typeof r.geometry?.location?.lng === 'number')
+      .slice(0, 5)
+      .map((r) => {
+        const formatted = r.formatted_address || searchQuery || 'Selected Location';
+        return {
+          placeId: r.place_id || '',
+          name: extractPlaceShortName(formatted, r.address_components),
+          address: formatted,
+          latitude: r.geometry!.location!.lat!,
+          longitude: r.geometry!.location!.lng!,
+        };
+      });
+
+    res.json({ results: mappedFallback });
+  } catch {
+    res.status(502).json({ error: 'Unable to contact Google Geocoding API.' });
+  }
+});
+
 app.post('/api/mrbot', requireFirebaseAuth, async (req: FirebaseAuthedRequest, res) => {
   try {
     const body = (req.body || {}) as {
@@ -2377,6 +2608,275 @@ app.post(
     }
 
     res.json({ ok: true, isAbusive: false });
+  }
+);
+
+function normalizeCompareText(raw: string): string {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function areBankNamesEquivalent(a: string, b: string): boolean {
+  const normA = normalizeCompareText(a);
+  const normB = normalizeCompareText(b);
+  if (!normA || !normB) return false;
+  if (normA === normB || normA.includes(normB) || normB.includes(normA)) return true;
+  const resolvedA = resolveIndianBank(a);
+  const resolvedB = resolveIndianBank(b);
+  if (resolvedA && resolvedB) {
+    return resolvedA.code === resolvedB.code;
+  }
+  return false;
+}
+
+app.post(
+  '/api/verify-payment-method',
+  requireFirebaseAuth,
+  async (req: FirebaseAuthedRequest, res) => {
+    try {
+      const body = (req.body || {}) as {
+        accountHolderName?: string;
+        upiId?: string;
+        bankName?: string;
+        accountLast4?: string;
+        ifscCode?: string;
+        preferredApp?: string;
+        otherUpiApp?: string;
+      };
+
+      const accountHolderName =
+        typeof body.accountHolderName === 'string'
+          ? body.accountHolderName.trim().slice(0, 80)
+          : '';
+      const upiId =
+        typeof body.upiId === 'string'
+          ? body.upiId.trim().toLowerCase().slice(0, 100)
+          : '';
+      const bankName =
+        typeof body.bankName === 'string'
+          ? body.bankName.trim().slice(0, 80)
+          : '';
+      const accountLast4 =
+        typeof body.accountLast4 === 'string'
+          ? body.accountLast4.trim().slice(0, 4)
+          : '';
+      const ifscCode =
+        typeof body.ifscCode === 'string'
+          ? body.ifscCode.trim().toUpperCase().slice(0, 11)
+          : '';
+      const preferredApp =
+        typeof body.preferredApp === 'string' ? body.preferredApp.trim() : 'any';
+      const otherUpiApp =
+        typeof body.otherUpiApp === 'string'
+          ? body.otherUpiApp.trim().slice(0, 50)
+          : '';
+
+      const holderCheck = validateHolderNameLocal(accountHolderName);
+      const upiCheck = validateUpiIdLocal(upiId);
+      const bankCheck = validateBankNameLocal(bankName, ifscCode);
+      const last4Valid = !accountLast4 || /^[0-9]{4}$/.test(accountLast4);
+      const ifscValid =
+        (!ifscCode || /^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode)) &&
+        (!ifscCode ||
+          !bankCheck.resolvedBank?.ifscPrefix ||
+          ifscCode.startsWith(bankCheck.resolvedBank.ifscPrefix));
+      const otherAppValid =
+        preferredApp !== 'other' ||
+        (otherUpiApp.length >= 2 && /[A-Za-z]{2,}/.test(otherUpiApp));
+
+      let resolvedBankName = bankCheck.resolvedBank?.canonicalName || bankName;
+      let bankCode = bankCheck.resolvedBank?.code || '';
+      let themeColor = bankCheck.resolvedBank?.themeColor || '#6D28D9';
+      let aiBankValid = bankCheck.valid;
+      let aiHolderValid = holderCheck.valid;
+      let aiUpiValid = upiCheck.valid;
+      let reason =
+        (!holderCheck.valid && holderCheck.reason) ||
+        (!upiCheck.valid && upiCheck.reason) ||
+        (!bankCheck.valid && bankCheck.reason) ||
+        (!last4Valid && 'Account last 4 digits must be 4 numeric digits.') ||
+        (!ifscValid && 'IFSC code does not match the selected Indian bank.') ||
+        (!otherAppValid && 'Enter the name of your custom UPI app.') ||
+        '';
+
+      // Ask OpenRouter to verify Indian bank short forms, holder plausibility, and UPI coherence
+      const openRouterKey = getOpenRouterKey();
+      if (openRouterKey && accountHolderName && upiId && bankName) {
+        try {
+          const model = process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini';
+          const orRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${openRouterKey}`,
+              'Content-Type': 'application/json',
+              'HTTP-Referer': process.env.APP_URL || 'http://localhost:3000',
+              'X-Title': 'BeepBoop Payment Verification',
+            },
+            body: JSON.stringify({
+              model,
+              temperature: 0,
+              response_format: { type: 'json_object' },
+              messages: [
+                {
+                  role: 'system',
+                  content:
+                    'You are an Indian UPI & Banking verification engine. Validate whether the given Account Holder Name looks like a real human/entity name (not gibberish/dummy), whether the UPI ID has a valid Indian VPA syntax and PSP handle, and whether the Bank Name (including Indian short forms like SBI, HDFC, ICICI, JK, JKB, PNB, BOB, IPPB, etc.) refers to a legitimate bank in India. Return JSON ONLY: {"holderValid": boolean, "upiValid": boolean, "bankValid": boolean, "canonicalBankName": string, "reason": string}.',
+                },
+                {
+                  role: 'user',
+                  content: JSON.stringify({
+                    accountHolderName,
+                    upiId,
+                    bankName,
+                    ifscCode,
+                    preferredApp,
+                    otherUpiApp,
+                  }),
+                },
+              ],
+            }),
+          });
+
+          if (orRes.ok) {
+            const orJson = (await orRes.json().catch(() => ({}))) as {
+              choices?: Array<{ message?: { content?: string } }>;
+            };
+            const rawContent = orJson.choices?.[0]?.message?.content;
+            if (rawContent) {
+              const parsed = JSON.parse(rawContent) as {
+                holderValid?: boolean;
+                upiValid?: boolean;
+                bankValid?: boolean;
+                canonicalBankName?: string;
+                reason?: string;
+              };
+              if (parsed.holderValid === false) {
+                aiHolderValid = false;
+                if (!reason && parsed.reason) reason = parsed.reason;
+              }
+              if (parsed.upiValid === false) {
+                aiUpiValid = false;
+                if (!reason && parsed.reason) reason = parsed.reason;
+              }
+              if (parsed.bankValid === false && !bankCheck.resolvedBank) {
+                aiBankValid = false;
+                if (!reason && parsed.reason) reason = parsed.reason;
+              } else if (parsed.bankValid === true && parsed.canonicalBankName) {
+                const postResolved = resolveIndianBank(parsed.canonicalBankName);
+                if (postResolved) {
+                  aiBankValid = true;
+                  resolvedBankName = postResolved.canonicalName;
+                  bankCode = postResolved.code;
+                  themeColor = postResolved.themeColor;
+                } else if (!bankCheck.resolvedBank && parsed.canonicalBankName.trim().length >= 3) {
+                  resolvedBankName = parsed.canonicalBankName.trim().slice(0, 80);
+                  aiBankValid = true;
+                }
+              }
+            }
+          }
+        } catch {
+          // Deterministic validation stays authoritative on transient OpenRouter network errors
+        }
+      }
+
+      const valid = Boolean(
+        aiHolderValid &&
+          aiUpiValid &&
+          aiBankValid &&
+          last4Valid &&
+          ifscValid &&
+          otherAppValid
+      );
+
+      if (!valid && !reason) {
+        reason = 'Please review your account holder name, UPI ID, and Indian bank details.';
+      }
+
+      res.json({
+        valid,
+        holderValid: aiHolderValid,
+        upiValid: aiUpiValid,
+        bankValid: aiBankValid,
+        last4Valid,
+        ifscValid,
+        otherAppValid,
+        resolvedBankName,
+        bankCode,
+        themeColor,
+        reason,
+      });
+    } catch {
+      res.status(500).json({
+        valid: false,
+        reason: 'Unable to verify payment details right now.',
+      });
+    }
+  }
+);
+
+app.post(
+  '/api/verify-payment-gateway',
+  requireFirebaseAuth,
+  (req: FirebaseAuthedRequest, res) => {
+    const body = (req.body || {}) as {
+      submittedHolderName?: string;
+      submittedUpiId?: string;
+      submittedBankName?: string;
+      dbHolderName?: string;
+      dbUpiId?: string;
+      dbBankName?: string;
+    };
+
+    const submittedHolder =
+      typeof body.submittedHolderName === 'string' ? body.submittedHolderName : '';
+    const submittedUpi =
+      typeof body.submittedUpiId === 'string' ? body.submittedUpiId : '';
+    const submittedBank =
+      typeof body.submittedBankName === 'string' ? body.submittedBankName : '';
+
+    const dbHolder = typeof body.dbHolderName === 'string' ? body.dbHolderName : '';
+    const dbUpi = typeof body.dbUpiId === 'string' ? body.dbUpiId : '';
+    const dbBank = typeof body.dbBankName === 'string' ? body.dbBankName : '';
+
+    const holderCheck = validateHolderNameLocal(submittedHolder || dbHolder);
+    const upiCheck = validateUpiIdLocal(submittedUpi || dbUpi);
+    const bankCheck = validateBankNameLocal(submittedBank || dbBank);
+
+    const normSubHolder = normalizeCompareText(submittedHolder);
+    const normDbHolder = normalizeCompareText(dbHolder);
+    const holderMatch =
+      !normDbHolder || !normSubHolder || normSubHolder === normDbHolder || normSubHolder.includes(normDbHolder) || normDbHolder.includes(normSubHolder);
+
+    const normSubUpi = normalizeCompareText(submittedUpi);
+    const normDbUpi = normalizeCompareText(dbUpi);
+    const upiMatch =
+      !normDbUpi || !normSubUpi || normSubUpi === normDbUpi || normSubUpi.includes(normDbUpi) || normDbUpi.includes(normSubUpi);
+
+    const bankMatch = !dbBank || !submittedBank || areBankNamesEquivalent(submittedBank, dbBank);
+
+    const ok =
+      holderCheck.valid &&
+      upiCheck.valid &&
+      bankCheck.valid &&
+      holderMatch &&
+      upiMatch &&
+      bankMatch;
+
+    if (!ok) {
+      res.status(400).json({
+        ok: false,
+        error: 'Payment Failed: Details Mismatch',
+        fieldErrors: {
+          accountHolderName: !(holderCheck.valid && holderMatch),
+          upiId: !(upiCheck.valid && upiMatch),
+          bankName: !(bankCheck.valid && bankMatch),
+        },
+      });
+      return;
+    }
+
+    res.json({ ok: true });
   }
 );
 

@@ -1,34 +1,49 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
+  AlertTriangle,
   ArrowDown,
   AtSign,
   Bell,
   CheckCheck,
   ChevronDown,
   ChevronUp,
+  Film,
   Info,
   KeyRound,
+  Layers,
+  Link2,
   Menu,
   MoreVertical,
   Phone,
   Pin,
   PinOff,
+  RotateCcw,
   ScrollText,
   Search,
+  Trash2,
+  User,
+  Users,
   X,
 } from 'lucide-react';
 import chatBackdropDark from './assets/images/chat_backdrop_dark_1796303945875.jpg';
 import chatBackdropLight from './assets/images/chat_backdrop_light_1796303945889.jpg';
 import { CommunityEntryGate } from './components/CommunityEntryGate';
+import {
+  CommunityPaymentPage,
+  PaymentSenderConfirmation,
+} from './components/CommunityPaymentPage';
 import { CommunityRulesPage } from './components/CommunityRulesPage';
 import { Composer } from './components/Composer';
 import { DocumentPreviewModal } from './components/DocumentPreviewModal';
+import { LocationPickerPage, LocationViewerPage } from './components/LocationPickerPage';
 import { MediaPreviewModal } from './components/MediaPreviewModal';
 import { MemberActionModal, MemberActionType } from './components/MemberActionModal';
 import { MessageItem } from './components/MessageItem';
 import { NotificationsModal } from './components/NotificationsModal';
 import { NotificationsPage } from './components/NotificationsPage';
+import { PaymentSetupPage } from './components/PaymentSetupPage';
+import { SharedHistoryPage } from './components/SharedHistoryPage';
 import { Sidebar } from './components/Sidebar';
 import { BeepBoopIcon } from './components/BeepBoopIcon';
 import { ScreenshotPrivacyShield } from './components/ScreenshotPrivacyShield';
@@ -41,6 +56,7 @@ import {
   VoiceCallPage,
 } from './components/VoiceCallPanel';
 import { WelcomeHero } from './components/WelcomeHero';
+import { doesTextMentionMember } from './utils/mentions';
 import { useFirebase } from './contexts/FirebaseContext';
 import { auth } from './firebase';
 import { getAvatarColorClass, getFirstLetter } from './data/communityProfiles';
@@ -50,17 +66,23 @@ import {
   checkBannedReason,
   deleteChatMessage,
   deleteNameChangeRequest,
+  deleteUnbanRequest,
   fetchOwnMemberAndEmail,
   makeId,
   markNotificationDone,
   performMemberAction,
   pushNotification,
+  recordCommunityPayment,
   removeNotification,
   resolveNameChangeRequest,
+  resolveUnbanRequest,
   rotateCommunityCode,
   saveAssistantChatMessage,
+  saveHiddenMessagesState,
   saveUserChatMessage,
   subscribeCommunityInvite,
+  subscribeFounderUnbanRequests,
+  subscribeHiddenMessagesState,
   subscribeMembers,
   subscribeMessages,
   subscribeNameRequests,
@@ -71,6 +93,7 @@ import {
   updateChatMessageContent,
   updateMemberAvailabilityStatus,
   updateMemberLastRead,
+  verifyStrictPaymentDetailsAndReceivers,
 } from './services/communityFirestore';
 import {
   AppNotification,
@@ -79,6 +102,7 @@ import {
   BotChartData,
   CallParticipant,
   ChatMessage,
+  HiddenMessagesState,
   IncomingCallAlert,
   LiveLinkMetadata,
   LocationMetadata,
@@ -88,6 +112,7 @@ import {
   PaymentMetadata,
   ReplyReference,
   TypingMember,
+  UnbanRequest,
 } from './types/chat';
 import { playIncomingRingPulse } from './utils/callSounds';
 
@@ -133,6 +158,26 @@ async function compressImageDataUrl(
     };
     img.onerror = () => resolve(rawDataUrl);
     img.src = rawDataUrl;
+  });
+}
+
+async function readVideoDurationSec(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    const done = (duration: number | null) => {
+      video.onloadedmetadata = null;
+      video.onerror = null;
+      URL.revokeObjectURL(objectUrl);
+      resolve(duration);
+    };
+    video.onloadedmetadata = () => {
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
+      done(dur);
+    };
+    video.onerror = () => done(null);
+    video.src = objectUrl;
   });
 }
 
@@ -390,6 +435,28 @@ export default function App() {
   const [editingProfile, setEditingProfile] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [nameRequests, setNameRequests] = useState<NameChangeRequest[]>([]);
+  const [unbanRequests, setUnbanRequests] = useState<UnbanRequest[]>([]);
+  const [hiddenState, setHiddenState] = useState<HiddenMessagesState>({
+    hiddenIds: [],
+    hiddenBeforeMs: 0,
+  });
+  const [selectedMessageIds, setSelectedMessageIds] = useState<string[]>([]);
+  const [deleteChoiceModal, setDeleteChoiceModal] = useState<{
+    messageIds: string[];
+    canDeleteForEveryone: boolean;
+  } | null>(null);
+  const [undoHiddenToast, setUndoHiddenToast] = useState<{
+    previousState: HiddenMessagesState;
+    nextState: HiddenMessagesState;
+    label: string;
+    secondsLeft: number;
+  } | null>(null);
+  const [oversizedVideoModal, setOversizedVideoModal] = useState<{
+    fileName: string;
+    durationSec: number;
+  } | null>(null);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [mapsQuotaDismissed, setMapsQuotaDismissed] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [selectedMemberForAction, setSelectedMemberForAction] =
     useState<MemberProfile | null>(null);
@@ -401,18 +468,30 @@ export default function App() {
 
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [attachedLocation, setAttachedLocation] = useState<LocationMetadata | null>(null);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [botMode, setBotMode] = useState(false);
   const [isModerating, setIsModerating] = useState(false);
 
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
-  const [activeView, setActiveView] = useState<'chat' | 'rules' | 'call' | 'notifications'>('chat');
+  const [activeView, setActiveView] = useState<
+    | 'chat'
+    | 'rules'
+    | 'call'
+    | 'notifications'
+    | 'location'
+    | 'location_view'
+    | 'payment'
+    | 'payment_setup'
+    | 'shared_history'
+  >('chat');
+  const [viewingLocation, setViewingLocation] = useState<LocationMetadata | null>(null);
+  const [paymentSetupReturnView, setPaymentSetupReturnView] = useState<'chat' | 'payment'>('chat');
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyReadByEveryone, setOnlyReadByEveryone] = useState(false);
   const [pinnedExpanded, setPinnedExpanded] = useState(false);
-  const [activeMessageMenuId, setActiveMessageMenuId] = useState<string | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
   const [previewMedia, setPreviewMedia] = useState<Attachment | null>(null);
 
@@ -439,6 +518,7 @@ export default function App() {
   const isLocallyTypingRef = useRef<boolean>(false);
   const messagesInitializedRef = useRef<boolean>(false);
   const knownMessageIdsRef = useRef<Set<string>>(new Set());
+  const knownMessageContentsRef = useRef<Map<string, string>>(new Map());
   const readUpdateTimerRef = useRef<number | null>(null);
   const lastSentReadAtRef = useRef<number>(0);
 
@@ -456,6 +536,10 @@ export default function App() {
   const callParticipantsRef = useRef<CallParticipant[]>([]);
   const callStartedAtRef = useRef<number | null>(null);
   const nameRequestsRef = useRef<NameChangeRequest[]>([]);
+  const unbanRequestsRef = useRef<UnbanRequest[]>([]);
+  const hiddenStateRef = useRef<HiddenMessagesState>({ hiddenIds: [], hiddenBeforeMs: 0 });
+  const undoTimerRef = useRef<number | null>(null);
+  const undoPendingRef = useRef<{ uid: string; nextState: HiddenMessagesState } | null>(null);
 
   const handleCallSignalRef = useRef<
     (fromMemberId: string, signal: CallSignalPayload) => Promise<void>
@@ -498,6 +582,23 @@ export default function App() {
   }, [nameRequests]);
 
   useEffect(() => {
+    unbanRequestsRef.current = unbanRequests;
+  }, [unbanRequests]);
+
+  useEffect(() => {
+    hiddenStateRef.current = hiddenState;
+  }, [hiddenState]);
+
+  useEffect(() => {
+    const onQuota = () => {
+      setMapsQuotaExceeded(true);
+      setMapsQuotaDismissed(false);
+    };
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
+  }, []);
+
+  useEffect(() => {
     const root = document.documentElement;
     if (theme === 'dark') {
       root.classList.add('dark');
@@ -507,13 +608,29 @@ export default function App() {
     localStorage.setItem(THEME_STORAGE_KEY, theme);
   }, [theme]);
 
+  const hiddenIdSet = useMemo(() => new Set(hiddenState.hiddenIds), [hiddenState.hiddenIds]);
+
+  const visibleMessages = useMemo(
+    () =>
+      messages.filter(
+        (m) =>
+          !hiddenIdSet.has(m.id) &&
+          !(hiddenState.hiddenBeforeMs > 0 && m.createdAt <= hiddenState.hiddenBeforeMs)
+      ),
+    [hiddenIdSet, hiddenState.hiddenBeforeMs, messages]
+  );
+
   useEffect(() => {
-    const existingIds = new Set(messages.map((m) => m.id));
+    const visibleIds = new Set(visibleMessages.map((m) => m.id));
     setUnreadReplyIds((prev) => {
-      const next = prev.filter((id) => existingIds.has(id));
+      const next = prev.filter((id) => visibleIds.has(id));
       return next.length === prev.length ? prev : next;
     });
-  }, [messages]);
+    setSelectedMessageIds((prev) => {
+      const next = prev.filter((id) => visibleIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [visibleMessages]);
 
   useEffect(() => {
     if (!headerMenuOpen) return;
@@ -542,6 +659,12 @@ export default function App() {
       if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
       if (typingIdleTimerRef.current) window.clearTimeout(typingIdleTimerRef.current);
       if (voiceTimerRef.current) window.clearInterval(voiceTimerRef.current);
+      if (undoTimerRef.current) window.clearInterval(undoTimerRef.current);
+      if (undoPendingRef.current) {
+        const pending = undoPendingRef.current;
+        undoPendingRef.current = null;
+        void saveHiddenMessagesState(pending.uid, pending.nextState).catch(() => {});
+      }
       if (wsReconnectRef.current) window.clearTimeout(wsReconnectRef.current);
       mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
       wsRef.current?.close();
@@ -550,19 +673,19 @@ export default function App() {
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, typingMembers.length]);
+  }, [visibleMessages.length, typingMembers.length]);
 
   const { replyCountByTargetId, latestReplyIdByTargetId } = useMemo(() => {
     const counts: Record<string, number> = {};
     const latest: Record<string, string> = {};
-    for (const msg of messages) {
+    for (const msg of visibleMessages) {
       if (msg.replyTo?.id) {
         counts[msg.replyTo.id] = (counts[msg.replyTo.id] || 0) + 1;
         latest[msg.replyTo.id] = msg.id;
       }
     }
     return { replyCountByTargetId: counts, latestReplyIdByTargetId: latest };
-  }, [messages]);
+  }, [visibleMessages]);
 
   const showModerationNotice = useCallback((notice: string) => {
     setModerationNotice(notice);
@@ -631,19 +754,33 @@ export default function App() {
     setUnreadReplyIds([]);
     setNotifications([]);
     setNameRequests([]);
+    setUnbanRequests([]);
+    setHiddenState({ hiddenIds: [], hiddenBeforeMs: 0 });
+    hiddenStateRef.current = { hiddenIds: [], hiddenBeforeMs: 0 };
+    if (undoTimerRef.current) {
+      window.clearInterval(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    undoPendingRef.current = null;
+    setUndoHiddenToast(null);
+    setDeleteChoiceModal(null);
+    setSelectedMessageIds([]);
+    setOversizedVideoModal(null);
     setNotificationsOpen(false);
     setSelectedMemberForAction(null);
     setReplyingTo(null);
     setEditingProfile(false);
     setBotMode(false);
+    setAttachments([]);
+    setAttachedLocation(null);
     setHeaderMenuOpen(false);
     setSearchQuery('');
     setOnlyReadByEveryone(false);
     setPinnedExpanded(false);
-    setActiveMessageMenuId(null);
     setActiveView('chat');
     messagesInitializedRef.current = false;
     knownMessageIdsRef.current.clear();
+    knownMessageContentsRef.current.clear();
     if (readUpdateTimerRef.current) {
       window.clearTimeout(readUpdateTimerRef.current);
       readUpdateTimerRef.current = null;
@@ -691,10 +828,10 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!canUseBot && botMode) {
+    if ((!canUseBot || attachments.length > 0 || Boolean(attachedLocation)) && botMode) {
       setBotMode(false);
     }
-  }, [botMode, canUseBot]);
+  }, [attachedLocation, attachments.length, botMode, canUseBot]);
 
   const handleAudioAbuseDetected = useCallback(
     async (info: {
@@ -787,10 +924,16 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    if (!incomingCall || voiceCall.inCall || callParticipants.length === 0) {
-      if (incomingCall && (voiceCall.inCall || callParticipants.length === 0)) {
+    const myStatus = memberProfile?.availabilityStatus;
+    if (!incomingCall || voiceCall.inCall || callParticipants.length === 0 || myStatus === 'dnd') {
+      if (incomingCall && (voiceCall.inCall || callParticipants.length === 0 || myStatus === 'dnd')) {
         setIncomingCall(null);
       }
+      return;
+    }
+
+    // Focusing mode shows visual call alert silently without intrusive ringtone audio
+    if (myStatus === 'focusing') {
       return;
     }
 
@@ -806,15 +949,14 @@ export default function App() {
     }, 2800);
 
     return () => window.clearInterval(id);
-  }, [callParticipants.length, incomingCall, voiceCall.inCall]);
+  }, [callParticipants.length, incomingCall, memberProfile?.availabilityStatus, voiceCall.inCall]);
 
   const trackIncomingReply = useCallback((incoming: ChatMessage) => {
     const me = memberProfileRef.current;
     if (!me || incoming.senderId === me.id) return;
 
-    const lowerContent = incoming.content.toLowerCase();
     const mentionsMe = Boolean(
-      me.fullName && lowerContent.includes(`@${me.fullName.toLowerCase()}`)
+      me.fullName && doesTextMentionMember(incoming.content, me.fullName)
     );
 
     if (incoming.replyTo || mentionsMe) {
@@ -888,6 +1030,7 @@ export default function App() {
     const uid = memberProfile.id;
     messagesInitializedRef.current = false;
     knownMessageIdsRef.current.clear();
+    knownMessageContentsRef.current.clear();
 
     const unsubOwn = subscribeOwnMember(uid, (updated) => {
       if (!updated) {
@@ -919,15 +1062,46 @@ export default function App() {
 
     const unsubMessages = subscribeMessages((nextMessages) => {
       setMessages(nextMessages);
+      const me = memberProfileRef.current;
       if (!messagesInitializedRef.current) {
         messagesInitializedRef.current = true;
         knownMessageIdsRef.current = new Set(nextMessages.map((m) => m.id));
+        const contentMap = new Map<string, string>();
+        const seenBoundary = Math.max(me?.lastReadAtMs || 0, me?.joinedAt || 0);
+        for (const m of nextMessages) {
+          contentMap.set(m.id, m.content);
+          if (
+            seenBoundary > 0 &&
+            m.createdAt > seenBoundary &&
+            me &&
+            m.senderId !== me.id &&
+            doesTextMentionMember(m.content, me.fullName)
+          ) {
+            trackIncomingReply(m);
+          }
+        }
+        knownMessageContentsRef.current = contentMap;
         return;
       }
       for (const m of nextMessages) {
         if (!knownMessageIdsRef.current.has(m.id)) {
           knownMessageIdsRef.current.add(m.id);
+          knownMessageContentsRef.current.set(m.id, m.content);
           trackIncomingReply(m);
+        } else {
+          const prevContent = knownMessageContentsRef.current.get(m.id) ?? '';
+          if (prevContent !== m.content) {
+            knownMessageContentsRef.current.set(m.id, m.content);
+            if (
+              me &&
+              m.senderId !== me.id &&
+              me.fullName &&
+              !doesTextMentionMember(prevContent, me.fullName) &&
+              doesTextMentionMember(m.content, me.fullName)
+            ) {
+              trackIncomingReply(m);
+            }
+          }
         }
       }
     });
@@ -944,13 +1118,28 @@ export default function App() {
       }
     );
 
-    const groupUnsubs = [
+    const unsubHidden = subscribeHiddenMessagesState(uid, (state) => {
+      setHiddenState(state);
+    });
+
+    const groupUnsubs: Array<() => void> = [
       unsubOwn,
       unsubMembers,
       unsubMessages,
       unsubNotifications,
       unsubNameRequests,
+      unsubHidden,
     ];
+
+    if (memberProfile.isFounder) {
+      const unsubUnbanRequests = subscribeFounderUnbanRequests((list) => {
+        setUnbanRequests(list);
+      });
+      groupUnsubs.push(unsubUnbanRequests);
+    } else {
+      setUnbanRequests([]);
+    }
+
     firestoreUnsubsRef.current.push(...groupUnsubs);
 
     return () => {
@@ -1102,7 +1291,8 @@ export default function App() {
               if (
                 initiatorId &&
                 initiatorId !== memberProfileRef.current?.id &&
-                !inCallRef.current
+                !inCallRef.current &&
+                memberProfileRef.current?.availabilityStatus !== 'dnd'
               ) {
                 setIncomingCall({ initiatorId, initiatorName, startedAt });
               }
@@ -1359,6 +1549,19 @@ export default function App() {
       const isVideo = file.type.startsWith('video/');
       const isImage = file.type.startsWith('image/');
       const isAudio = file.type.startsWith('audio/');
+      const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+
+      if (isVideo) {
+        const durationSec = await readVideoDurationSec(file);
+        if (durationSec !== null && durationSec > 300) {
+          setOversizedVideoModal({
+            fileName: file.name,
+            durationSec: Math.round(durationSec),
+          });
+          continue;
+        }
+      }
+
       const maxBinaryBytes = isImage ? 6 * 1024 * 1024 : 580 * 1024;
       if (file.size > maxBinaryBytes) {
         showInfoNotice(
@@ -1369,7 +1572,7 @@ export default function App() {
         continue;
       }
 
-      if (isImage || isVideo || isAudio) {
+      if (isImage || isVideo || isAudio || isPdf) {
         const rawDataUrl = await new Promise<string>((resolve) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result || ''));
@@ -1389,13 +1592,15 @@ export default function App() {
         nextList.push({
           id: makeId(),
           name: file.name,
-          mimeType:
-            isImage && finalDataUrl.startsWith('data:image/jpeg')
+          mimeType: isPdf
+            ? 'application/pdf'
+            : isImage && finalDataUrl.startsWith('data:image/jpeg')
               ? 'image/jpeg'
-              : file.type,
+              : file.type || 'application/octet-stream',
           size: file.size,
           dataUrl: finalDataUrl,
-          kind: isVideo ? 'video' : isAudio ? 'audio' : 'image',
+          kind: isPdf ? 'text' : isVideo ? 'video' : isAudio ? 'audio' : 'image',
+          ...(isAudio ? { attachmentSource: 'file' as const } : {}),
         });
       } else {
         const textContent = await file.text();
@@ -1411,7 +1616,10 @@ export default function App() {
       }
     }
 
-    setAttachments((prev) => [...prev, ...nextList].slice(0, 6));
+    if (nextList.length > 0) {
+      setBotMode(false);
+      setAttachments((prev) => [...prev, ...nextList].slice(0, 6));
+    }
   };
 
   const makeReplyReference = useCallback(
@@ -1442,6 +1650,274 @@ export default function App() {
     }
   }, [sendWsMessage]);
 
+  const runMrBotResponse = useCallback(
+    async (params: {
+      msgId: string;
+      finalContent: string;
+      me: MemberProfile;
+      msgAttachments?: Attachment[];
+      replyRef?: ReplyReference;
+    }) => {
+      const { msgId, finalContent, me, msgAttachments, replyRef } = params;
+      const canInvokeBot = Boolean(me.verified || me.isFounder || me.isAdmin);
+      if (!canInvokeBot) return;
+
+      const idToken = await getIdToken();
+      if (!idToken) return;
+
+      const outgoingAudio = (msgAttachments || [])
+        .filter(
+          (att) =>
+            att.kind === 'audio' && typeof att.dataUrl === 'string' && att.dataUrl.length > 0
+        )
+        .map((att) => ({
+          name: att.name,
+          mimeType: att.mimeType,
+          dataUrl: att.dataUrl,
+          durationSec: att.durationSec,
+        }));
+
+      const replyAudio =
+        outgoingAudio.length === 0 && replyRef?.id
+          ? (messagesRef.current.find((m) => m.id === replyRef.id)?.attachments || [])
+              .filter(
+                (att) =>
+                  att.kind === 'audio' &&
+                  typeof att.dataUrl === 'string' &&
+                  att.dataUrl.length > 0
+              )
+              .map((att) => ({
+                name: att.name,
+                mimeType: att.mimeType,
+                dataUrl: att.dataUrl,
+                durationSec: att.durationSec,
+              }))
+          : [];
+
+      const audioAttachments = outgoingAudio.length > 0 ? outgoingAudio : replyAudio;
+      const cleanedPrompt = finalContent
+        .replace(/(?:^|\s)@mrbot\b[:,\s-]*/gi, ' ')
+        .trim();
+      const queryText =
+        cleanedPrompt ||
+        (audioAttachments.length > 0
+          ? ''
+          : 'Give a quick overview of BeepBoop community activity right now.');
+      const replySnippet =
+        finalContent === '@MrBot' && outgoingAudio.length > 0
+          ? '@MrBot · Voice message'
+          : finalContent.slice(0, 140) ||
+            (outgoingAudio.length > 0 ? '@MrBot · Voice message' : '@MrBot');
+
+      const replyTargetMsg = replyRef?.id
+        ? messagesRef.current.find((m) => m.id === replyRef.id)
+        : undefined;
+      const founderIdsSnapshot = new Set(
+        membersRef.current.filter((m) => m.isFounder).map((m) => m.id)
+      );
+      const replyTarget = replyTargetMsg
+        ? {
+            id: replyTargetMsg.id,
+            senderId: replyTargetMsg.senderId || '',
+            senderName:
+              replyTargetMsg.senderName ||
+              (replyTargetMsg.role === 'assistant' ? 'BeepBoop' : 'Member'),
+            senderIsFounder: Boolean(
+              replyTargetMsg.role === 'user' &&
+                replyTargetMsg.senderId &&
+                founderIdsSnapshot.has(replyTargetMsg.senderId)
+            ),
+            role: replyTargetMsg.role,
+            snippet: (replyTargetMsg.content || '').trim().slice(0, 320),
+          }
+        : undefined;
+
+      sendWsMessage({ type: 'chat:bot_typing', isTyping: true });
+      try {
+        const snapshot = buildClientAnalyticsSnapshot({
+          members: membersRef.current,
+          messages: messagesRef.current,
+          onlineMemberIds: onlineMemberIdsRef.current,
+          callParticipants: callParticipantsRef.current,
+          callStartedAt: callStartedAtRef.current,
+          nameRequests: nameRequestsRef.current,
+        });
+        const res = await fetch('/api/mrbot', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            queryText,
+            ...(audioAttachments.length > 0 ? { audioAttachments } : {}),
+            ...(replyTarget ? { replyTarget } : {}),
+            requester: {
+              id: me.id,
+              fullName: me.fullName,
+              roleTitle: me.roleTitle,
+              isFounder: me.isFounder,
+              verified: me.verified,
+              isAdmin: me.isAdmin,
+            },
+            snapshot,
+          }),
+        });
+        if (res.ok) {
+          const botResult = (await res.json()) as {
+            reply?: string;
+            chart?: BotChartData;
+            actions?: MrBotAction[];
+          };
+
+          if (Array.isArray(botResult.actions) && botResult.actions.length > 0) {
+            const activeFounders = new Set(
+              membersRef.current.filter((m) => m.isFounder).map((m) => m.id)
+            );
+            const memberCopyMap = new Map(
+              membersRef.current.map((m) => [m.id, { ...m }])
+            );
+            let actionErrors = 0;
+
+            for (const botAction of botResult.actions) {
+              if (botAction.type === 'delete_messages') {
+                for (const targetMsgId of botAction.messageIds) {
+                  const msgObj = messagesRef.current.find(
+                    (m) => m.id === targetMsgId
+                  );
+                  if (
+                    msgObj &&
+                    msgObj.role === 'user' &&
+                    msgObj.senderId &&
+                    activeFounders.has(msgObj.senderId)
+                  ) {
+                    continue;
+                  }
+                  if (
+                    msgObj &&
+                    (msgObj.callLog || msgObj.senderId === '__system__') &&
+                    !me.isFounder
+                  ) {
+                    continue;
+                  }
+                  if (
+                    msgObj &&
+                    msgObj.senderId === '__guard__' &&
+                    !me.isFounder &&
+                    !me.isAdmin
+                  ) {
+                    continue;
+                  }
+                  if (
+                    msgObj &&
+                    msgObj.senderId === '__mrbot__' &&
+                    !me.isFounder &&
+                    !me.isAdmin &&
+                    !me.verified
+                  ) {
+                    continue;
+                  }
+                  try {
+                    await deleteChatMessage(targetMsgId);
+                  } catch {
+                    actionErrors += 1;
+                  }
+                }
+              } else if (botAction.type === 'moderate_member') {
+                const targetMember = memberCopyMap.get(botAction.targetId);
+                if (
+                  !targetMember ||
+                  targetMember.isFounder ||
+                  targetMember.id === me.id
+                ) {
+                  continue;
+                }
+                try {
+                  await performMemberAction({
+                    actor: me,
+                    target: targetMember,
+                    action: botAction.action,
+                    mutedUntil: botAction.mutedUntil,
+                    muteLabel: botAction.muteLabel,
+                  });
+                  if (botAction.action === 'remove_admin') {
+                    targetMember.isAdmin = false;
+                    targetMember.roleTitle = 'Member';
+                  } else if (botAction.action === 'make_admin') {
+                    targetMember.isAdmin = true;
+                    targetMember.verified = true;
+                    targetMember.roleTitle = 'Community Admin';
+                  } else if (botAction.action === 'verify') {
+                    targetMember.verified = true;
+                  } else if (botAction.action === 'unverify') {
+                    targetMember.verified = false;
+                  }
+                  if (botAction.action === 'ban' || botAction.action === 'remove') {
+                    sendWsMessage({
+                      type: 'member:kicked',
+                      targetId: targetMember.id,
+                    });
+                  } else if (botAction.action === 'mute') {
+                    sendWsMessage({
+                      type: 'call:mute_member',
+                      targetId: targetMember.id,
+                      mutedUntil: botAction.mutedUntil,
+                      muteLabel: botAction.muteLabel,
+                      reason:
+                        botAction.reason ||
+                        'Muted for call and chat by Community moderation',
+                    });
+                  }
+                } catch {
+                  actionErrors += 1;
+                }
+              }
+            }
+
+            if (actionErrors > 0) {
+              showInfoNotice(
+                'Some @MrBot actions could not be completed due to permissions.'
+              );
+            }
+          }
+
+          if (botResult.reply) {
+            await saveAssistantChatMessage({
+              id: makeId(),
+              senderId: '__mrbot__',
+              senderName: 'MrBot',
+              senderRoleTitle: 'Verified AI Assistant',
+              content: botResult.reply,
+              replyTo: {
+                id: msgId,
+                senderName: me.fullName,
+                contentSnippet: replySnippet,
+              },
+              chart: botResult.chart,
+            });
+          }
+        } else {
+          const errPayload = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          if (audioAttachments.length > 0 || errPayload.error) {
+            showInfoNotice(
+              errPayload.error ||
+                'Unable to process your @MrBot request right now.'
+            );
+          }
+        }
+      } catch {
+        if (audioAttachments.length > 0) {
+          showInfoNotice('Unable to send your voice message to @MrBot right now.');
+        }
+      } finally {
+        sendWsMessage({ type: 'chat:bot_typing', isTyping: false });
+      }
+    },
+    [getIdToken, sendWsMessage, showInfoNotice]
+  );
+
   const dispatchChatMessage = useCallback(
     async (
       content: string,
@@ -1470,7 +1946,14 @@ export default function App() {
       const trimmed = content.trim().slice(0, 4000);
       const mentionsMrBot = /(?:^|\s)@mrbot\b/i.test(trimmed);
       const canInvokeBot = Boolean(me.verified || me.isFounder || me.isAdmin);
-      const wantsBot = invokeBot || mentionsMrBot;
+      const isReplyingToMrBot = Boolean(
+        replyRef?.id &&
+          messagesRef.current.find(
+            (m) => m.id === replyRef.id && m.senderId === '__mrbot__'
+          )
+      );
+      const wantsBot =
+        invokeBot || mentionsMrBot || (isReplyingToMrBot && canInvokeBot);
 
       if (wantsBot && !canInvokeBot) {
         showModerationNotice('Only verified profiles can command @MrBot.');
@@ -1551,257 +2034,13 @@ export default function App() {
         });
 
         if (wantsBot && canInvokeBot && idToken) {
-          const outgoingAudio = (msgAttachments || [])
-            .filter(
-              (att) =>
-                att.kind === 'audio' && typeof att.dataUrl === 'string' && att.dataUrl.length > 0
-            )
-            .map((att) => ({
-              name: att.name,
-              mimeType: att.mimeType,
-              dataUrl: att.dataUrl,
-              durationSec: att.durationSec,
-            }));
-
-          const replyAudio =
-            outgoingAudio.length === 0 && replyRef?.id
-              ? (messagesRef.current.find((m) => m.id === replyRef.id)?.attachments || [])
-                  .filter(
-                    (att) =>
-                      att.kind === 'audio' &&
-                      typeof att.dataUrl === 'string' &&
-                      att.dataUrl.length > 0
-                  )
-                  .map((att) => ({
-                    name: att.name,
-                    mimeType: att.mimeType,
-                    dataUrl: att.dataUrl,
-                    durationSec: att.durationSec,
-                  }))
-              : [];
-
-          const audioAttachments = outgoingAudio.length > 0 ? outgoingAudio : replyAudio;
-          const cleanedPrompt = finalContent
-            .replace(/(?:^|\s)@mrbot\b[:,\s-]*/gi, ' ')
-            .trim();
-          const queryText =
-            cleanedPrompt ||
-            (audioAttachments.length > 0
-              ? ''
-              : 'Give a quick overview of BeepBoop community activity right now.');
-          const replySnippet =
-            finalContent === '@MrBot' && outgoingAudio.length > 0
-              ? '@MrBot · Voice message'
-              : finalContent.slice(0, 140) ||
-                (outgoingAudio.length > 0 ? '@MrBot · Voice message' : '@MrBot');
-
-          const replyTargetMsg = replyRef?.id
-            ? messagesRef.current.find((m) => m.id === replyRef.id)
-            : undefined;
-          const founderIdsSnapshot = new Set(
-            membersRef.current.filter((m) => m.isFounder).map((m) => m.id)
-          );
-          const replyTarget = replyTargetMsg
-            ? {
-                id: replyTargetMsg.id,
-                senderId: replyTargetMsg.senderId || '',
-                senderName:
-                  replyTargetMsg.senderName ||
-                  (replyTargetMsg.role === 'assistant' ? 'BeepBoop' : 'Member'),
-                senderIsFounder: Boolean(
-                  replyTargetMsg.role === 'user' &&
-                    replyTargetMsg.senderId &&
-                    founderIdsSnapshot.has(replyTargetMsg.senderId)
-                ),
-                role: replyTargetMsg.role,
-                snippet: (replyTargetMsg.content || '').trim().slice(0, 320),
-              }
-            : undefined;
-
-          sendWsMessage({ type: 'chat:bot_typing', isTyping: true });
-          void (async () => {
-            try {
-              const snapshot = buildClientAnalyticsSnapshot({
-                members: membersRef.current,
-                messages: messagesRef.current,
-                onlineMemberIds: onlineMemberIdsRef.current,
-                callParticipants: callParticipantsRef.current,
-                callStartedAt: callStartedAtRef.current,
-                nameRequests: nameRequestsRef.current,
-              });
-              const res = await fetch('/api/mrbot', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${idToken}`,
-                },
-                body: JSON.stringify({
-                  queryText,
-                  ...(audioAttachments.length > 0 ? { audioAttachments } : {}),
-                  ...(replyTarget ? { replyTarget } : {}),
-                  requester: {
-                    id: me.id,
-                    fullName: me.fullName,
-                    roleTitle: me.roleTitle,
-                    isFounder: me.isFounder,
-                    verified: me.verified,
-                    isAdmin: me.isAdmin,
-                  },
-                  snapshot,
-                }),
-              });
-              if (res.ok) {
-                const botResult = (await res.json()) as {
-                  reply?: string;
-                  chart?: BotChartData;
-                  actions?: MrBotAction[];
-                };
-
-                if (Array.isArray(botResult.actions) && botResult.actions.length > 0) {
-                  const activeFounders = new Set(
-                    membersRef.current.filter((m) => m.isFounder).map((m) => m.id)
-                  );
-                  const memberCopyMap = new Map(
-                    membersRef.current.map((m) => [m.id, { ...m }])
-                  );
-                  let actionErrors = 0;
-
-                  for (const botAction of botResult.actions) {
-                    if (botAction.type === 'delete_messages') {
-                      for (const targetMsgId of botAction.messageIds) {
-                        const msgObj = messagesRef.current.find(
-                          (m) => m.id === targetMsgId
-                        );
-                        if (
-                          msgObj &&
-                          msgObj.role === 'user' &&
-                          msgObj.senderId &&
-                          activeFounders.has(msgObj.senderId)
-                        ) {
-                          continue;
-                        }
-                        if (
-                          msgObj &&
-                          (msgObj.callLog || msgObj.senderId === '__system__') &&
-                          !me.isFounder
-                        ) {
-                          continue;
-                        }
-                        if (
-                          msgObj &&
-                          msgObj.senderId === '__guard__' &&
-                          !me.isFounder &&
-                          !me.isAdmin
-                        ) {
-                          continue;
-                        }
-                        if (
-                          msgObj &&
-                          msgObj.senderId === '__mrbot__' &&
-                          !me.isFounder &&
-                          !me.isAdmin &&
-                          !me.verified
-                        ) {
-                          continue;
-                        }
-                        try {
-                          await deleteChatMessage(targetMsgId);
-                        } catch {
-                          actionErrors += 1;
-                        }
-                      }
-                    } else if (botAction.type === 'moderate_member') {
-                      const targetMember = memberCopyMap.get(botAction.targetId);
-                      if (
-                        !targetMember ||
-                        targetMember.isFounder ||
-                        targetMember.id === me.id
-                      ) {
-                        continue;
-                      }
-                      try {
-                        await performMemberAction({
-                          actor: me,
-                          target: targetMember,
-                          action: botAction.action,
-                          mutedUntil: botAction.mutedUntil,
-                          muteLabel: botAction.muteLabel,
-                        });
-                        if (botAction.action === 'remove_admin') {
-                          targetMember.isAdmin = false;
-                          targetMember.roleTitle = 'Member';
-                        } else if (botAction.action === 'make_admin') {
-                          targetMember.isAdmin = true;
-                          targetMember.verified = true;
-                          targetMember.roleTitle = 'Community Admin';
-                        } else if (botAction.action === 'verify') {
-                          targetMember.verified = true;
-                        } else if (botAction.action === 'unverify') {
-                          targetMember.verified = false;
-                        }
-                        if (botAction.action === 'ban' || botAction.action === 'remove') {
-                          sendWsMessage({
-                            type: 'member:kicked',
-                            targetId: targetMember.id,
-                          });
-                        } else if (botAction.action === 'mute') {
-                          sendWsMessage({
-                            type: 'call:mute_member',
-                            targetId: targetMember.id,
-                            mutedUntil: botAction.mutedUntil,
-                            muteLabel: botAction.muteLabel,
-                            reason:
-                              botAction.reason ||
-                              'Muted for call and chat by Community moderation',
-                          });
-                        }
-                      } catch {
-                        actionErrors += 1;
-                      }
-                    }
-                  }
-
-                  if (actionErrors > 0) {
-                    showInfoNotice(
-                      'Some @MrBot actions could not be completed due to permissions.'
-                    );
-                  }
-                }
-
-                if (botResult.reply) {
-                  await saveAssistantChatMessage({
-                    id: makeId(),
-                    senderId: '__mrbot__',
-                    senderName: 'MrBot',
-                    senderRoleTitle: 'Verified AI Assistant',
-                    content: botResult.reply,
-                    replyTo: {
-                      id: msgId,
-                      senderName: me.fullName,
-                      contentSnippet: replySnippet,
-                    },
-                    chart: botResult.chart,
-                  });
-                }
-              } else {
-                const errPayload = (await res.json().catch(() => ({}))) as {
-                  error?: string;
-                };
-                if (audioAttachments.length > 0 || errPayload.error) {
-                  showInfoNotice(
-                    errPayload.error ||
-                      'Unable to process your @MrBot request right now.'
-                  );
-                }
-              }
-            } catch {
-              if (audioAttachments.length > 0) {
-                showInfoNotice('Unable to send your voice message to @MrBot right now.');
-              }
-            } finally {
-              sendWsMessage({ type: 'chat:bot_typing', isTyping: false });
-            }
-          })();
+          void runMrBotResponse({
+            msgId,
+            finalContent,
+            me,
+            msgAttachments,
+            replyRef,
+          });
         }
 
         return true;
@@ -1814,7 +2053,13 @@ export default function App() {
         setIsModerating(false);
       }
     },
-    [getIdToken, sendWsMessage, showInfoNotice, showModerationNotice, stopLocalTypingSignal]
+    [
+      getIdToken,
+      runMrBotResponse,
+      showInfoNotice,
+      showModerationNotice,
+      stopLocalTypingSignal,
+    ]
   );
 
   const handleInputChange = useCallback(
@@ -1844,65 +2089,93 @@ export default function App() {
     [sendWsMessage, stopLocalTypingSignal]
   );
 
-  const sendMessage = () => {
+  const sendMessage = (locArg?: LocationMetadata) => {
+    const resolvedLocation = locArg ?? attachedLocation ?? undefined;
     const text = input.trim();
-    if (!text && attachments.length === 0) return;
+    if (!text && attachments.length === 0 && !resolvedLocation) return;
     if (!memberProfile || isModerating) return;
 
     const replyRef = makeReplyReference(replyingTo);
     const outgoingAttachments = attachments.length > 0 ? [...attachments] : undefined;
+    const isUsingBot = Boolean(
+      canUseBot && botMode && !outgoingAttachments?.length && !resolvedLocation
+    );
+    const messageContent = text;
 
     void dispatchChatMessage(
-      text,
+      messageContent,
       outgoingAttachments,
       replyRef,
-      canUseBot && botMode
+      isUsingBot,
+      undefined,
+      undefined,
+      resolvedLocation
     ).then((ok) => {
       if (ok) {
         setInput('');
         setAttachments([]);
+        setAttachedLocation(null);
         setReplyingTo(null);
       }
     });
   };
 
-  const handleSendPayment = (payment: PaymentMetadata) => {
+  const handleSendPayment = async (
+    payment: PaymentMetadata,
+    recipients: MemberProfile[],
+    confirmation: PaymentSenderConfirmation
+  ): Promise<void> => {
     if (!memberProfile || isModerating) return;
+
+    // Enforce strict database & gateway validation before processing any payment
+    await verifyStrictPaymentDetailsAndReceivers({
+      senderId: memberProfile.id,
+      confirmHolderName: confirmation.accountHolderName,
+      confirmUpiId: confirmation.upiId,
+      confirmBankName: confirmation.bankName,
+      recipients,
+    });
+
+    await recordCommunityPayment({
+      sender: memberProfile,
+      payment,
+      recipients,
+    });
+
+    // Trigger real-time UPI Intent / App Deep Link for actual payment execution
+    const recipient = recipients.find((r) => r.id === payment.recipientId);
+    const recipientUpi = 'merchant@upi';
+    const recipientName = payment.recipientName || recipient?.fullName || 'BeepBoop Member';
+    const amount = payment.amountPerMember || payment.amount || 10;
+    const note = payment.note || 'BeepBoop Community Payment';
+    const upiIntentUrl = `upi://pay?pa=${encodeURIComponent(recipientUpi)}&pn=${encodeURIComponent(recipientName)}&am=${encodeURIComponent(amount)}&cu=INR&tn=${encodeURIComponent(note)}`;
+
+    try {
+      const iframe = document.createElement('iframe');
+      iframe.style.display = 'none';
+      iframe.src = upiIntentUrl;
+      document.body.appendChild(iframe);
+      setTimeout(() => {
+        if (iframe.parentNode) {
+          document.body.removeChild(iframe);
+        }
+      }, 2000);
+    } catch {
+      window.location.href = upiIntentUrl;
+    }
+
     const replyRef = makeReplyReference(replyingTo);
-    void dispatchChatMessage(
-      `Sent ₹${payment.amount}${payment.note ? ` — "${payment.note}"` : ''}`,
+    const ok = await dispatchChatMessage(
+      '',
       undefined,
       replyRef,
       false,
       undefined,
       payment
-    ).then((ok) => {
-      if (ok) {
-        setReplyingTo(null);
-      }
-    });
-  };
-
-  const handleSendLocation = (location: LocationMetadata) => {
-    if (!memberProfile || isModerating) return;
-    const replyRef = makeReplyReference(replyingTo);
-    const purposePrefix = location.purpose ? `[${location.purpose}] ` : '';
-    const locText = location.name
-      ? `${purposePrefix}Shared location: ${location.name}${location.address ? ` (${location.address})` : ''}`
-      : `${purposePrefix}Shared Google Maps location`;
-    void dispatchChatMessage(
-      locText,
-      undefined,
-      replyRef,
-      false,
-      undefined,
-      undefined,
-      location
-    ).then((ok) => {
-      if (ok) {
-        setReplyingTo(null);
-      }
-    });
+    );
+    if (ok) {
+      setReplyingTo(null);
+    }
   };
 
   const handleSendLiveLink = (liveLink: LiveLinkMetadata) => {
@@ -2006,6 +2279,7 @@ export default function App() {
             dataUrl,
             durationSec: recordedSec,
             kind: 'audio',
+            attachmentSource: 'voice',
           };
           void dispatchChatMessage('', [voiceAttachment], activeReply).then((ok) => {
             if (ok) setReplyingTo(null);
@@ -2052,20 +2326,178 @@ export default function App() {
     rec.stop();
   };
 
-  const handleDeleteMessage = useCallback(
-    (messageId: string) => {
-      void deleteChatMessage(messageId)
-        .then(() => {
-          setUnreadReplyIds((prev) => prev.filter((id) => id !== messageId));
-        })
-        .catch((err) => {
-          showInfoNotice(
-            err instanceof Error ? err.message : 'Unable to delete message.'
+  const canDeleteMessageGlobally = useCallback(
+    (msg: ChatMessage, me: MemberProfile): boolean => {
+      const isOwnMsg = msg.role === 'user' && (!msg.senderId || msg.senderId === me.id);
+      if (isOwnMsg) return true;
+      if (msg.role === 'assistant') {
+        if (msg.senderId === '__system__') return me.isFounder;
+        if (msg.senderId === '__guard__') return Boolean(me.isFounder || me.isAdmin);
+        if (msg.senderId === '__mrbot__' || msg.senderName === 'MrBot') {
+          return Boolean(me.isFounder || me.isAdmin || me.verified);
+        }
+        return me.isFounder;
+      }
+      return me.isFounder;
+    },
+    []
+  );
+
+  const applyHiddenMessagesWithUndo = useCallback(
+    (nextState: HiddenMessagesState, label: string) => {
+      const me = memberProfileRef.current;
+      if (!me) return;
+      if (undoPendingRef.current) {
+        if (undoTimerRef.current) {
+          window.clearInterval(undoTimerRef.current);
+          undoTimerRef.current = null;
+        }
+        const prevPending = undoPendingRef.current;
+        undoPendingRef.current = null;
+        void saveHiddenMessagesState(prevPending.uid, prevPending.nextState).catch(() => {});
+      }
+
+      const previousState: HiddenMessagesState = {
+        hiddenIds: [...hiddenStateRef.current.hiddenIds],
+        hiddenBeforeMs: hiddenStateRef.current.hiddenBeforeMs,
+      };
+
+      setHiddenState(nextState);
+      hiddenStateRef.current = nextState;
+      setSelectedMessageIds([]);
+      undoPendingRef.current = { uid: me.id, nextState };
+      setUndoHiddenToast({
+        previousState,
+        nextState,
+        label,
+        secondsLeft: 5,
+      });
+
+      let remaining = 5;
+      undoTimerRef.current = window.setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          if (undoTimerRef.current) {
+            window.clearInterval(undoTimerRef.current);
+            undoTimerRef.current = null;
+          }
+          const pending = undoPendingRef.current;
+          undoPendingRef.current = null;
+          setUndoHiddenToast(null);
+          if (pending) {
+            void saveHiddenMessagesState(pending.uid, pending.nextState).catch((err) => {
+              showInfoNotice(
+                err instanceof Error ? err.message : 'Unable to save deleted messages.'
+              );
+            });
+          }
+        } else {
+          setUndoHiddenToast((curr) =>
+            curr ? { ...curr, secondsLeft: remaining } : null
           );
-        });
+        }
+      }, 1000);
     },
     [showInfoNotice]
   );
+
+  const handleUndoHiddenDelete = useCallback(() => {
+    if (undoTimerRef.current) {
+      window.clearInterval(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    undoPendingRef.current = null;
+    setUndoHiddenToast((curr) => {
+      if (curr) {
+        setHiddenState(curr.previousState);
+        hiddenStateRef.current = curr.previousState;
+      }
+      return null;
+    });
+  }, []);
+
+  const handleToggleSelectMessage = useCallback((messageId: string) => {
+    setSelectedMessageIds((prev) =>
+      prev.includes(messageId)
+        ? prev.filter((id) => id !== messageId)
+        : [...prev, messageId]
+    );
+  }, []);
+
+  const handleDeleteMessage = useCallback(
+    (message: ChatMessage, canDeleteForEveryone: boolean) => {
+      setDeleteChoiceModal({
+        messageIds: [message.id],
+        canDeleteForEveryone,
+      });
+    },
+    []
+  );
+
+  const handleDeleteSelectedClick = useCallback(() => {
+    const me = memberProfileRef.current;
+    if (!me || selectedMessageIds.length === 0) return;
+    const selectedMsgs = messagesRef.current.filter((m) =>
+      selectedMessageIds.includes(m.id)
+    );
+    const canAllGlobally =
+      selectedMsgs.length > 0 &&
+      selectedMsgs.every((m) => canDeleteMessageGlobally(m, me));
+    setDeleteChoiceModal({
+      messageIds: [...selectedMessageIds],
+      canDeleteForEveryone: canAllGlobally,
+    });
+  }, [canDeleteMessageGlobally, selectedMessageIds]);
+
+  const handleConfirmDeleteForMe = useCallback(() => {
+    if (!deleteChoiceModal) return;
+    const ids = deleteChoiceModal.messageIds;
+    setDeleteChoiceModal(null);
+    const mergedIds = Array.from(
+      new Set([...hiddenStateRef.current.hiddenIds, ...ids])
+    ).slice(-550);
+    const nextState: HiddenMessagesState = {
+      hiddenIds: mergedIds,
+      hiddenBeforeMs: hiddenStateRef.current.hiddenBeforeMs,
+    };
+    applyHiddenMessagesWithUndo(
+      nextState,
+      ids.length === 1
+        ? 'Message deleted for you'
+        : `${ids.length} messages deleted for you`
+    );
+  }, [applyHiddenMessagesWithUndo, deleteChoiceModal]);
+
+  const handleConfirmDeleteForEveryone = useCallback(() => {
+    if (!deleteChoiceModal || !deleteChoiceModal.canDeleteForEveryone) return;
+    const ids = deleteChoiceModal.messageIds;
+    setDeleteChoiceModal(null);
+    setSelectedMessageIds((prev) => prev.filter((id) => !ids.includes(id)));
+    void Promise.all(ids.map((id) => deleteChatMessage(id)))
+      .then(() => {
+        setUnreadReplyIds((prev) => prev.filter((id) => !ids.includes(id)));
+      })
+      .catch((err) => {
+        showInfoNotice(
+          err instanceof Error ? err.message : 'Unable to delete message.'
+        );
+      });
+  }, [deleteChoiceModal, showInfoNotice]);
+
+  const handleAllDeleteForMe = useCallback(() => {
+    const maxCreatedAt = visibleMessages.reduce(
+      (acc, m) => Math.max(acc, m.createdAt || 0),
+      hiddenStateRef.current.hiddenBeforeMs
+    );
+    const zeroTsIds = visibleMessages
+      .filter((m) => !m.createdAt || m.createdAt <= 0)
+      .map((m) => m.id);
+    const nextState: HiddenMessagesState = {
+      hiddenIds: zeroTsIds.slice(-550),
+      hiddenBeforeMs: maxCreatedAt,
+    };
+    applyHiddenMessagesWithUndo(nextState, 'All messages cleared for you');
+  }, [applyHiddenMessagesWithUndo, visibleMessages]);
 
   const handleEditMessage = useCallback(
     (messageId: string, nextContent: string) => {
@@ -2131,6 +2563,40 @@ export default function App() {
           }
 
           await updateChatMessageContent(messageId, trimmed);
+
+          const existingBotReplies = messagesRef.current.filter(
+            (m) =>
+              m.role === 'assistant' &&
+              m.senderId === '__mrbot__' &&
+              m.replyTo?.id === messageId
+          );
+          const repliedToMrBot = Boolean(
+            target.replyTo?.id &&
+              messagesRef.current.find(
+                (m) => m.id === target.replyTo!.id && m.senderId === '__mrbot__'
+              )
+          );
+          const mentionsBotNow = /(?:^|\s)@mrbot\b/i.test(trimmed);
+          const canInvokeBot = Boolean(me.verified || me.isFounder || me.isAdmin);
+
+          if (existingBotReplies.length > 0) {
+            await Promise.allSettled(
+              existingBotReplies.map((replyMsg) => deleteChatMessage(replyMsg.id))
+            );
+          }
+
+          if (
+            canInvokeBot &&
+            (existingBotReplies.length > 0 || repliedToMrBot || mentionsBotNow)
+          ) {
+            void runMrBotResponse({
+              msgId: messageId,
+              finalContent: trimmed,
+              me,
+              msgAttachments: target.attachments,
+              replyRef: target.replyTo,
+            });
+          }
         } catch (err) {
           showInfoNotice(
             err instanceof Error ? err.message : 'Unable to edit message.'
@@ -2138,7 +2604,7 @@ export default function App() {
         }
       })();
     },
-    [getIdToken, showInfoNotice, showModerationNotice]
+    [getIdToken, runMrBotResponse, showInfoNotice, showModerationNotice]
   );
 
   const handleUpdateAvailabilityStatus = useCallback(
@@ -2203,10 +2669,6 @@ export default function App() {
     },
     [showInfoNotice]
   );
-
-  const handleToggleMessageMenu = useCallback((messageId: string) => {
-    setActiveMessageMenuId((prev) => (prev === messageId ? null : messageId));
-  }, []);
 
   const handleRegenerateCode = useCallback(async () => {
     if (!memberProfile?.isFounder) return;
@@ -2286,6 +2748,43 @@ export default function App() {
       } catch (err) {
         showInfoNotice(
           err instanceof Error ? err.message : 'Could not delete request.'
+        );
+      }
+    },
+    [showInfoNotice]
+  );
+
+  const handleResolveUnbanRequest = useCallback(
+    async (requestId: string, decision: 'accept' | 'reject') => {
+      const reqItem = unbanRequestsRef.current.find((r) => r.id === requestId);
+      if (!reqItem) {
+        showInfoNotice('Unban request not found.');
+        return;
+      }
+      try {
+        await resolveUnbanRequest({ request: reqItem, decision });
+        showInfoNotice(
+          decision === 'accept'
+            ? `${reqItem.applicantName} has been unbanned.`
+            : 'Unban request rejected.'
+        );
+      } catch (err) {
+        showInfoNotice(
+          err instanceof Error ? err.message : 'Could not process unban request.'
+        );
+      }
+    },
+    [showInfoNotice]
+  );
+
+  const handleDeleteUnbanRequest = useCallback(
+    async (requestId: string) => {
+      try {
+        await deleteUnbanRequest(requestId);
+        showInfoNotice('Unban request removed from list.');
+      } catch (err) {
+        showInfoNotice(
+          err instanceof Error ? err.message : 'Could not delete unban request.'
         );
       }
     },
@@ -2440,10 +2939,10 @@ export default function App() {
 
   const pinnedMessages = useMemo(
     () =>
-      messages
+      visibleMessages
         .filter((m) => Boolean(m.pinned))
         .sort((a, b) => (b.pinnedAt || b.createdAt) - (a.pinnedAt || a.createdAt)),
-    [messages]
+    [visibleMessages]
   );
 
   const trimmedSearchQuery = searchQuery.trim().toLowerCase();
@@ -2451,6 +2950,11 @@ export default function App() {
   const otherCommunityMembers = useMemo(
     () => (memberProfile ? members.filter((m) => m.id !== memberProfile.id) : []),
     [memberProfile, members]
+  );
+
+  const memberNames = useMemo(
+    () => members.map((m) => m.fullName).filter(Boolean),
+    [members]
   );
 
   const minOtherMemberReadAt = useMemo(() => {
@@ -2466,17 +2970,17 @@ export default function App() {
 
   const readByEveryoneCount = useMemo(() => {
     if (!memberProfile || minOtherMemberReadAt <= 0) return 0;
-    return messages.filter(
+    return visibleMessages.filter(
       (m) =>
         m.role === 'user' &&
         m.senderId === memberProfile.id &&
         !m.callLog &&
         m.createdAt <= minOtherMemberReadAt
     ).length;
-  }, [memberProfile, messages, minOtherMemberReadAt]);
+  }, [memberProfile, minOtherMemberReadAt, visibleMessages]);
 
   const displayedMessages = useMemo(() => {
-    let list = messages;
+    let list = visibleMessages;
     if (onlyReadByEveryone) {
       if (!memberProfile || minOtherMemberReadAt <= 0) {
         list = [];
@@ -2590,6 +3094,30 @@ export default function App() {
     )
   ) : (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#DDD0F4] dark:bg-[#1E1336] text-[#210F3F] dark:text-[#F5EEFF] transition-colors duration-300">
+      {mapsQuotaExceeded && !mapsQuotaDismissed && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm flex items-center justify-center gap-3 shrink-0">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+          <button
+            type="button"
+            onClick={() => setMapsQuotaDismissed(true)}
+            aria-label="Dismiss Google Maps quota notice"
+            className="p-1 rounded-md hover:bg-amber-200/60 text-amber-900 cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Sidebar: Shareable Community Code + Live Members */}
         <Sidebar
@@ -2877,6 +3405,21 @@ export default function App() {
                             role="menuitem"
                             onClick={() => {
                               setHeaderMenuOpen(false);
+                              setActiveView('shared_history');
+                            }}
+                            className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              <Layers className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300" />
+                              <span>Media, Files &amp; History</span>
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
                               setActiveView('rules');
                             }}
                             className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#210F3F] dark:text-purple-100 hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors cursor-pointer"
@@ -2913,8 +3456,11 @@ export default function App() {
                 <CommunityRulesPage
                   isFounder={memberProfile.isFounder}
                   nameRequests={nameRequests}
+                  unbanRequests={unbanRequests}
                   onResolveNameRequest={handleResolveNameRequest}
                   onDeleteNameRequest={handleDeleteNameRequest}
+                  onResolveUnbanRequest={handleResolveUnbanRequest}
+                  onDeleteUnbanRequest={handleDeleteUnbanRequest}
                   onBackToChat={() => setActiveView('chat')}
                   onEditProfile={() => setEditingProfile(true)}
                 />
@@ -2925,8 +3471,132 @@ export default function App() {
                   onRemove={(id) => void handleRemoveNotification(id)}
                   onBackToChat={() => setActiveView('chat')}
                 />
+              ) : activeView === 'location' ? (
+                <LocationPickerPage
+                  onConfirm={(loc) => {
+                    setAttachedLocation(loc);
+                    setBotMode(false);
+                    setActiveView('chat');
+                  }}
+                  onBackToChat={() => setActiveView('chat')}
+                />
+              ) : activeView === 'location_view' && viewingLocation ? (
+                <LocationViewerPage
+                  location={viewingLocation}
+                  onBackToChat={() => {
+                    setViewingLocation(null);
+                    setActiveView('chat');
+                  }}
+                />
+              ) : activeView === 'payment' ? (
+                <CommunityPaymentPage
+                  members={members}
+                  currentMember={memberProfile}
+                  onSendPayment={handleSendPayment}
+                  onOpenPaymentSetup={() => {
+                    setPaymentSetupReturnView('payment');
+                    setActiveView('payment_setup');
+                  }}
+                  onBackToChat={() => setActiveView('chat')}
+                />
+              ) : activeView === 'payment_setup' ? (
+                <PaymentSetupPage
+                  member={memberProfile}
+                  onPaymentConfiguredChange={(configured, integrityHash) => {
+                    setMemberProfile((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            paymentConfigured: configured,
+                            paymentVerified: configured,
+                            paymentIntegrityHash: integrityHash ?? '',
+                          }
+                        : prev
+                    );
+                    setMembers((prev) =>
+                      prev.map((m) =>
+                        m.id === memberProfile.id
+                          ? {
+                              ...m,
+                              paymentConfigured: configured,
+                              paymentVerified: configured,
+                              paymentIntegrityHash: integrityHash ?? '',
+                            }
+                          : m
+                      )
+                    );
+                  }}
+                  onNavigateToPayment={() => setActiveView('payment')}
+                  onBack={() => setActiveView(paymentSetupReturnView)}
+                />
+              ) : activeView === 'shared_history' ? (
+                <SharedHistoryPage
+                  messages={visibleMessages}
+                  callParticipants={callParticipants}
+                  onBackToChat={() => setActiveView('chat')}
+                  onJumpToMessage={(msgId) => {
+                    setActiveView('chat');
+                    window.setTimeout(() => jumpToMessageById(msgId), 80);
+                  }}
+                  onPreviewMedia={(att) => setPreviewMedia(att)}
+                  onPreviewDocument={(att) => setPreviewAttachment(att)}
+                  onViewLocation={(loc) => {
+                    setViewingLocation(loc);
+                    setActiveView('location_view');
+                  }}
+                />
               ) : (
                 <>
+                  {/* Multi-Select Action Bar when messages are tapped */}
+                  <AnimatePresence>
+                    {selectedMessageIds.length > 0 && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -8 }}
+                        transition={{ duration: 0.16 }}
+                        className="relative z-30 px-4 sm:px-6 py-2.5 border-b border-purple-500/35 bg-[#EDE4FC]/95 dark:bg-[#2B1B4E]/95 backdrop-blur-md shadow-sm"
+                      >
+                        <div className="w-full max-w-4xl mx-auto flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedMessageIds([])}
+                              aria-label="Cancel selection"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-[#210F3F] dark:text-purple-100 hover:bg-purple-400/20 transition-colors cursor-pointer shrink-0"
+                            >
+                              <X className="w-4 h-4" />
+                              <span>Cancel</span>
+                            </button>
+                            <span className="text-xs sm:text-sm font-bold text-[#130728] dark:text-white tabular-nums truncate">
+                              {selectedMessageIds.length} selected
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={handleDeleteSelectedClick}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-red-600 hover:bg-red-700 text-white shadow-xs transition-colors whitespace-nowrap cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleAllDeleteForMe}
+                              title="Delete all messages from your screen only"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-red-500/45 bg-red-500/12 hover:bg-red-500/22 text-red-700 dark:text-red-200 transition-colors whitespace-nowrap cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>All Delete</span>
+                            </button>
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
                   {/* Active Keyword Search / Read-by-Everyone Filter Indicator */}
                   {(trimmedSearchQuery || onlyReadByEveryone) && (
                     <div className="relative z-20 px-4 sm:px-6 py-2 border-b border-purple-400/25 dark:border-purple-300/15 bg-[#EFE8FD]/85 dark:bg-[#231542]/85 backdrop-blur-md flex items-center justify-between gap-3 text-xs">
@@ -3089,14 +3759,9 @@ export default function App() {
                     <main
                       ref={mainScrollRef}
                       onScroll={handleChatScroll}
-                      onClick={() => {
-                        if (activeMessageMenuId) {
-                          setActiveMessageMenuId(null);
-                        }
-                      }}
                       className="flex-1 overflow-y-auto overflow-x-hidden"
                     >
-                      {messages.length === 0 && activeOtherTypers.length === 0 ? (
+                      {visibleMessages.length === 0 && activeOtherTypers.length === 0 ? (
                         <WelcomeHero memberProfile={memberProfile} />
                       ) : displayedMessages.length === 0 && (trimmedSearchQuery || onlyReadByEveryone) ? (
                         <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-14 text-center space-y-3">
@@ -3144,11 +3809,14 @@ export default function App() {
                               canPin={Boolean(
                                 memberProfile.isFounder || memberProfile.isAdmin
                               )}
-                              isActionMenuOpen={activeMessageMenuId === msg.id}
+                              canUseBot={canUseBot}
+                              selectionMode={selectedMessageIds.length > 0}
+                              isSelected={selectedMessageIds.includes(msg.id)}
                               replyCount={replyCountByTargetId[msg.id] || 0}
                               isHighlighted={msg.id === highlightedMessageId}
                               searchQuery={trimmedSearchQuery}
-                              onToggleActionMenu={handleToggleMessageMenu}
+                              memberNames={memberNames}
+                              onToggleSelect={handleToggleSelectMessage}
                               onTogglePin={handleTogglePin}
                               onToggleReaction={handleToggleReaction}
                               onReplyMessage={(m) => {
@@ -3163,6 +3831,10 @@ export default function App() {
                               onDeleteMessage={handleDeleteMessage}
                               onPreviewDocument={(att) => setPreviewAttachment(att)}
                               onPreviewMedia={(att) => setPreviewMedia(att)}
+                              onViewLocation={(loc) => {
+                                setViewingLocation(loc);
+                                setActiveView('location_view');
+                              }}
                             />
                           ))}
 
@@ -3374,6 +4046,38 @@ export default function App() {
                     )}
                   </AnimatePresence>
 
+                  {/* 5-Second Undo Toast Popup at Bottom of Chat */}
+                  <AnimatePresence>
+                    {undoHiddenToast && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 12, scale: 0.97 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 12, scale: 0.97 }}
+                        transition={{ duration: 0.18 }}
+                        role="status"
+                        className="relative z-30 w-full max-w-4xl mx-auto px-4 sm:px-6 pb-2"
+                      >
+                        <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl border border-purple-500/45 bg-[#21133C]/95 dark:bg-[#160B29]/95 text-white shadow-xl backdrop-blur-md">
+                          <div className="flex items-center gap-2.5 min-w-0 text-xs sm:text-sm font-medium">
+                            <Trash2 className="w-4 h-4 text-purple-300 shrink-0" />
+                            <span className="truncate">{undoHiddenToast.label}</span>
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-purple-500/30 text-purple-100 tabular-nums shrink-0">
+                              {undoHiddenToast.secondsLeft}s
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleUndoHiddenDelete}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-purple-500 hover:bg-purple-400 text-white transition-colors shrink-0 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Undo</span>
+                          </button>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
                   {/* Chatting Box */}
                   <Composer
                     input={input}
@@ -3383,6 +4087,22 @@ export default function App() {
                     onRemoveAttachment={(id) =>
                       setAttachments((prev) => prev.filter((a) => a.id !== id))
                     }
+                    attachedLocation={attachedLocation}
+                    onRemoveAttachedLocation={() => setAttachedLocation(null)}
+                    onOpenLocationPage={() => {
+                      setBotMode(false);
+                      setActiveView('location');
+                    }}
+                    onOpenPaymentPage={() => {
+                      setBotMode(false);
+                      setActiveView('payment');
+                    }}
+                    memberNames={memberNames}
+                    memberStatusByName={Object.fromEntries(
+                      members
+                        .filter((m) => m.id !== memberProfile.id && m.availabilityStatus)
+                        .map((m) => [m.fullName.trim().toLowerCase(), m.availabilityStatus!])
+                    )}
                     replyingTo={replyingTo}
                     onCancelReply={() => setReplyingTo(null)}
                     isModerating={isModerating}
@@ -3400,14 +4120,15 @@ export default function App() {
                     muteReason={memberProfile.muteReason ?? null}
                     onCallClick={handleStartOrOpenCall}
                     onSend={sendMessage}
-                    onSendPayment={handleSendPayment}
-                    onSendLocation={handleSendLocation}
                     onPreviewDocument={(att) => setPreviewAttachment(att)}
                     onPreviewMedia={(att) => setPreviewMedia(att)}
                     canUseBot={canUseBot}
                     botMode={canUseBot && botMode}
                     onToggleBotMode={() =>
                       setBotMode((prev) => {
+                        if (attachments.length > 0 || attachedLocation) {
+                          return false;
+                        }
                         const next = !prev;
                         if (next && isRecordingVoice) {
                           cancelVoiceRecording();
@@ -3452,6 +4173,11 @@ export default function App() {
               );
               setEditingProfile(false);
             }}
+            onOpenPaymentSetup={() => {
+              setEditingProfile(false);
+              setPaymentSetupReturnView('chat');
+              setActiveView('payment_setup');
+            }}
             onCancel={() => setEditingProfile(false)}
           />
         )}
@@ -3473,6 +4199,172 @@ export default function App() {
           onClose={() => setSelectedMemberForAction(null)}
           onAction={handleMemberAction}
         />
+
+        {/* Delete Choice Modal: Delete for Me vs Delete for Everyone */}
+        <AnimatePresence>
+          {deleteChoiceModal && (
+            <div
+              onClick={() => setDeleteChoiceModal(null)}
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140B27]/70 backdrop-blur-xs"
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 8 }}
+                transition={{ duration: 0.16 }}
+                onClick={(e) => e.stopPropagation()}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Delete message options"
+                className="w-full max-w-sm rounded-2xl border border-purple-400/40 dark:border-purple-300/25 bg-[#F4EEFD] dark:bg-[#271847] p-5 shadow-2xl space-y-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-red-500/15 text-red-600 dark:text-red-300 flex items-center justify-center shrink-0">
+                      <Trash2 className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-[#130728] dark:text-white">
+                        {deleteChoiceModal.messageIds.length === 1
+                          ? 'Delete Message?'
+                          : `Delete ${deleteChoiceModal.messageIds.length} Messages?`}
+                      </h3>
+                      <p className="text-xs text-[#442874] dark:text-purple-200/80">
+                        Choose how you want to remove this content.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteChoiceModal(null)}
+                    aria-label="Cancel delete"
+                    className="p-1.5 rounded-lg text-purple-700 dark:text-purple-200 hover:bg-purple-400/20 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={handleConfirmDeleteForMe}
+                    className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-purple-400/35 dark:border-purple-300/20 bg-white/80 dark:bg-[#312056] hover:border-purple-500 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <User className="w-4 h-4 text-purple-700 dark:text-purple-300 shrink-0" />
+                      <div>
+                        <div className="text-xs font-bold text-[#130728] dark:text-white">
+                          Delete for Me
+                        </div>
+                        <div className="text-[11px] text-[#442874] dark:text-purple-200/75">
+                          Removes only from your account (5s Undo available)
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+
+                  {deleteChoiceModal.canDeleteForEveryone && (
+                    <button
+                      type="button"
+                      onClick={handleConfirmDeleteForEveryone}
+                      className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-red-500/40 bg-red-500/12 hover:bg-red-500/20 text-left transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Users className="w-4 h-4 text-red-600 dark:text-red-300 shrink-0" />
+                        <div>
+                          <div className="text-xs font-bold text-red-700 dark:text-red-200">
+                            Delete for Everyone
+                          </div>
+                          <div className="text-[11px] text-red-700/80 dark:text-red-200/75">
+                            Permanently deletes for all community members
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setDeleteChoiceModal(null)}
+                    className="w-full py-2 rounded-xl text-xs font-semibold text-purple-800 dark:text-purple-200 hover:bg-purple-400/15 transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+
+        {/* 5-Minute Video Duration Limit Confirmation Popup */}
+        <AnimatePresence>
+          {oversizedVideoModal && (
+            <div
+              onClick={() => setOversizedVideoModal(null)}
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140B27]/70 backdrop-blur-xs"
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 8 }}
+                transition={{ duration: 0.16 }}
+                onClick={(e) => e.stopPropagation()}
+                role="alertdialog"
+                aria-modal="true"
+                aria-label="Video duration exceeds 5 minute limit"
+                className="w-full max-w-md rounded-2xl border border-amber-500/45 bg-[#F4EEFD] dark:bg-[#271847] p-5 shadow-2xl space-y-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                      <Film className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-[#130728] dark:text-white flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0" />
+                        <span>Video Exceeds 5-Minute Limit</span>
+                      </h3>
+                      <p className="text-xs text-[#442874] dark:text-purple-200/80 truncate mt-0.5">
+                        {oversizedVideoModal.fileName} (
+                        {Math.floor(oversizedVideoModal.durationSec / 60)}m{' '}
+                        {oversizedVideoModal.durationSec % 60}s)
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOversizedVideoModal(null)}
+                    aria-label="Close notice"
+                    className="p-1.5 rounded-lg text-purple-700 dark:text-purple-200 hover:bg-purple-400/20 cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="p-3.5 rounded-xl border border-purple-400/30 dark:border-purple-300/20 bg-white/75 dark:bg-[#312056]/80 text-xs text-[#210F3F] dark:text-purple-100 leading-relaxed space-y-1.5">
+                  <p>
+                    Community chat supports direct video uploads up to{' '}
+                    <strong>5 minutes (5:00)</strong> only. Videos longer than 5 minutes are not supported as direct file attachments.
+                  </p>
+                  <p className="text-[#442874] dark:text-purple-200/85">
+                    Please share a <strong>video link</strong> (YouTube, Google Drive, etc.) directly in chat instead.
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOversizedVideoModal(null)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-purple-700 hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 text-white transition-colors cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>OK, I&apos;ll Share a Link</span>
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

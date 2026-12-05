@@ -25,11 +25,14 @@ import type {
   BotChartData,
   CallLogMetadata,
   ChatMessage,
+  HiddenMessagesState,
   LiveLinkMetadata,
   LocationMetadata,
+  MemberPaymentProfile,
   MemberProfile,
   NameChangeRequest,
   NotificationType,
+  PaymentAppPreference,
   PaymentMetadata,
   ReplyReference,
   UnbanRequest,
@@ -162,6 +165,10 @@ function mapMemberDoc(raw: Record<string, unknown>, email?: string): MemberProfi
     muteLabel: expiredMute ? undefined : (String(raw.muteLabel || '') || undefined),
     muteReason: expiredMute ? undefined : (String(raw.muteReason || '') || undefined),
     mutedBySystem: expiredMute ? undefined : Boolean(raw.mutedBySystem),
+    paymentConfigured: Boolean(raw.paymentConfigured),
+    paymentVerified: Boolean(raw.paymentVerified),
+    paymentIntegrityHash:
+      typeof raw.paymentIntegrityHash === 'string' ? raw.paymentIntegrityHash : '',
   };
 }
 
@@ -796,6 +803,16 @@ export async function resolveNameChangeRequest(params: {
 }): Promise<void> {
   const { request, decision } = params;
   const accepted = decision === 'accept';
+  const memberRef = doc(db, 'members', request.memberId);
+
+  let memberExists = false;
+  try {
+    const memberSnap = await getDoc(memberRef);
+    memberExists = memberSnap.exists();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `members/${request.memberId}`);
+  }
+
   const batch = writeBatch(db);
 
   batch.update(doc(db, 'nameRequests', request.id), {
@@ -804,25 +821,27 @@ export async function resolveNameChangeRequest(params: {
     updatedAt: serverTimestamp(),
   });
 
-  batch.update(doc(db, 'members', request.memberId), {
-    nameChangePending: false,
-    nameChangeApproved: accepted,
-    updatedAt: serverTimestamp(),
-  });
+  if (memberExists) {
+    batch.update(memberRef, {
+      nameChangePending: false,
+      nameChangeApproved: accepted,
+      updatedAt: serverTimestamp(),
+    });
 
-  const notifId = makeId();
-  batch.set(doc(db, 'members', request.memberId, 'notifications', notifId), {
-    id: notifId,
-    memberId: request.memberId,
-    type: accepted ? 'name_approved' : 'name_rejected',
-    title: accepted ? 'Name Change Accepted' : 'Name Change Rejected',
-    message: accepted
-      ? 'Your request to edit your name was accepted. Click here to update your name once.'
-      : 'Your request to change your name was rejected by the Community Founder.',
-    read: false,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+    const notifId = makeId();
+    batch.set(doc(db, 'members', request.memberId, 'notifications', notifId), {
+      id: notifId,
+      memberId: request.memberId,
+      type: accepted ? 'name_approved' : 'name_rejected',
+      title: accepted ? 'Name Change Accepted' : 'Name Change Rejected',
+      message: accepted
+        ? 'Your request to edit your name was accepted. Click here to update your name once.'
+        : 'Your request to change your name was rejected by the Community Founder.',
+      read: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
 
   try {
     await batch.commit();
@@ -861,6 +880,367 @@ export async function pushNotification(params: {
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+const VALID_PAYMENT_APPS: ReadonlyArray<PaymentAppPreference> = [
+  'any',
+  'gpay',
+  'phonepe',
+  'paytm',
+  'bhim',
+  'amazonpay',
+  'cred',
+  'whatsapp',
+  'supermoney',
+  'navi',
+  'other',
+];
+
+function normalizePaymentCompareText(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export async function computePaymentIntegrityHash(params: {
+  uid: string;
+  accountHolderName: string;
+  upiId: string;
+  bankName: string;
+}): Promise<string> {
+  const canonical = [
+    params.uid.trim(),
+    normalizePaymentCompareText(params.accountHolderName),
+    normalizePaymentCompareText(params.upiId),
+    normalizePaymentCompareText(params.bankName),
+  ].join('|');
+  return sha256Hex(canonical);
+}
+
+export async function fetchOwnPaymentMethod(
+  uid: string
+): Promise<MemberPaymentProfile | null> {
+  const path = `members/${uid}/private/payment`;
+  try {
+    const snap = await getDoc(doc(db, 'members', uid, 'private', 'payment'));
+    if (!snap.exists()) return null;
+    const raw = snap.data() as Record<string, unknown>;
+    const rawApp = String(raw.preferredApp || 'any') as PaymentAppPreference;
+    return {
+      uid: String(raw.uid || uid),
+      accountHolderName: String(raw.accountHolderName || ''),
+      upiId: String(raw.upiId || ''),
+      bankName: String(raw.bankName || ''),
+      accountLast4: String(raw.accountLast4 || ''),
+      ifscCode: String(raw.ifscCode || ''),
+      preferredApp: VALID_PAYMENT_APPS.includes(rawApp) ? rawApp : 'any',
+      otherUpiApp: typeof raw.otherUpiApp === 'string' ? raw.otherUpiApp : '',
+      updatedAt: toMillis(raw.updatedAt),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function saveOwnPaymentMethod(params: {
+  uid: string;
+  accountHolderName: string;
+  upiId: string;
+  bankName: string;
+  accountLast4?: string;
+  ifscCode?: string;
+  preferredApp: PaymentAppPreference;
+  otherUpiApp?: string;
+}): Promise<MemberPaymentProfile & { paymentIntegrityHash: string }> {
+  const accountHolderName = params.accountHolderName.trim().slice(0, 80);
+  const upiId = params.upiId.trim().toLowerCase().slice(0, 100);
+  const bankName = params.bankName.trim().slice(0, 80);
+  const accountLast4 = (params.accountLast4 || '').trim().slice(0, 4);
+  const ifscCode = (params.ifscCode || '').trim().toUpperCase().slice(0, 11);
+  const preferredApp: PaymentAppPreference = VALID_PAYMENT_APPS.includes(
+    params.preferredApp
+  )
+    ? params.preferredApp
+    : 'any';
+  const otherUpiApp =
+    preferredApp === 'other'
+      ? (params.otherUpiApp || '').trim().slice(0, 50)
+      : '';
+
+  if (accountHolderName.length < 2) {
+    throw new Error('Please enter the account holder name (at least 2 characters).');
+  }
+  if (!/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/.test(upiId) || upiId.length < 5) {
+    throw new Error('Please enter a valid UPI ID (e.g. yourname@okicici or 98xxxx@ybl).');
+  }
+  if (bankName.length < 2) {
+    throw new Error('Please enter your bank name (e.g. HDFC Bank, SBI, ICICI).');
+  }
+  if (accountLast4 && !/^[0-9]{4}$/.test(accountLast4)) {
+    throw new Error('Account last 4 digits must be exactly 4 numbers (or leave blank).');
+  }
+  if (ifscCode && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode)) {
+    throw new Error('IFSC code must be 11 characters like HDFC0001234 (or leave blank).');
+  }
+  if (preferredApp === 'other' && otherUpiApp.length < 2) {
+    throw new Error('Please enter the name of your Other UPI app (at least 2 characters).');
+  }
+
+  const paymentIntegrityHash = await computePaymentIntegrityHash({
+    uid: params.uid,
+    accountHolderName,
+    upiId,
+    bankName,
+  });
+
+  const payRef = doc(db, 'members', params.uid, 'private', 'payment');
+  const memberRef = doc(db, 'members', params.uid);
+  const path = `members/${params.uid}/private/payment`;
+
+  let exists = false;
+  try {
+    const existing = await getDoc(payRef);
+    exists = existing.exists();
+  } catch {
+    exists = false;
+  }
+
+  const batch = writeBatch(db);
+  if (exists) {
+    batch.update(payRef, {
+      accountHolderName,
+      upiId,
+      bankName,
+      accountLast4,
+      ifscCode,
+      preferredApp,
+      otherUpiApp,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(payRef, {
+      uid: params.uid,
+      accountHolderName,
+      upiId,
+      bankName,
+      accountLast4,
+      ifscCode,
+      preferredApp,
+      otherUpiApp,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  batch.update(memberRef, {
+    paymentConfigured: true,
+    paymentVerified: true,
+    paymentIntegrityHash,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+
+  return {
+    uid: params.uid,
+    accountHolderName,
+    upiId,
+    bankName,
+    accountLast4,
+    ifscCode,
+    preferredApp,
+    otherUpiApp,
+    updatedAt: Date.now(),
+    paymentIntegrityHash,
+  };
+}
+
+export async function clearOwnPaymentMethod(uid: string): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'members', uid, 'private', 'payment'));
+  batch.update(doc(db, 'members', uid), {
+    paymentConfigured: false,
+    paymentVerified: false,
+    paymentIntegrityHash: '',
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `members/${uid}/private/payment`);
+  }
+}
+
+export async function verifyStrictPaymentDetailsAndReceivers(params: {
+  senderId: string;
+  confirmHolderName: string;
+  confirmUpiId: string;
+  confirmBankName: string;
+  recipients: MemberProfile[];
+}): Promise<void> {
+  // 1. Re-fetch sender's private payment vault + public member flags directly from Firestore
+  let senderPaySnap;
+  let senderMemberSnap;
+  try {
+    [senderPaySnap, senderMemberSnap] = await Promise.all([
+      getDoc(doc(db, 'members', params.senderId, 'private', 'payment')),
+      getDoc(doc(db, 'members', params.senderId)),
+    ]);
+  } catch {
+    throw new Error('Payment Failed: Details Mismatch');
+  }
+
+  if (!senderPaySnap.exists() || !senderMemberSnap.exists()) {
+    throw new Error('Payment Failed: Details Mismatch');
+  }
+
+  const dbPay = senderPaySnap.data() as Record<string, unknown>;
+  const dbMember = senderMemberSnap.data() as Record<string, unknown>;
+
+  const dbHolder = String(dbPay.accountHolderName || '');
+  const dbUpi = String(dbPay.upiId || '');
+  const dbBank = String(dbPay.bankName || '');
+
+  if (!dbMember.paymentConfigured || !dbHolder || !dbUpi || !dbBank) {
+    throw new Error('Payment Failed: Details Mismatch');
+  }
+
+  // If the user has an integrity hash recorded on their profile, enforce exact match against vault
+  const expectedHash = await computePaymentIntegrityHash({
+    uid: params.senderId,
+    accountHolderName: dbHolder,
+    upiId: dbUpi,
+    bankName: dbBank,
+  });
+  const storedHash =
+    typeof dbMember.paymentIntegrityHash === 'string'
+      ? dbMember.paymentIntegrityHash
+      : '';
+  if (storedHash && storedHash !== expectedHash) {
+    throw new Error('Payment Failed: Details Mismatch');
+  }
+
+  // 2. Enforce strict server-side payment gateway check comparing submitted details vs DB vault
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.uid !== params.senderId) {
+    throw new Error('Payment Failed: Details Mismatch');
+  }
+  const idToken = await currentUser.getIdToken();
+  const gatewayRes = await fetch('/api/verify-payment-gateway', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      submittedHolderName: params.confirmHolderName,
+      submittedUpiId: params.confirmUpiId,
+      submittedBankName: params.confirmBankName,
+      dbHolderName: dbHolder,
+      dbUpiId: dbUpi,
+      dbBankName: dbBank,
+    }),
+  });
+
+  if (!gatewayRes.ok) {
+    throw new Error('Payment Failed: Details Mismatch');
+  }
+
+  // 3. Verify every receiver account's live validity in Firebase before proceeding
+  const validTargets = params.recipients.filter(
+    (r) => r.id && r.id !== params.senderId
+  );
+  if (validTargets.length === 0) {
+    throw new Error('Payment Failed: Details Mismatch');
+  }
+
+  const receiverSnaps = await Promise.all(
+    validTargets.slice(0, 200).map((r) => getDoc(doc(db, 'members', r.id)))
+  );
+
+  for (const snap of receiverSnaps) {
+    if (!snap.exists()) {
+      throw new Error('Payment Failed: Details Mismatch');
+    }
+    const rData = snap.data() as Record<string, unknown>;
+    if (rData.paymentConfigured !== true) {
+      throw new Error('Payment Failed: Details Mismatch');
+    }
+    // Note: require paymentVerified/hash when present or require paymentConfigured + non-tampered profile
+    if (
+      typeof rData.paymentIntegrityHash === 'string' &&
+      rData.paymentIntegrityHash.length > 0 &&
+      !/^[a-f0-9]{64}$/.test(rData.paymentIntegrityHash)
+    ) {
+      throw new Error('Payment Failed: Details Mismatch');
+    }
+    if (rData.paymentVerified === false) {
+      throw new Error('Payment Failed: Details Mismatch');
+    }
+  }
+}
+
+export async function recordCommunityPayment(params: {
+  sender: MemberProfile;
+  payment: PaymentMetadata;
+  recipients: MemberProfile[];
+}): Promise<void> {
+  const { sender, payment, recipients } = params;
+  const paymentId = makeId();
+  const isAllMembers = Boolean(payment.isAllMembers);
+  const validRecipients = recipients.filter((r) => r.id && r.id !== sender.id);
+  const recipientCount = isAllMembers
+    ? Math.max(1, payment.recipientCount || validRecipients.length || 1)
+    : 1;
+  const amount = Math.round(Number(payment.amount) * 100) / 100;
+  const amountPerMember =
+    Math.round(Number(payment.amountPerMember || amount / recipientCount) * 100) / 100;
+  const cleanNote = (payment.note || '').trim().slice(0, 140);
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'payments', paymentId), {
+    id: paymentId,
+    senderId: sender.id,
+    senderName: sender.fullName.slice(0, 60),
+    recipientId: isAllMembers ? '__all_members__' : payment.recipientId || '__member__',
+    recipientName: isAllMembers
+      ? 'All Members'
+      : (payment.recipientName || 'Member').slice(0, 80),
+    amount,
+    currency: 'INR',
+    note: cleanNote,
+    isAllMembers,
+    recipientCount,
+    amountPerMember,
+    status: 'completed',
+    createdAt: serverTimestamp(),
+  });
+
+  // Notify each recipient (leave room below Firestore 500-op batch ceiling)
+  for (const recipient of validRecipients.slice(0, 200)) {
+    const notifId = makeId();
+    const formattedPerMember = amountPerMember.toLocaleString('en-IN');
+    batch.set(doc(db, 'members', recipient.id, 'notifications', notifId), {
+      id: notifId,
+      memberId: recipient.id,
+      type: 'payment_received',
+      title: isAllMembers ? 'Community Split Received' : 'Payment Received',
+      message: isAllMembers
+        ? `@${sender.fullName} sent you ₹${formattedPerMember} (All Members community payment)${cleanNote ? ` — "${cleanNote}"` : '.'}`
+        : `@${sender.fullName} sent you ₹${formattedPerMember} via BeepBoop Pay${cleanNote ? ` — "${cleanNote}"` : '.'}`,
+      read: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `payments/${paymentId}`);
   }
 }
 
@@ -1832,4 +2212,116 @@ export function subscribeFounderUnbanRequests(
       handleFirestoreError(err, OperationType.LIST, path);
     }
   );
+}
+
+const HIDDEN_STORAGE_PREFIX = 'beepboop_hidden_msgs_v1_';
+
+function readLocalHiddenState(uid: string): HiddenMessagesState {
+  try {
+    const raw = localStorage.getItem(`${HIDDEN_STORAGE_PREFIX}${uid}`);
+    if (!raw) return { hiddenIds: [], hiddenBeforeMs: 0 };
+    const parsed = JSON.parse(raw) as Partial<HiddenMessagesState>;
+    const hiddenIds = Array.isArray(parsed.hiddenIds)
+      ? parsed.hiddenIds
+          .filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 128)
+          .slice(-550)
+      : [];
+    const hiddenBeforeMs =
+      typeof parsed.hiddenBeforeMs === 'number' && Number.isFinite(parsed.hiddenBeforeMs)
+        ? Math.max(0, Math.round(parsed.hiddenBeforeMs))
+        : 0;
+    return { hiddenIds, hiddenBeforeMs };
+  } catch {
+    return { hiddenIds: [], hiddenBeforeMs: 0 };
+  }
+}
+
+function writeLocalHiddenState(uid: string, state: HiddenMessagesState): void {
+  try {
+    localStorage.setItem(`${HIDDEN_STORAGE_PREFIX}${uid}`, JSON.stringify(state));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function subscribeHiddenMessagesState(
+  uid: string,
+  onState: (state: HiddenMessagesState) => void
+): () => void {
+  const localInitial = readLocalHiddenState(uid);
+  onState(localInitial);
+
+  const path = `members/${uid}/private/hidden`;
+  return onSnapshot(
+    doc(db, 'members', uid, 'private', 'hidden'),
+    (snap) => {
+      if (!snap.exists()) {
+        onState(readLocalHiddenState(uid));
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      const hiddenIds = Array.isArray(data.hiddenIds)
+        ? data.hiddenIds
+            .filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 128)
+            .slice(-550)
+        : [];
+      const hiddenBeforeMs =
+        typeof data.hiddenBeforeMs === 'number' && Number.isFinite(data.hiddenBeforeMs)
+          ? Math.max(0, Math.round(data.hiddenBeforeMs))
+          : 0;
+      const next: HiddenMessagesState = { hiddenIds, hiddenBeforeMs };
+      writeLocalHiddenState(uid, next);
+      onState(next);
+    },
+    (err) => {
+      if (!auth.currentUser) return;
+      handleFirestoreError(err, OperationType.GET, path);
+    }
+  );
+}
+
+export async function saveHiddenMessagesState(
+  uid: string,
+  nextState: HiddenMessagesState
+): Promise<void> {
+  const cleanIds = Array.from(
+    new Set(
+      nextState.hiddenIds.filter(
+        (id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 128
+      )
+    )
+  ).slice(-550);
+  const cleanBefore = Math.max(0, Math.round(nextState.hiddenBeforeMs || 0));
+  writeLocalHiddenState(uid, { hiddenIds: cleanIds, hiddenBeforeMs: cleanBefore });
+
+  const docRef = doc(db, 'members', uid, 'private', 'hidden');
+  const path = `members/${uid}/private/hidden`;
+
+  let exists = false;
+  try {
+    const snap = await getDoc(docRef);
+    exists = snap.exists();
+  } catch {
+    exists = false;
+  }
+
+  try {
+    if (exists) {
+      await updateDoc(docRef, {
+        hiddenIds: cleanIds,
+        hiddenBeforeMs: cleanBefore,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        uid,
+        hiddenIds: cleanIds,
+        hiddenBeforeMs: cleanBefore,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
 }

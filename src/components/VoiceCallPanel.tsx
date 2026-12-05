@@ -814,34 +814,68 @@ export const VoiceCallPage: React.FC<VoiceCallPageProps> = ({
                   Online in community · Tap to ring
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  {onlineInvitees.slice(0, 6).map((member) => (
-                    <button
-                      key={member.id}
-                      type="button"
-                      onClick={() => handlePing(member.id)}
-                      className="min-h-[38px] inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/8 hover:bg-white/14 border border-purple-300/15 text-xs text-purple-100 transition-colors cursor-pointer"
-                    >
-                      <span className="w-6 h-6 rounded-full overflow-hidden bg-purple-600 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
-                        {(member.avatarUrl || avatarByMemberId[member.id]) ? (
-                          <img
-                            src={member.avatarUrl || avatarByMemberId[member.id]}
-                            alt={member.fullName}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                          />
+                  {onlineInvitees.slice(0, 6).map((member) => {
+                    const isDnd = member.availabilityStatus === 'dnd';
+                    const isFocusing = member.availabilityStatus === 'focusing';
+                    return (
+                      <button
+                        key={member.id}
+                        type="button"
+                        disabled={isDnd}
+                        onClick={() => {
+                          if (!isDnd) handlePing(member.id);
+                        }}
+                        title={
+                          isDnd
+                            ? `${member.fullName} is on Do Not Disturb`
+                            : isFocusing
+                              ? `${member.fullName} is Focusing (silent ring)`
+                              : `Ring ${member.fullName}`
+                        }
+                        className={`min-h-[38px] inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs transition-colors ${
+                          isDnd
+                            ? 'bg-white/5 border-rose-400/20 text-purple-200/55 cursor-not-allowed'
+                            : 'bg-white/8 hover:bg-white/14 border-purple-300/15 text-purple-100 cursor-pointer'
+                        }`}
+                      >
+                        <span className="w-6 h-6 rounded-full overflow-hidden bg-purple-600 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
+                          {(member.avatarUrl || avatarByMemberId[member.id]) ? (
+                            <img
+                              src={member.avatarUrl || avatarByMemberId[member.id]}
+                              alt={member.fullName}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            getFirstLetter(member.fullName)
+                          )}
+                        </span>
+                        <span className="truncate max-w-[120px]">
+                          {member.fullName}
+                        </span>
+                        {isDnd ? (
+                          <span className="text-[11px] font-semibold text-rose-300">
+                            DND
+                          </span>
                         ) : (
-                          getFirstLetter(member.fullName)
+                          <>
+                            <BellRing className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                            <span
+                              className={`text-[11px] font-semibold ${
+                                isFocusing ? 'text-amber-300' : 'text-emerald-300'
+                              }`}
+                            >
+                              {rungIds[member.id]
+                                ? 'Rung'
+                                : isFocusing
+                                  ? 'Focusing'
+                                  : 'Ring'}
+                            </span>
+                          </>
                         )}
-                      </span>
-                      <span className="truncate max-w-[120px]">
-                        {member.fullName}
-                      </span>
-                      <BellRing className="w-3.5 h-3.5 text-purple-300 shrink-0" />
-                      <span className="text-[11px] font-semibold text-emerald-300">
-                        {rungIds[member.id] ? 'Rung' : 'Ring'}
-                      </span>
-                    </button>
-                  ))}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}

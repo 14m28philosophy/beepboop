@@ -214,6 +214,20 @@
           "type": "boolean",
           "description": "True if muted automatically by audio/text moderation."
         },
+        "paymentConfigured": {
+          "type": "boolean",
+          "description": "Non-PII flag indicating whether the member configured a real-time payment method."
+        },
+        "paymentVerified": {
+          "type": "boolean",
+          "description": "Non-PII flag indicating whether the member's saved payment method passed strict verification."
+        },
+        "paymentIntegrityHash": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "description": "SHA-256 non-PII digest confirming consistency between the member's verified payment record and public profile."
+        },
         "joinedAt": {
           "type": "string",
           "format": "date-time",
@@ -274,6 +288,180 @@
       },
       "required": ["uid", "email", "createdAt", "updatedAt"]
     },
+    "MemberPrivatePayment": {
+      "title": "MemberPrivatePayment",
+      "description": "Strictly owner-only PII/financial document storing UPI and bank details for real-time peer-to-peer payments.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountHolderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "upiId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 100
+        },
+        "bankName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "accountLast4": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 4
+        },
+        "ifscCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 11
+        },
+        "preferredApp": {
+          "type": "string",
+          "enum": ["any", "gpay", "phonepe", "paytm", "bhim", "amazonpay", "cred", "whatsapp", "supermoney", "navi", "other"]
+        },
+        "otherUpiApp": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 50
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "accountHolderName",
+        "upiId",
+        "bankName",
+        "accountLast4",
+        "ifscCode",
+        "preferredApp",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemberPrivateHidden": {
+      "title": "MemberPrivateHidden",
+      "description": "Owner-only document storing per-user hidden message IDs and clear-chat watermark timestamp for Delete for Me / All Delete.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hiddenIds": {
+          "type": "array",
+          "description": "Up to 600 message IDs deleted only for this member."
+        },
+        "hiddenBeforeMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds threshold before which messages are hidden only for this member."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "hiddenIds", "hiddenBeforeMs", "createdAt", "updatedAt"]
+    },
+    "CommunityPaymentDoc": {
+      "title": "CommunityPaymentDoc",
+      "description": "Immutable peer-to-peer or All-Members community payment ledger record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "recipientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "amount": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["INR"]
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 140
+        },
+        "isAllMembers": {
+          "type": "boolean"
+        },
+        "recipientCount": {
+          "type": "integer"
+        },
+        "amountPerMember": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "senderId",
+        "senderName",
+        "recipientId",
+        "recipientName",
+        "amount",
+        "currency",
+        "note",
+        "isAllMembers",
+        "recipientCount",
+        "amountPerMember",
+        "status",
+        "createdAt"
+      ]
+    },
     "AppNotificationDoc": {
       "title": "AppNotificationDoc",
       "description": "Per-member notification item for calls, moderation alerts, and name-request outcomes.",
@@ -293,7 +481,7 @@
         },
         "type": {
           "type": "string",
-          "enum": ["call", "abuse_warning", "name_approved", "name_rejected", "account_update"]
+          "enum": ["call", "abuse_warning", "name_approved", "name_rejected", "account_update", "payment_received"]
         },
         "title": {
           "type": "string",
@@ -377,6 +565,18 @@
         "chart": {
           "type": "object",
           "description": "Optional MrBot chart data."
+        },
+        "payment": {
+          "type": "object",
+          "description": "Optional community payment metadata."
+        },
+        "location": {
+          "type": "object",
+          "description": "Optional Google Maps location metadata."
+        },
+        "liveLink": {
+          "type": "object",
+          "description": "Optional live link metadata."
         },
         "reactions": {
           "type": "object",
@@ -610,7 +810,7 @@
     },
     "/members/{memberId}/private/{docId}": {
       "schema": { "$ref": "#/entities/MemberPrivateInfo" },
-      "description": "PII-isolated private account info (email)."
+      "description": "PII-isolated private account info (email at docId='info', UPI/banking details strictly owner-only at docId='payment', per-user hidden messages at docId='hidden')."
     },
     "/members/{memberId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotificationDoc" },
@@ -619,6 +819,10 @@
     "/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessageDoc" },
       "description": "Real-time community chat messages."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/CommunityPaymentDoc" },
+      "description": "Immutable community payment records."
     },
     "/nameRequests/{requestId}": {
       "schema": { "$ref": "#/entities/NameChangeRequestDoc" },

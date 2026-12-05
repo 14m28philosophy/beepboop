@@ -17,6 +17,12 @@ export interface Attachment {
   textContent?: string;
   durationSec?: number;
   kind: 'image' | 'video' | 'audio' | 'text';
+  attachmentSource?: 'voice' | 'file';
+}
+
+export interface HiddenMessagesState {
+  hiddenIds: string[];
+  hiddenBeforeMs: number;
 }
 
 export interface ReplyReference {
@@ -85,6 +91,38 @@ export interface PaymentMetadata {
   amount: number;
   currency: string;
   note?: string;
+  recipientId?: string;
+  recipientName?: string;
+  recipientAvatarColor?: AvatarColorId;
+  recipientRoleTitle?: string;
+  isAllMembers?: boolean;
+  recipientCount?: number;
+  amountPerMember?: number;
+}
+
+export type PaymentAppPreference =
+  | 'any'
+  | 'gpay'
+  | 'phonepe'
+  | 'paytm'
+  | 'bhim'
+  | 'amazonpay'
+  | 'cred'
+  | 'whatsapp'
+  | 'supermoney'
+  | 'navi'
+  | 'other';
+
+export interface MemberPaymentProfile {
+  uid: string;
+  accountHolderName: string;
+  upiId: string;
+  bankName: string;
+  accountLast4?: string;
+  ifscCode?: string;
+  preferredApp: PaymentAppPreference;
+  otherUpiApp?: string;
+  updatedAt: number;
 }
 
 export interface LocationMetadata {
@@ -143,6 +181,9 @@ export interface MemberProfile {
   muteLabel?: string;
   muteReason?: string;
   mutedBySystem?: boolean;
+  paymentConfigured?: boolean;
+  paymentVerified?: boolean;
+  paymentIntegrityHash?: string;
 }
 
 export interface NameChangeRequest {
@@ -180,7 +221,8 @@ export type NotificationType =
   | 'abuse_warning'
   | 'name_approved'
   | 'name_rejected'
-  | 'account_update';
+  | 'account_update'
+  | 'payment_received';
 
 export interface AppNotification {
   id: string;

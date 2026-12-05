@@ -64,3 +64,41 @@ export function playIncomingRingPulse(): void {
   playSoftTone(587.33, 0, 0.22, 0.045); // D5
   playSoftTone(783.99, 0.16, 0.3, 0.045); // G5
 }
+
+export function unlockCueAudio(): void {
+  const ctx = getCueAudioContext();
+  if (!ctx) return;
+  try {
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.00001, ctx.currentTime);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.02);
+  } catch {
+    // Ignore autoplay unlock errors
+  }
+}
+
+// Plays a clean 3.0-second celebratory chime sequence upon verified Firebase payment save
+export function playPaymentSavedSuccessSound(): void {
+  // Phase 1 (0.0s - 0.9s): crisp upward arpeggio C5 -> E5 -> G5 -> C6
+  playSoftTone(523.25, 0.0, 0.28, 0.055);
+  playSoftTone(659.25, 0.14, 0.28, 0.055);
+  playSoftTone(783.99, 0.28, 0.32, 0.06);
+  playSoftTone(1046.5, 0.44, 0.45, 0.065);
+
+  // Phase 2 (1.05s - 1.95s): warm confirmation shimmer E5 -> G5 -> B5
+  playSoftTone(659.25, 1.05, 0.36, 0.045);
+  playSoftTone(783.99, 1.2, 0.4, 0.05);
+  playSoftTone(987.77, 1.38, 0.55, 0.045);
+
+  // Phase 3 (2.05s - 3.0s): final resolved tonic chord C6 + G5 sustain
+  playSoftTone(783.99, 2.05, 0.92, 0.042);
+  playSoftTone(1046.5, 2.08, 0.92, 0.055);
+}
+

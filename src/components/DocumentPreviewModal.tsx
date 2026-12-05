@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   FileCode2,
   FileText,
   Search,
@@ -43,6 +44,25 @@ function parseCsvRows(text: string): string[][] {
     });
 }
 
+function dataUrlToBlob(dataUrl: string, fallbackMime = 'application/pdf'): Blob | null {
+  try {
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx < 0) return null;
+    const meta = dataUrl.slice(0, commaIdx);
+    const b64 = dataUrl.slice(commaIdx + 1);
+    const mimeMatch = meta.match(/^data:([^;]+);base64/i);
+    const mime = mimeMatch ? mimeMatch[1] : fallbackMime;
+    const binaryStr = atob(b64);
+    const bytes = new Uint8Array(binaryStr.length);
+    for (let i = 0; i < binaryStr.length; i++) {
+      bytes[i] = binaryStr.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
 export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
   attachment,
   onClose,
@@ -50,6 +70,12 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
   const [viewMode, setViewMode] = useState<'formatted' | 'raw'>('formatted');
   const [findQuery, setFindQuery] = useState('');
   const [copied, setCopied] = useState(false);
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+
+  const isPdf = Boolean(
+    attachment &&
+      (attachment.mimeType === 'application/pdf' || /\.pdf$/i.test(attachment.name))
+  );
 
   useEffect(() => {
     setFindQuery('');
@@ -65,7 +91,24 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
         setViewMode('raw');
       }
     }
-  }, [attachment?.id]);
+  }, [attachment]);
+
+  useEffect(() => {
+    if (!attachment || !isPdf || !attachment.dataUrl) {
+      setPdfBlobUrl(null);
+      return;
+    }
+    const blob = dataUrlToBlob(attachment.dataUrl, 'application/pdf');
+    if (!blob) {
+      setPdfBlobUrl(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(blob);
+    setPdfBlobUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [attachment, isPdf]);
 
   useEffect(() => {
     if (!attachment) return;
@@ -131,12 +174,23 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
 
   const handleDownload = () => {
     if (!attachment) return;
-    const blob = new Blob([rawText], { type: 'text/plain;charset=utf-8' });
+    if (attachment.dataUrl) {
+      const a = document.createElement('a');
+      a.href = pdfBlobUrl || attachment.dataUrl;
+      a.download = attachment.name || (isPdf ? 'document.pdf' : 'document');
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return;
+    }
+    const blob = new Blob([rawText], { type: attachment.mimeType || 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = attachment.name || 'document.txt';
+    document.body.appendChild(a);
     a.click();
+    document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
 
@@ -165,13 +219,13 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, y: 8 }}
             transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 w-full max-w-4xl max-h-[86vh] flex flex-col rounded-2xl border border-purple-400/35 dark:border-purple-300/20 bg-[#EAE2FB] dark:bg-[#291A48] shadow-2xl overflow-hidden"
+            className="relative z-10 w-full max-w-4xl max-h-[88vh] flex flex-col rounded-2xl border border-purple-400/35 dark:border-purple-300/20 bg-[#EAE2FB] dark:bg-[#291A48] shadow-2xl overflow-hidden"
           >
             {/* Header */}
             <div className="px-5 py-4 border-b border-purple-400/25 dark:border-purple-300/15 bg-[#DFD2F7] dark:bg-[#312056] flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-purple-500/20 text-purple-700 dark:text-purple-200 flex items-center justify-center shrink-0">
-                  {extension === 'md' || extension === 'txt' ? (
+                  {isPdf || extension === 'md' || extension === 'txt' ? (
                     <FileText className="w-4.5 h-4.5" />
                   ) : (
                     <FileCode2 className="w-4.5 h-4.5" />
@@ -183,61 +237,87 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                   </h2>
                   <div className="text-xs text-purple-700 dark:text-purple-200 tabular-nums flex items-center gap-2">
                     <span>{stats.kb} KB</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{stats.lines.toLocaleString()} lines</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{stats.chars.toLocaleString()} chars</span>
+                    {isPdf ? (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>PDF Document</span>
+                      </>
+                    ) : (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{stats.lines.toLocaleString()} lines</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{stats.chars.toLocaleString()} chars</span>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                {/* Segmented Formatted / Raw View */}
-                <div className="flex items-center p-1 rounded-xl bg-[#D4C4F4] dark:bg-[#23153D]">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('formatted')}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      viewMode === 'formatted'
-                        ? 'bg-[#EAE2FB] dark:bg-[#3D2966] text-[#210F3F] dark:text-white shadow-xs'
-                        : 'text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white'
-                    }`}
-                  >
-                    Formatted
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('raw')}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      viewMode === 'raw'
-                        ? 'bg-[#EAE2FB] dark:bg-[#3D2966] text-[#210F3F] dark:text-white shadow-xs'
-                        : 'text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white'
-                    }`}
-                  >
-                    Line View
-                  </button>
-                </div>
+                {!isPdf && (
+                  <>
+                    {/* Segmented Formatted / Raw View */}
+                    <div className="flex items-center p-1 rounded-xl bg-[#D4C4F4] dark:bg-[#23153D]">
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('formatted')}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          viewMode === 'formatted'
+                            ? 'bg-[#EAE2FB] dark:bg-[#3D2966] text-[#210F3F] dark:text-white shadow-xs'
+                            : 'text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white'
+                        }`}
+                      >
+                        Formatted
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('raw')}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          viewMode === 'raw'
+                            ? 'bg-[#EAE2FB] dark:bg-[#3D2966] text-[#210F3F] dark:text-white shadow-xs'
+                            : 'text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white'
+                        }`}
+                      >
+                        Line View
+                      </button>
+                    </div>
 
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-purple-200/90 dark:border-purple-300/15 text-purple-800 dark:text-purple-200 hover:bg-purple-100/80 dark:hover:bg-purple-500/15 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {copied ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-500" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  <span>{copied ? 'Copied' : 'Copy'}</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={handleCopy}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-purple-200/90 dark:border-purple-300/15 text-purple-800 dark:text-purple-200 hover:bg-purple-100/80 dark:hover:bg-purple-500/15 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {copied ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-500" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copied ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </>
+                )}
+
+                {isPdf && pdfBlobUrl && (
+                  <a
+                    href={pdfBlobUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-purple-400/40 dark:border-purple-300/20 text-purple-900 dark:text-purple-100 hover:bg-purple-300/35 dark:hover:bg-purple-500/20 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open Tab</span>
+                  </a>
+                )}
 
                 <button
                   type="button"
                   onClick={handleDownload}
                   aria-label="Download document"
-                  className="p-2 rounded-xl border border-purple-200/90 dark:border-purple-300/15 text-purple-800 dark:text-purple-200 hover:bg-purple-100/80 dark:hover:bg-purple-500/15 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-purple-700 hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
+                  <span>Download</span>
                 </button>
 
                 <button
@@ -251,8 +331,8 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
               </div>
             </div>
 
-            {/* In-document Find Bar (visible in Line View) */}
-            {viewMode === 'raw' && (
+            {/* In-document Find Bar (visible in Line View for non-PDF text documents) */}
+            {!isPdf && viewMode === 'raw' && (
               <div className="px-5 py-2.5 border-b border-purple-400/20 dark:border-purple-300/15 bg-[#E3D8F9] dark:bg-[#23153D] flex items-center justify-between gap-3">
                 <div className="relative flex-1 max-w-sm">
                   <Search className="w-3.5 h-3.5 text-purple-600 dark:text-purple-300 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -281,8 +361,33 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
             )}
 
             {/* Body */}
-            <div className="flex-1 overflow-y-auto p-5 sm:p-6">
-              {!rawText ? (
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+              {isPdf ? (
+                pdfBlobUrl ? (
+                  <div className="w-full h-[64vh] rounded-xl overflow-hidden border border-purple-400/35 dark:border-purple-300/20 bg-white">
+                    <iframe
+                      title={attachment.name}
+                      src={`${pdfBlobUrl}#toolbar=1&navpanes=1`}
+                      className="w-full h-full border-0"
+                    />
+                  </div>
+                ) : (
+                  <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
+                    <FileText className="w-10 h-10 text-purple-700 dark:text-purple-300" />
+                    <p className="text-sm font-medium text-[#210F3F] dark:text-purple-100">
+                      Preview unavailable for this PDF binary. You can download it directly below.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleDownload}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-purple-700 hover:bg-purple-800 text-white cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Download {attachment.name}</span>
+                    </button>
+                  </div>
+                )
+              ) : !rawText ? (
                 <div className="py-12 text-center text-sm text-purple-700 dark:text-purple-300">
                   This file has no readable text content to preview.
                 </div>
