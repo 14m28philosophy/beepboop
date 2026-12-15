@@ -110,6 +110,60 @@
       },
       "required": ["codeHash", "active", "createdBy", "createdAt", "updatedAt"]
     },
+    "CommunityChatStateDoc": {
+      "title": "CommunityChatStateDoc",
+      "description": "Singleton Founder-controlled lock state for turning community chat, calls, and sharing off indefinitely or for a timed duration.",
+      "type": "object",
+      "properties": {
+        "isLocked": {
+          "type": "boolean",
+          "description": "True when the community group chat is turned off."
+        },
+        "lockedUntilMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the timed lock expires, or 0 for indefinite manual unlock."
+        },
+        "lockLabel": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Human-readable lock duration label."
+        },
+        "lockReason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200,
+          "description": "Optional reason for closing the group."
+        },
+        "lockedById": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the Community Founder who toggled the lock."
+        },
+        "lockedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "description": "Display name of the Community Founder."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last lock/unlock update."
+        }
+      },
+      "required": [
+        "isLocked",
+        "lockedUntilMs",
+        "lockLabel",
+        "lockReason",
+        "lockedById",
+        "lockedByName",
+        "updatedAt"
+      ]
+    },
     "MemberProfileDoc": {
       "title": "MemberProfileDoc",
       "description": "Public community directory profile for a verified Google-authenticated user (PII isolated in private subcollection).",
@@ -141,7 +195,7 @@
         },
         "avatarColor": {
           "type": "string",
-          "enum": ["purple"],
+          "enum": ["purple", "violet", "indigo", "rose", "emerald", "sky"],
           "description": "Avatar theme color."
         },
         "avatarUrl": {
@@ -152,12 +206,38 @@
         },
         "availabilityStatus": {
           "type": "string",
-          "enum": ["available", "focusing", "dnd"],
+          "enum": ["available", "focusing", "dnd", "custom"],
           "description": "Member availability status badge in directory."
+        },
+        "customStatus": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Optional custom holographic status message displayed around member avatar."
+        },
+        "customStatusUpdatedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the active 24-hour Note was last saved, or 0 when cleared."
+        },
+        "customStatusColor": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Selected color preset ID or CSS color/gradient for the member's orbiting Note."
+        },
+        "customStatusFont": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32,
+          "description": "Selected font style ID for the member's orbiting Note."
         },
         "lastReadAtMs": {
           "type": "integer",
           "description": "Epoch milliseconds of the latest message viewed by this member."
+        },
+        "lastSeenAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when this member was last active online."
         },
         "isFounder": {
           "type": "boolean",
@@ -227,6 +307,50 @@
           "minLength": 0,
           "maxLength": 64,
           "description": "SHA-256 non-PII digest confirming consistency between the member's verified payment record and public profile."
+        },
+        "subscriptionVerified": {
+          "type": "boolean",
+          "description": "True only while the member holds an active or paid-through-cycle ₹99/month Cashfree Verify Badge subscription."
+        },
+        "subscriptionId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Cashfree recurring subscription identifier (BB_SUB_*)."
+        },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": [
+            "none",
+            "INITIALIZED",
+            "ACTIVE",
+            "ON_HOLD",
+            "PAST_DUE",
+            "PAUSED",
+            "CANCELLED",
+            "EXPIRED",
+            "FAILED"
+          ],
+          "description": "Current Cashfree ₹99/month Verify Badge autopay status."
+        },
+        "subscriptionNextChargeAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the current paid cycle ends or next ₹99 charge occurs (0 when inactive)."
+        },
+        "subscriptionLastChargedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds of the latest successful ₹99 subscription charge (0 when none)."
+        },
+        "gameBadgeId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 48,
+          "pattern": "^[a-z0-9_]*$",
+          "description": "Optional equipped badge ID synced from 14M28 Neon World."
+        },
+        "gameCoins": {
+          "type": "integer",
+          "description": "Optional earned coin balance synced from 14M28 Neon World."
         },
         "joinedAt": {
           "type": "string",
@@ -332,6 +456,12 @@
           "type": "string",
           "minLength": 0,
           "maxLength": 50
+        },
+        "pinHash": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "description": "Optional SHA-256 hex digest of the user's 4-digit payment security PIN."
         },
         "createdAt": {
           "type": "string",
@@ -552,7 +682,7 @@
         },
         "attachments": {
           "type": "array",
-          "description": "Bounded list (max 6) of message attachments."
+          "description": "Bounded list (max 10) of message attachments, including up to 5-minute video metadata (durationSec <= 300, compact JPEG posterDataUrl, localVideoId, ownerEmail, and stream URL)."
         },
         "replyTo": {
           "type": "object",
@@ -577,6 +707,22 @@
         "liveLink": {
           "type": "object",
           "description": "Optional live link metadata."
+        },
+        "poll": {
+          "type": "object",
+          "description": "Optional interactive community poll/survey metadata with options and voter UIDs."
+        },
+        "botStyle": {
+          "type": "object",
+          "description": "Optional @MrBot textColor, bubbleColor, and fontStyle theme override."
+        },
+        "botProposal": {
+          "type": "object",
+          "description": "Optional @MrBot Founder-only upgrade/guideline approval card metadata."
+        },
+        "alienEvent": {
+          "type": "object",
+          "description": "Optional automated Alien Mode scheduled night event invite card metadata."
         },
         "reactions": {
           "type": "object",
@@ -620,11 +766,6 @@
         "content",
         "senderId",
         "senderName",
-        "senderRoleTitle",
-        "senderAvatarColor",
-        "senderVerified",
-        "attachments",
-        "editedAtMs",
         "createdAt",
         "updatedAt"
       ]
@@ -789,6 +930,181 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "BotConfigDoc": {
+      "title": "BotConfigDoc",
+      "description": "Founder-approved runtime capabilities and adaptive behavioral guidelines for @MrBot.",
+      "type": "object",
+      "properties": {
+        "allowCustomColors": { "type": "boolean" },
+        "allowCustomFonts": { "type": "boolean" },
+        "allowDetailedCharts": { "type": "boolean" },
+        "allowWebLinks": { "type": "boolean" },
+        "allowAdaptiveMemory": { "type": "boolean" },
+        "learnedGuidelines": {
+          "type": "array",
+          "description": "Up to 25 Founder-approved behavioral guidelines (max 180 chars each)."
+        },
+        "updatedAtMs": { "type": "integer" },
+        "updatedById": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "allowCustomColors",
+        "allowCustomFonts",
+        "allowDetailedCharts",
+        "allowWebLinks",
+        "allowAdaptiveMemory",
+        "learnedGuidelines",
+        "updatedAtMs",
+        "updatedById",
+        "updatedByName",
+        "updatedAt"
+      ]
+    },
+    "DirectChatThreadDoc": {
+      "title": "DirectChatThreadDoc",
+      "description": "1-on-1 personal chat metadata storing participants, block state, per-user clear threshold, read receipts, and per-chat theme.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "participants": { "type": "array" },
+        "blockedBy": { "type": "object" },
+        "clearedBeforeBy": { "type": "object" },
+        "lastReadAtMsBy": { "type": "object" },
+        "themeBy": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participants", "blockedBy", "clearedBeforeBy", "lastReadAtMsBy", "themeBy", "createdAt", "updatedAt"]
+    },
+    "DirectChatMessageDoc": {
+      "title": "DirectChatMessageDoc",
+      "description": "1-on-1 personal chat message supporting text, media, replies, calls, reactions, pins, and Game VS battles.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 0, "maxLength": 4000 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "gameVs": { "type": "object" },
+        "ephemeral": { "type": "object", "description": "Optional Alien Mode vaporize-on-seen metadata for disappearing text, 1x picture, or 1x video messages." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "role", "content", "senderId", "senderName", "createdAt", "updatedAt"]
+    },
+    "AlienStateDoc": {
+      "title": "AlienStateDoc",
+      "description": "Automated rotation state for Alien Mode Weekly Themes, daily polls, and icebreaker prompts.",
+      "type": "object",
+      "properties": {
+        "activeThemeKey": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "weekKey": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "lastAutoDateKey": { "type": "string", "minLength": 8, "maxLength": 16 },
+        "lastAutoPollAtMs": { "type": "integer" },
+        "lastAutoIcebreakerAtMs": { "type": "integer" },
+        "icebreakerCursor": { "type": "integer" },
+        "updatedById": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "activeThemeKey",
+        "weekKey",
+        "lastAutoDateKey",
+        "lastAutoPollAtMs",
+        "lastAutoIcebreakerAtMs",
+        "icebreakerCursor",
+        "updatedById",
+        "updatedAt"
+      ]
+    },
+    "AlienPollDoc": {
+      "title": "AlienPollDoc",
+      "description": "Alien Mode interactive polls, surveys, and weekly activity votes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["poll", "survey", "weekly_activity", "this_or_that"] },
+        "question": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "topicTag": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "themeKey": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "options": { "type": "array" },
+        "allowMultiple": { "type": "boolean" },
+        "closed": { "type": "boolean" },
+        "autoGenerated": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "closedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "kind",
+        "question",
+        "description",
+        "topicTag",
+        "themeKey",
+        "options",
+        "allowMultiple",
+        "closed",
+        "autoGenerated",
+        "createdBy",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AlienMessageDoc": {
+      "title": "AlienMessageDoc",
+      "description": "Virtual Alien Hangout topics, automated icebreakers, mini-games, and weekly theme community discussions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "topic": { "type": "string", "enum": ["cosmic_lounge", "icebreakers", "weekly_theme", "late_night_theories", "mini_games"] },
+        "role": { "type": "string", "enum": ["user", "alien"] },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "senderRoleTitle": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "senderVerified": { "type": "boolean" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "promptKind": { "type": "string", "enum": ["chat", "icebreaker", "trivia", "would_you_rather", "weekly_challenge", "welcome", "about_me", "truth_or_dare", "confession"] },
+        "themeKey": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "cardData": { "type": "object" },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "topic",
+        "role",
+        "senderId",
+        "senderName",
+        "senderRoleTitle",
+        "senderVerified",
+        "content",
+        "promptKind",
+        "themeKey",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -799,6 +1115,18 @@
     "/community/invite": {
       "schema": { "$ref": "#/entities/CommunityInvite" },
       "description": "Active Community Code accessible only to Founder and verified members."
+    },
+    "/community/chatState": {
+      "schema": { "$ref": "#/entities/CommunityChatStateDoc" },
+      "description": "Founder-managed community lock state controlling whether chat, calls, and sharing are open or paused."
+    },
+    "/community/botConfig": {
+      "schema": { "$ref": "#/entities/BotConfigDoc" },
+      "description": "Founder-approved @MrBot adaptive capability settings and behavioral guidelines."
+    },
+    "/community/alienState": {
+      "schema": { "$ref": "#/entities/AlienStateDoc" },
+      "description": "Automated Alien Mode rotation state for weekly themes, daily polls, and icebreakers."
     },
     "/communityCodes/{codeHash}": {
       "schema": { "$ref": "#/entities/CommunityCodeEntry" },
@@ -819,6 +1147,22 @@
     "/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessageDoc" },
       "description": "Real-time community chat messages."
+    },
+    "/alienPolls/{pollId}": {
+      "schema": { "$ref": "#/entities/AlienPollDoc" },
+      "description": "Alien Mode interactive polls, community surveys, and weekly activity votes."
+    },
+    "/alienMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/AlienMessageDoc" },
+      "description": "Alien Mode virtual hangouts, automated icebreakers, mini-games, and weekly theme discussions."
+    },
+    "/directChats/{threadId}": {
+      "schema": { "$ref": "#/entities/DirectChatThreadDoc" },
+      "description": "1-on-1 personal chat thread metadata."
+    },
+    "/directChats/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectChatMessageDoc" },
+      "description": "1-on-1 personal chat messages."
     },
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/CommunityPaymentDoc" },

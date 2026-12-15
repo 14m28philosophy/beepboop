@@ -154,7 +154,12 @@ export const MemberActionModal: React.FC<MemberActionModalProps> = ({
                   <h3 className="text-sm font-semibold truncate">
                     {targetMember.fullName}
                   </h3>
-                  {targetMember.verified && <VerifiedBadge size={15} />}
+                  {targetMember.verified && (
+                    <VerifiedBadge
+                      variant={targetMember.subscriptionVerified ? 'app' : 'verified'}
+                      size={15}
+                    />
+                  )}
                 </div>
                 <div className="text-xs text-purple-700 dark:text-purple-300 truncate">
                   {targetMember.roleTitle}

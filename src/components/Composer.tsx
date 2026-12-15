@@ -2,19 +2,26 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUp,
+  BarChart3,
   Clock,
   CornerUpLeft,
   Eye,
   FileText,
   Film,
   Image as ImageIcon,
+  Images,
   IndianRupee,
+  Loader2,
+  Lock,
   MapPin,
   Mic,
   MicOff,
   Paperclip,
+  Pencil,
   Phone,
+  RotateCw,
   Trash2,
+  Unlock,
   Volume2,
   X,
 } from 'lucide-react';
@@ -25,19 +32,26 @@ import {
   LocationMetadata,
 } from '../types/chat';
 import { findMemberMentionRanges } from '../utils/mentions';
+import { formatVideoDuration } from '../utils/localVideoVault';
+import { getChatThemeComposerPalette } from '../utils/chatThemes';
+import { GameWorldIcon } from './GameWorldIcon';
 
 interface ComposerProps {
   input: string;
   onInputChange: (val: string) => void;
   attachments: Attachment[];
-  onAddAttachments: (files: FileList | null) => void;
+  onAddAttachments: (files: FileList | File[] | null) => void | Promise<void>;
   onRemoveAttachment: (id: string) => void;
   attachedLocation?: LocationMetadata | null;
   onRemoveAttachedLocation?: () => void;
   onOpenLocationPage?: () => void;
   onOpenPaymentPage?: () => void;
+  onOpenPollModal?: () => void;
   replyingTo: ChatMessage | null;
   onCancelReply: () => void;
+  editingMessage?: ChatMessage | null;
+  onCancelEdit?: () => void;
+  onSaveEdit?: (nextContent: string) => void;
   isModerating: boolean;
   isRecordingVoice: boolean;
   voiceDurationSec: number;
@@ -54,12 +68,24 @@ interface ComposerProps {
   onCallClick: () => void;
   onSend: (attachedLocation?: LocationMetadata) => void;
   onPreviewDocument: (attachment: Attachment) => void;
-  onPreviewMedia: (attachment: Attachment) => void;
+  onPreviewMedia: (attachment: Attachment, mediaList?: Attachment[]) => void;
   canUseBot?: boolean;
   botMode?: boolean;
   onToggleBotMode?: () => void;
   memberNames?: string[];
   memberStatusByName?: Record<string, AvailabilityStatus>;
+  groupLocked?: boolean;
+  groupLockedUntilMs?: number | null;
+  groupLockLabel?: string | null;
+  groupLockReason?: string | null;
+  isFounder?: boolean;
+  onFounderUnlockGroup?: () => void;
+  onOpenGameWorld?: () => void;
+  onOpenGameVs?: () => void;
+  chatScope?: 'community' | 'direct';
+  activeView?: string;
+  chatThemeId?: string;
+  themeMode?: 'dark' | 'light';
 }
 
 function formatMuteCountdown(targetMs: number, nowMs: number): string {
@@ -102,8 +128,12 @@ export const Composer: React.FC<ComposerProps> = ({
   onRemoveAttachedLocation,
   onOpenLocationPage,
   onOpenPaymentPage,
+  onOpenPollModal,
   replyingTo,
   onCancelReply,
+  editingMessage = null,
+  onCancelEdit,
+  onSaveEdit,
   isModerating,
   isRecordingVoice,
   voiceDurationSec,
@@ -126,6 +156,18 @@ export const Composer: React.FC<ComposerProps> = ({
   onToggleBotMode,
   memberNames = [],
   memberStatusByName = {},
+  groupLocked = false,
+  groupLockedUntilMs = null,
+  groupLockLabel = null,
+  groupLockReason = null,
+  isFounder = false,
+  onFounderUnlockGroup,
+  onOpenGameWorld,
+  onOpenGameVs,
+  chatScope = 'community',
+  activeView = 'chat',
+  chatThemeId = 'default-silk',
+  themeMode = 'light',
 }) => {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
@@ -136,6 +178,16 @@ export const Composer: React.FC<ComposerProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const themePalette = useMemo(
+    () => getChatThemeComposerPalette(chatThemeId, themeMode),
+    [chatThemeId, themeMode]
+  );
+
+  const stagedMediaAttachments = useMemo(
+    () => attachments.filter((a) => a.kind === 'image' || a.kind === 'video'),
+    [attachments]
+  );
 
   const mentionRanges = useMemo(
     () => findMemberMentionRanges(input, memberNames),
@@ -178,7 +230,11 @@ export const Composer: React.FC<ComposerProps> = ({
       nodes.push(
         <span
           key={`m_${idx}`}
-          className="text-[#6D28D9] dark:text-[#C4B5FD] bg-purple-600/20 dark:bg-purple-400/30 rounded-[4px]"
+          style={{
+            color: themePalette.mentionTextColor,
+            backgroundColor: themePalette.mentionBg,
+          }}
+          className="rounded-[4px]"
         >
           {input.slice(range.start, range.end)}
         </span>
@@ -192,7 +248,7 @@ export const Composer: React.FC<ComposerProps> = ({
       nodes.push(<React.Fragment key="t_nl"> </React.Fragment>);
     }
     return nodes;
-  }, [input, mentionRanges]);
+  }, [input, mentionRanges, themePalette.mentionBg, themePalette.mentionTextColor]);
 
   useEffect(() => {
     if (!attachMenuOpen) return;
@@ -212,28 +268,76 @@ export const Composer: React.FC<ComposerProps> = ({
     };
   }, [attachMenuOpen]);
 
+  const hasTimedMute = Boolean(
+    isMuted && typeof mutedUntil === 'number' && mutedUntil > 0
+  );
+  const hasTimedLock = Boolean(
+    groupLocked && typeof groupLockedUntilMs === 'number' && groupLockedUntilMs > 0
+  );
+
   useEffect(() => {
-    if (!isMuted || typeof mutedUntil !== 'number') return;
+    if (!hasTimedMute && !hasTimedLock) return;
     setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [isMuted, mutedUntil]);
+  }, [hasTimedMute, hasTimedLock]);
+
+  const isActiveGroupLock = Boolean(
+    groupLocked &&
+      (groupLockedUntilMs == null || groupLockedUntilMs <= 0 || nowMs < groupLockedUntilMs)
+  );
 
   const isActiveMute = Boolean(
     isMuted && (mutedUntil == null || nowMs < mutedUntil)
   );
 
+  const isDirectScope = chatScope === 'direct';
+  const effectiveCanUseBot = canUseBot && !isDirectScope;
+  const isEditingMode = Boolean(editingMessage);
   const hasMediaOrLocation = attachments.length > 0 || Boolean(attachedLocation);
-  const showBotToggle = canUseBot && !hasMediaOrLocation;
-  const activeBotMode = Boolean(botMode && canUseBot && !hasMediaOrLocation);
+  const showBotToggle = effectiveCanUseBot && !hasMediaOrLocation && !isEditingMode;
+  const activeBotMode = Boolean(botMode && effectiveCanUseBot && !hasMediaOrLocation && !isEditingMode);
+
+  const uploadingAttachments = attachments.filter(
+    (a) => a.uploadStatus === 'uploading'
+  );
+  const hasUploadingAttachments = uploadingAttachments.length > 0;
+  const averageUploadPercent = hasUploadingAttachments
+    ? Math.round(
+        uploadingAttachments.reduce((acc, a) => acc + (a.uploadProgress ?? 10), 0) /
+          uploadingAttachments.length
+      )
+    : 100;
 
   const hasContentToSend =
     input.trim().length > 0 || attachments.length > 0 || Boolean(attachedLocation);
+  const canResendEdit = Boolean(
+    editingMessage &&
+      (input.trim().length > 0 || Boolean(editingMessage.attachments?.length))
+  );
   const isReplyingToAi = replyingTo?.role === 'assistant';
-  const disableVoiceComposer = Boolean(activeBotMode || isReplyingToAi);
+  const disableVoiceComposer = Boolean(activeBotMode || isReplyingToAi || isEditingMode);
+
+  useEffect(() => {
+    if (!editingMessage) return;
+    const t = window.setTimeout(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      }
+    }, 30);
+    return () => window.clearTimeout(t);
+  }, [editingMessage?.id]);
 
   const handleTriggerSend = () => {
-    if (isModerating || !hasContentToSend) return;
+    if (isEditingMode) {
+      if (isModerating || !canResendEdit || isActiveGroupLock) return;
+      onSaveEdit?.(input);
+      return;
+    }
+    if (isModerating || !hasContentToSend || hasUploadingAttachments || isActiveGroupLock) return;
     onSend(attachedLocation || undefined);
   };
 
@@ -241,11 +345,69 @@ export const Composer: React.FC<ComposerProps> = ({
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleTriggerSend();
+    } else if (e.key === 'Escape' && isEditingMode) {
+      e.preventDefault();
+      onCancelEdit?.();
     } else if (e.key === 'Escape' && replyingTo) {
       e.preventDefault();
       onCancelReply();
     }
   };
+
+  if (isActiveGroupLock) {
+    const countdown =
+      typeof groupLockedUntilMs === 'number' && groupLockedUntilMs > 0
+        ? formatMuteCountdown(groupLockedUntilMs, nowMs)
+        : null;
+
+    return (
+      <div className="relative z-20 w-full max-w-4xl mx-auto px-4 sm:px-6 pb-4 pt-2">
+        <div
+          role="status"
+          className="rounded-2xl border border-white/55 dark:border-purple-200/20 bg-white/30 dark:bg-[#22143E]/40 backdrop-blur-2xl backdrop-saturate-150 px-4 py-3.5 shadow-[0_8px_32px_-8px_rgba(91,33,182,0.18)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            <span className="w-9 h-9 rounded-xl bg-purple-600/20 dark:bg-purple-500/25 text-purple-800 dark:text-purple-200 flex items-center justify-center shrink-0 mt-0.5">
+              <Lock className="w-4 h-4" />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-xs sm:text-sm font-semibold text-[#210F3F] dark:text-white">
+                Community Chat is Currently Closed
+              </div>
+              <div className="text-xs text-[#442874] dark:text-purple-200/90">
+                The community is currently closed. Conversation will resume once it is reopened.
+              </div>
+              <div className="text-[11px] text-purple-700/80 dark:text-purple-300/75">
+                {groupLockReason ? `${groupLockReason} · ` : ''}
+                {countdown
+                  ? `Reopens automatically in ${countdown}${groupLockLabel ? ` (${groupLockLabel})` : ''}.`
+                  : 'Messaging, voice calls, media, location, and payment sharing are paused.'}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {countdown && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-purple-400/35 dark:border-purple-300/20 bg-[#DDD0F6] dark:bg-[#34225B] font-mono text-xs font-bold text-[#210F3F] dark:text-white tabular-nums">
+                <Clock className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300" />
+                <span>{countdown}</span>
+              </span>
+            )}
+            {isFounder && onFounderUnlockGroup && (
+              <button
+                type="button"
+                onClick={onFounderUnlockGroup}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-purple-700 hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 text-white shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Unlock className="w-3.5 h-3.5" />
+                <span>Reopen Chat</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (isActiveMute) {
     const countdown =
@@ -306,103 +468,128 @@ export const Composer: React.FC<ComposerProps> = ({
   return (
     <div
       ref={attachMenuRef}
-      className="relative z-20 w-full max-w-4xl mx-auto px-4 sm:px-6 pb-4 pt-2"
+      className="relative z-20 w-full max-w-4xl mx-auto px-4 sm:px-6 pb-1.5 pt-1.5"
     >
-      {/* Custom BeepBoop Attachment Chooser Popup (Picture / Video / Files) */}
+      {/* Boxless Floating Line of Attachment Options (Picture / Video / File) */}
       <AnimatePresence>
         {attachMenuOpen && !activeBotMode && (
           <motion.div
-            initial={{ opacity: 0, y: 8, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.96 }}
-            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="absolute left-5 sm:left-7 bottom-16 z-40 flex flex-col-reverse gap-3 items-start pointer-events-auto bg-transparent"
             role="menu"
-            aria-label="Choose attachment type"
-            className="absolute left-4 sm:left-6 bottom-16 z-40 w-60 rounded-2xl border border-purple-400/45 dark:border-purple-300/25 bg-[#F2ECFE]/95 dark:bg-[#271847]/95 backdrop-blur-2xl shadow-2xl p-2 space-y-1"
+            aria-label="Attachment options"
           >
-            <div className="flex items-center justify-between px-2.5 py-1">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-purple-800 dark:text-purple-200">
-                Attach Media &amp; Files
-              </span>
-              <button
-                type="button"
-                onClick={() => setAttachMenuOpen(false)}
-                aria-label="Close attachment menu"
-                className="p-0.5 rounded-lg text-purple-700 dark:text-purple-300 hover:bg-purple-300/40 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <button
+            {/* Picture */}
+            <motion.button
               type="button"
               role="menuitem"
+              initial={{ opacity: 0, y: 14, scale: 0.7 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.7 }}
+              transition={{ type: 'spring', stiffness: 480, damping: 26, delay: 0 }}
               onClick={() => {
                 setAttachMenuOpen(false);
                 imageInputRef.current?.click();
               }}
-              className="w-full flex items-center gap-3 px-2.5 py-2 rounded-xl hover:bg-purple-500/15 dark:hover:bg-purple-500/25 transition-colors text-left cursor-pointer"
+              whileHover={{ scale: 1.06, x: 2 }}
+              whileTap={{ scale: 0.94 }}
+              className="flex items-center gap-2.5 bg-transparent border-0 p-0 cursor-pointer group"
             >
-              <span className="w-8 h-8 rounded-xl bg-purple-600/15 dark:bg-purple-400/20 text-purple-700 dark:text-purple-300 flex items-center justify-center shrink-0">
+              <span className="w-9 h-9 rounded-full bg-purple-600 dark:bg-purple-500 text-white flex items-center justify-center shrink-0 shadow-lg shadow-purple-700/30 group-hover:bg-purple-700 transition-colors">
                 <ImageIcon className="w-4 h-4" />
               </span>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-[#210F3F] dark:text-white">
-                  Picture
-                </div>
-                <div className="text-[10px] text-[#442874] dark:text-purple-200/75">
-                  Photos, screenshots &amp; images
-                </div>
-              </div>
-            </button>
+              <span className="text-xs font-bold text-[#210F3F] dark:text-white drop-shadow-[0_1px_4px_rgba(255,255,255,0.7)] dark:drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
+                Picture
+              </span>
+            </motion.button>
 
-            <button
+            {/* Video */}
+            <motion.button
               type="button"
               role="menuitem"
+              initial={{ opacity: 0, y: 14, scale: 0.7 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.7 }}
+              transition={{ type: 'spring', stiffness: 480, damping: 26, delay: 0.04 }}
               onClick={() => {
                 setAttachMenuOpen(false);
                 videoInputRef.current?.click();
               }}
-              className="w-full flex items-center gap-3 px-2.5 py-2 rounded-xl hover:bg-purple-500/15 dark:hover:bg-purple-500/25 transition-colors text-left cursor-pointer"
+              whileHover={{ scale: 1.06, x: 2 }}
+              whileTap={{ scale: 0.94 }}
+              className="flex items-center gap-2.5 bg-transparent border-0 p-0 cursor-pointer group"
             >
-              <span className="w-8 h-8 rounded-xl bg-violet-600/15 dark:bg-violet-400/20 text-violet-700 dark:text-violet-300 flex items-center justify-center shrink-0">
+              <span className="w-9 h-9 rounded-full bg-violet-600 dark:bg-violet-500 text-white flex items-center justify-center shrink-0 shadow-lg shadow-violet-700/30 group-hover:bg-violet-700 transition-colors">
                 <Film className="w-4 h-4" />
               </span>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-[#210F3F] dark:text-white">
-                  Video
-                </div>
-                <div className="text-[10px] text-[#442874] dark:text-purple-200/75">
-                  Short clips &amp; recordings
-                </div>
-              </div>
-            </button>
+              <span className="text-xs font-bold text-[#210F3F] dark:text-white drop-shadow-[0_1px_4px_rgba(255,255,255,0.7)] dark:drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
+                Video
+              </span>
+            </motion.button>
 
-            <button
+            {/* File */}
+            <motion.button
               type="button"
               role="menuitem"
+              initial={{ opacity: 0, y: 14, scale: 0.7 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.7 }}
+              transition={{ type: 'spring', stiffness: 480, damping: 26, delay: 0.08 }}
               onClick={() => {
                 setAttachMenuOpen(false);
                 filesInputRef.current?.click();
               }}
-              className="w-full flex items-center gap-3 px-2.5 py-2 rounded-xl hover:bg-purple-500/15 dark:hover:bg-purple-500/25 transition-colors text-left cursor-pointer"
+              whileHover={{ scale: 1.06, x: 2 }}
+              whileTap={{ scale: 0.94 }}
+              className="flex items-center gap-2.5 bg-transparent border-0 p-0 cursor-pointer group"
             >
-              <span className="w-8 h-8 rounded-xl bg-emerald-500/15 dark:bg-emerald-400/20 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+              <span className="w-9 h-9 rounded-full bg-emerald-600 dark:bg-emerald-500 text-white flex items-center justify-center shrink-0 shadow-lg shadow-emerald-700/30 group-hover:bg-emerald-700 transition-colors">
                 <FileText className="w-4 h-4" />
               </span>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-[#210F3F] dark:text-white">
-                  Files
-                </div>
-                <div className="text-[10px] text-[#442874] dark:text-purple-200/75">
-                  Documents, code, audio &amp; text
-                </div>
-              </div>
-            </button>
+              <span className="text-xs font-bold text-[#210F3F] dark:text-white drop-shadow-[0_1px_4px_rgba(255,255,255,0.7)] dark:drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
+                File
+              </span>
+            </motion.button>
+
+            {/* Poll */}
+            {onOpenPollModal && (
+              <motion.button
+                type="button"
+                role="menuitem"
+                initial={{ opacity: 0, y: 14, scale: 0.7 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 10, scale: 0.7 }}
+                transition={{ type: 'spring', stiffness: 480, damping: 26, delay: 0.12 }}
+                onClick={() => {
+                  setAttachMenuOpen(false);
+                  onOpenPollModal();
+                }}
+                whileHover={{ scale: 1.06, x: 2 }}
+                whileTap={{ scale: 0.94 }}
+                className="flex items-center gap-2.5 bg-transparent border-0 p-0 cursor-pointer group"
+              >
+                <span className="w-9 h-9 rounded-full bg-amber-500 dark:bg-amber-400 text-white dark:text-[#1D0F38] flex items-center justify-center shrink-0 shadow-lg shadow-amber-600/30 group-hover:bg-amber-600 transition-colors">
+                  <BarChart3 className="w-4 h-4" />
+                </span>
+                <span className="text-xs font-bold text-[#210F3F] dark:text-white drop-shadow-[0_1px_4px_rgba(255,255,255,0.7)] dark:drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
+                  Poll
+                </span>
+              </motion.button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
 
+      <div className="relative">
+        {activeBotMode && (
+          <>
+            <div aria-hidden="true" className="bot-orbit-border-aura" />
+            <div aria-hidden="true" className="bot-orbit-border-ring" />
+          </>
+        )}
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -412,18 +599,49 @@ export const Composer: React.FC<ComposerProps> = ({
         onDrop={(e) => {
           e.preventDefault();
           setIsDragging(false);
-          onAddAttachments(e.dataTransfer.files);
+          const items = e.dataTransfer.items;
+          if (items && items.length > 0) {
+            const validFiles: File[] = [];
+            for (const item of Array.from(items)) {
+              if (item.kind !== 'file') continue;
+              const entry =
+                typeof item.webkitGetAsEntry === 'function'
+                  ? item.webkitGetAsEntry()
+                  : null;
+              if (entry && entry.isDirectory) continue;
+              const file = item.getAsFile();
+              if (file) validFiles.push(file);
+            }
+            if (validFiles.length > 0) {
+              void onAddAttachments(validFiles);
+            }
+            return;
+          }
+          void onAddAttachments(Array.from(e.dataTransfer.files || []));
         }}
-        className={`relative rounded-2xl border transition-all duration-300 backdrop-blur-2xl backdrop-saturate-150 overflow-hidden ${
-          isDragging
-            ? 'border-purple-400 ring-2 ring-purple-400/35 bg-white/44 dark:bg-[#312058]/52 shadow-[0_10px_34px_-8px_rgba(124,58,237,0.28)]'
-            : activeBotMode
-              ? 'border-purple-500/60 dark:border-purple-300/45 ring-2 ring-purple-500/20 bg-white/34 dark:bg-[#2B1B4F]/42 shadow-[0_8px_32px_-6px_rgba(124,58,237,0.24)]'
-              : 'border-white/55 dark:border-purple-200/20 bg-white/26 dark:bg-[#231542]/36 shadow-[0_8px_32px_-8px_rgba(91,33,182,0.18)]'
+        style={
+          {
+            backgroundColor: isDragging
+              ? themePalette.surfaceDragBg
+              : themePalette.surfaceBg,
+            borderColor: activeBotMode
+              ? 'rgba(168, 85, 247, 0.52)'
+              : isDragging
+                ? themePalette.accentText
+                : themePalette.surfaceBorder,
+            boxShadow: activeBotMode
+              ? '0 8px 34px -6px rgba(168, 85, 247, 0.36)'
+              : themePalette.composerShadow,
+            '--composer-placeholder': themePalette.placeholderColor,
+            '--composer-hover-bg': themePalette.iconHoverBg,
+          } as React.CSSProperties
+        }
+        className={`relative rounded-2xl border transition-all duration-300 backdrop-blur-xl backdrop-saturate-150 overflow-hidden ${
+          isDragging ? 'ring-2 ring-purple-400/35' : ''
         }`}
       >
-        {/* Top-right @MrBot Toggle (Smoothly slides into right corner when attaching files/location) */}
-        {canUseBot && (
+        {/* Top-right @MrBot Toggle (Always purple glow/highlight when Bot Mode is ON) */}
+        {effectiveCanUseBot && (
           <div className="absolute top-2.5 right-3.5 z-10 overflow-hidden">
             <AnimatePresence initial={false}>
               {showBotToggle && (
@@ -444,10 +662,15 @@ export const Composer: React.FC<ComposerProps> = ({
                       ? '@MrBot active — messages go directly to @MrBot (click to turn off)'
                       : 'Select @MrBot to send text commands directly to the community AI'
                   }
+                  style={
+                    activeBotMode
+                      ? undefined
+                      : { color: themePalette.secondaryText }
+                  }
                   className={`block text-xs tracking-tight transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-0 p-0 ${
                     activeBotMode
-                      ? 'font-bold text-purple-700 dark:text-purple-300 underline decoration-purple-500/80 underline-offset-4'
-                      : 'font-semibold text-purple-800/75 dark:text-purple-200/75 hover:text-purple-950 dark:hover:text-white'
+                      ? 'font-bold text-purple-600 dark:text-purple-300 underline decoration-purple-500/85 underline-offset-4'
+                      : 'font-semibold hover:opacity-100 opacity-85'
                   }`}
                 >
                   @MrBot
@@ -457,23 +680,61 @@ export const Composer: React.FC<ComposerProps> = ({
           </div>
         )}
 
+        {/* Editing Message Strip */}
+        {editingMessage && (
+          <div className="mx-3.5 mt-3 px-3 py-2 rounded-xl border border-amber-400/45 dark:border-amber-300/25 bg-amber-50/75 dark:bg-amber-950/30 backdrop-blur-md flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2 min-w-0">
+              <Pencil className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold text-amber-900 dark:text-amber-200 truncate">
+                  Editing message
+                </div>
+                <div className="text-xs text-amber-800/85 dark:text-amber-200/80 truncate">
+                  {getReplySnippet(editingMessage)}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onCancelEdit?.()}
+              aria-label="Cancel editing message"
+              className="p-1 rounded-lg text-amber-800 dark:text-amber-200 hover:bg-amber-200/60 dark:hover:bg-amber-500/20 transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Reply Preview Strip */}
-        {replyingTo && (
+        {!isEditingMode && replyingTo && (
           <div
-            className={`mx-3.5 mt-3 px-3 py-2 rounded-xl border border-white/50 dark:border-purple-300/20 bg-white/35 dark:bg-[#34235B]/45 backdrop-blur-md flex items-center justify-between gap-3 ${
+            style={{
+              backgroundColor: themePalette.subStripBg,
+              borderColor: themePalette.subStripBorder,
+            }}
+            className={`mx-3.5 mt-3 px-3 py-2 rounded-xl border backdrop-blur-md flex items-center justify-between gap-3 ${
               showBotToggle ? 'mr-20' : ''
             }`}
           >
             <div className="flex items-start gap-2 min-w-0">
-              <CornerUpLeft className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 shrink-0 mt-0.5" />
+              <CornerUpLeft
+                className="w-3.5 h-3.5 shrink-0 mt-0.5"
+                style={{ color: themePalette.accentText }}
+              />
               <div className="min-w-0">
-                <div className="text-[11px] font-semibold text-purple-800 dark:text-purple-200 truncate">
+                <div
+                  className="text-[11px] font-semibold truncate"
+                  style={{ color: themePalette.primaryText }}
+                >
                   Replying to{' '}
                   {replyingTo.role === 'assistant'
                     ? replyingTo.senderName || 'BeepBoop'
                     : replyingTo.senderName || 'You'}
                 </div>
-                <div className="text-xs text-[#442874] dark:text-purple-200/85 truncate">
+                <div
+                  className="text-xs truncate"
+                  style={{ color: themePalette.secondaryText }}
+                >
                   {getReplySnippet(replyingTo)}
                 </div>
               </div>
@@ -482,7 +743,8 @@ export const Composer: React.FC<ComposerProps> = ({
               type="button"
               onClick={onCancelReply}
               aria-label="Cancel reply"
-              className="p-1 rounded-lg text-purple-700 dark:text-purple-300 hover:bg-purple-300/50 dark:hover:bg-purple-500/25 transition-colors cursor-pointer shrink-0"
+              style={{ color: themePalette.iconColor }}
+              className="composer-theme-btn p-1 rounded-lg transition-colors cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -491,87 +753,175 @@ export const Composer: React.FC<ComposerProps> = ({
 
         {/* Attachments Preview */}
         {attachments.length > 0 && (
-          <div className="px-3.5 pt-3 flex flex-wrap gap-2">
-            {attachments.map((att) => (
-              <div
-                key={att.id}
-                className="relative group flex items-center gap-2 p-1.5 pr-2 rounded-xl border border-white/50 dark:border-purple-300/20 bg-white/38 dark:bg-[#332258]/48 backdrop-blur-md"
-              >
-                {att.kind === 'image' ? (
-                  <button
-                    type="button"
-                    onClick={() => onPreviewMedia(att)}
-                    title={`Preview ${att.name}`}
-                    className="w-10 h-10 rounded-lg overflow-hidden cursor-pointer shrink-0"
-                  >
-                    <img
-                      src={att.dataUrl}
-                      alt={att.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </button>
-                ) : att.kind === 'video' ? (
-                  <button
-                    type="button"
-                    onClick={() => onPreviewMedia(att)}
-                    title={`Preview ${att.name}`}
-                    className="w-10 h-10 rounded-lg bg-purple-400/25 dark:bg-purple-500/25 text-purple-800 dark:text-purple-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                  >
-                    <Film className="w-4 h-4" />
-                  </button>
-                ) : att.kind === 'audio' ? (
-                  <div className="w-10 h-10 rounded-lg bg-purple-400/25 dark:bg-purple-500/25 text-purple-800 dark:text-purple-100 flex items-center justify-center shrink-0">
-                    <Volume2 className="w-4 h-4" />
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onPreviewDocument(att)}
-                    title={`Preview ${att.name}`}
-                    className="w-10 h-10 rounded-lg bg-purple-400/25 dark:bg-purple-500/25 hover:bg-purple-400/40 text-purple-800 dark:text-purple-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                  >
-                    <FileText className="w-4 h-4" />
-                  </button>
-                )}
-                <div className="max-w-[140px]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (att.kind === 'text') onPreviewDocument(att);
-                      else if (att.kind === 'image' || att.kind === 'video') {
-                        onPreviewMedia(att);
-                      }
-                    }}
-                    className="text-left group/name cursor-pointer block w-full"
-                  >
-                    <div className="text-xs font-medium text-[#210F3F] dark:text-purple-100 truncate">
-                      {att.name}
-                    </div>
-                    <div className="text-[10px] text-purple-700 dark:text-purple-300 tabular-nums inline-flex items-center gap-1">
-                      <span>{Math.max(1, Math.round(att.size / 1024))} KB</span>
-                      {(att.kind === 'text' ||
-                        att.kind === 'image' ||
-                        att.kind === 'video') && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <Eye className="w-2.5 h-2.5" />
-                          <span>Preview</span>
-                        </>
-                      )}
-                    </div>
-                  </button>
-                </div>
+          <div className="px-3.5 pt-3 space-y-2">
+            {stagedMediaAttachments.length >= 2 && (
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-purple-800 dark:text-purple-200 px-0.5">
+                <span className="inline-flex items-center gap-1.5">
+                  <Images className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300" />
+                  <span className="tabular-nums">
+                    Deck / Slideshow · {stagedMediaAttachments.length}/10 ready (Max 10)
+                  </span>
+                </span>
                 <button
                   type="button"
-                  onClick={() => onRemoveAttachment(att.id)}
-                  aria-label={`Remove ${att.name}`}
-                  className="p-1 rounded-full text-purple-600 dark:text-purple-300 hover:text-red-500 hover:bg-purple-300/40 dark:hover:bg-white/10 cursor-pointer"
+                  onClick={() =>
+                    onPreviewMedia(stagedMediaAttachments[0], stagedMediaAttachments)
+                  }
+                  className="text-purple-700 dark:text-purple-300 hover:underline cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  Preview Slideshow
                 </button>
               </div>
-            ))}
+            )}
+            <div className="flex flex-wrap gap-2">
+            {attachments.map((att) => {
+              const isUploadingVideo =
+                att.kind === 'video' && att.uploadStatus === 'uploading';
+              const uploadPct = Math.max(
+                5,
+                Math.min(100, Math.round(att.uploadProgress ?? 10))
+              );
+              return (
+                <div
+                  key={att.id}
+                  className={`relative group overflow-hidden flex items-center gap-2 p-1.5 pr-2 rounded-xl border backdrop-blur-md transition-colors ${
+                    isUploadingVideo
+                      ? 'border-purple-500/55 dark:border-purple-300/40 bg-white/55 dark:bg-[#2F1E56]/75 shadow-xs'
+                      : 'border-white/50 dark:border-purple-300/20 bg-white/38 dark:bg-[#332258]/48'
+                  }`}
+                >
+                  {att.kind === 'image' ? (
+                    <button
+                      type="button"
+                      onClick={() => onPreviewMedia(att, stagedMediaAttachments)}
+                      title={`Preview ${att.name}`}
+                      className="w-10 h-10 rounded-lg overflow-hidden cursor-pointer shrink-0"
+                    >
+                      {att.dataUrl ? (
+                        <img
+                          src={att.dataUrl}
+                          alt={att.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Film className="w-4 h-4" />
+                      )}
+                    </button>
+                  ) : att.kind === 'video' ? (
+                    <button
+                      type="button"
+                      onClick={() => onPreviewMedia(att, stagedMediaAttachments)}
+                      title={`Preview ${att.name}`}
+                      className="w-10 h-10 rounded-lg overflow-hidden bg-purple-400/25 dark:bg-purple-500/25 text-purple-800 dark:text-purple-100 flex items-center justify-center transition-colors cursor-pointer shrink-0 relative"
+                    >
+                      {att.posterDataUrl ? (
+                        <img
+                          src={att.posterDataUrl}
+                          alt={att.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Film className="w-4 h-4" />
+                      )}
+                      {isUploadingVideo && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-0 bg-[#140B27]/55 flex items-center justify-center"
+                        >
+                          <Loader2 className="w-4 h-4 text-white animate-spin" />
+                        </span>
+                      )}
+                    </button>
+                  ) : att.kind === 'audio' ? (
+                    <div className="w-10 h-10 rounded-lg bg-purple-400/25 dark:bg-purple-500/25 text-purple-800 dark:text-purple-100 flex items-center justify-center shrink-0">
+                      <Volume2 className="w-4 h-4" />
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onPreviewDocument(att)}
+                      title={`Preview ${att.name}`}
+                      className="w-10 h-10 rounded-lg bg-purple-400/25 dark:bg-purple-500/25 hover:bg-purple-400/40 text-purple-800 dark:text-purple-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                    >
+                      <FileText className="w-4 h-4" />
+                    </button>
+                  )}
+                  <div className="max-w-[155px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (att.kind === 'text') onPreviewDocument(att);
+                        else if (att.kind === 'image' || att.kind === 'video') {
+                          onPreviewMedia(att, stagedMediaAttachments);
+                        }
+                      }}
+                      className="text-left group/name cursor-pointer block w-full"
+                    >
+                      <div className="text-xs font-medium text-[#210F3F] dark:text-purple-100 truncate">
+                        {att.name}
+                      </div>
+                      {isUploadingVideo ? (
+                        <div className="text-[10px] font-semibold text-purple-800 dark:text-purple-200 tabular-nums inline-flex items-center gap-1">
+                          <span>Uploading {uploadPct}%</span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {att.size >= 1024 * 1024
+                              ? `${(att.size / (1024 * 1024)).toFixed(1)} MB`
+                              : `${Math.max(1, Math.round(att.size / 1024))} KB`}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-purple-700 dark:text-purple-300 tabular-nums inline-flex items-center gap-1">
+                          <span>
+                            {att.size >= 1024 * 1024
+                              ? `${(att.size / (1024 * 1024)).toFixed(1)} MB`
+                              : `${Math.max(1, Math.round(att.size / 1024))} KB`}
+                          </span>
+                          {att.kind === 'video' && att.durationSec ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{formatVideoDuration(att.durationSec)}</span>
+                            </>
+                          ) : null}
+                          {(att.kind === 'text' ||
+                            att.kind === 'image' ||
+                            att.kind === 'video') && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <Eye className="w-2.5 h-2.5" />
+                              <span>Preview</span>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveAttachment(att.id)}
+                    aria-label={isUploadingVideo ? `Cancel upload for ${att.name}` : `Remove ${att.name}`}
+                    title={isUploadingVideo ? 'Cancel upload' : 'Remove'}
+                    className="p-1 rounded-full text-purple-600 dark:text-purple-300 hover:text-red-500 hover:bg-purple-300/40 dark:hover:bg-white/10 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+
+                  {isUploadingVideo && (
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-[3px] bg-purple-300/40 dark:bg-purple-950/60 overflow-hidden"
+                    >
+                      <div
+                        className="h-full bg-gradient-to-r from-purple-600 via-violet-500 to-fuchsia-500 luxury-shimmer transition-[width] duration-150 ease-out"
+                        style={{ width: `${uploadPct}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            </div>
           </div>
         )}
 
@@ -642,10 +992,16 @@ export const Composer: React.FC<ComposerProps> = ({
           >
             <div className="flex items-center gap-3 min-w-0">
               <span className="inline-flex w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shrink-0" />
-              <span className="text-sm font-medium text-[#210F3F] dark:text-purple-50 truncate">
+              <span
+                className="text-sm font-medium truncate"
+                style={{ color: themePalette.primaryText }}
+              >
                 Recording voice message…
               </span>
-              <span className="font-mono text-xs font-semibold text-purple-700 dark:text-purple-200 tabular-nums shrink-0">
+              <span
+                className="font-mono text-xs font-semibold tabular-nums shrink-0"
+                style={{ color: themePalette.accentText }}
+              >
                 {formatDuration(voiceDurationSec)}
               </span>
             </div>
@@ -653,7 +1009,7 @@ export const Composer: React.FC<ComposerProps> = ({
             <button
               type="button"
               onClick={onCancelVoiceRecording}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-red-600 dark:text-red-300 hover:bg-red-500/15 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-red-500 dark:text-red-300 hover:bg-red-500/15 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Discard</span>
@@ -666,7 +1022,8 @@ export const Composer: React.FC<ComposerProps> = ({
                 <div
                   ref={highlightBackdropRef}
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-[15px] leading-relaxed text-[#210F3F] dark:text-purple-50 select-none"
+                  style={{ color: themePalette.primaryText }}
+                  className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-[15px] leading-relaxed select-none"
                 >
                   {renderedLiveHighlight}
                 </div>
@@ -683,15 +1040,19 @@ export const Composer: React.FC<ComposerProps> = ({
                 }}
                 onKeyDown={handleKeyDown}
                 placeholder={
-                  activeBotMode
-                    ? 'Ask @MrBot anything (e.g. make a graph of who talked most)…'
-                    : 'Type your message'
+                  isEditingMode
+                    ? 'Edit your message…'
+                    : activeBotMode
+                      ? 'Ask @MrBot anything (e.g. make a graph of who talked most)…'
+                      : isDirectScope
+                        ? 'Message privately…'
+                        : 'Type your message'
                 }
-                className={`relative z-10 block w-full resize-none bg-transparent text-[15px] leading-relaxed placeholder:text-purple-800/60 dark:placeholder:text-purple-200/60 outline-none max-h-48 ${
-                  mentionRanges.length > 0
-                    ? 'text-transparent caret-[#210F3F] dark:caret-purple-100 selection:bg-purple-500/25'
-                    : 'text-[#210F3F] dark:text-purple-50'
-                }`}
+                style={{
+                  color: mentionRanges.length > 0 ? 'transparent' : themePalette.primaryText,
+                  caretColor: themePalette.primaryText,
+                }}
+                className="composer-theme-textarea relative z-10 block w-full resize-none bg-transparent text-[15px] leading-relaxed outline-none max-h-48 selection:bg-purple-500/25"
               />
             </div>
           </div>
@@ -706,9 +1067,14 @@ export const Composer: React.FC<ComposerProps> = ({
               multiple
               accept="image/*"
               className="hidden"
-              onChange={(e) => {
-                onAddAttachments(e.target.files);
-                e.target.value = '';
+              onChange={async (e) => {
+                const inputEl = e.currentTarget;
+                const picked = inputEl.files ? Array.from(inputEl.files) : [];
+                try {
+                  await onAddAttachments(picked);
+                } finally {
+                  inputEl.value = '';
+                }
               }}
             />
             <input
@@ -717,9 +1083,14 @@ export const Composer: React.FC<ComposerProps> = ({
               multiple
               accept="video/*"
               className="hidden"
-              onChange={(e) => {
-                onAddAttachments(e.target.files);
-                e.target.value = '';
+              onChange={async (e) => {
+                const inputEl = e.currentTarget;
+                const picked = inputEl.files ? Array.from(inputEl.files) : [];
+                try {
+                  await onAddAttachments(picked);
+                } finally {
+                  inputEl.value = '';
+                }
               }}
             />
             <input
@@ -728,14 +1099,19 @@ export const Composer: React.FC<ComposerProps> = ({
               multiple
               accept="audio/*,.txt,.md,.csv,.json,.js,.ts,.tsx,.py,.html,.css,.pdf,.doc,.docx"
               className="hidden"
-              onChange={(e) => {
-                onAddAttachments(e.target.files);
-                e.target.value = '';
+              onChange={async (e) => {
+                const inputEl = e.currentTarget;
+                const picked = inputEl.files ? Array.from(inputEl.files) : [];
+                try {
+                  await onAddAttachments(picked);
+                } finally {
+                  inputEl.value = '';
+                }
               }}
             />
 
             <AnimatePresence initial={false}>
-              {!activeBotMode && (
+              {!activeBotMode && !isEditingMode && (
                 <>
                   <motion.button
                     key="composer-attach"
@@ -757,81 +1133,158 @@ export const Composer: React.FC<ComposerProps> = ({
                     onClick={() => setAttachMenuOpen((prev) => !prev)}
                     aria-expanded={attachMenuOpen}
                     aria-haspopup="menu"
-                    title="Attach picture, video, or files"
-                    aria-label="Attach picture, video, or files"
-                    className={`p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-40 ${
+                    title={attachMenuOpen ? 'Close attachments' : 'Attach picture, video, file, or poll'}
+                    aria-label={attachMenuOpen ? 'Close attachments' : 'Attach picture, video, file, or poll'}
+                    style={
                       attachMenuOpen
-                        ? 'bg-purple-600/20 text-purple-900 dark:bg-purple-400/25 dark:text-white'
-                        : 'text-[#2B174D] dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20'
-                    }`}
+                        ? {
+                            backgroundColor: themePalette.accentSoftBg,
+                            color: themePalette.accentText,
+                          }
+                        : { color: themePalette.iconColor }
+                    }
+                    className="composer-theme-btn p-2 rounded-xl transition-all duration-200 shrink-0 cursor-pointer disabled:opacity-40"
                   >
-                    <Paperclip className="w-4 h-4" />
+                    <div className="relative w-4 h-4 flex items-center justify-center">
+                      <AnimatePresence initial={false} mode="popLayout">
+                        {attachMenuOpen ? (
+                          <motion.span
+                            key="attach-close"
+                            initial={{ opacity: 0, rotate: -90, scale: 0.45 }}
+                            animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                            exit={{ opacity: 0, rotate: 90, scale: 0.45 }}
+                            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                            className="inline-flex items-center justify-center"
+                          >
+                            <X className="w-4 h-4" />
+                          </motion.span>
+                        ) : (
+                          <motion.span
+                            key="attach-paperclip"
+                            initial={{ opacity: 0, rotate: 90, scale: 0.45 }}
+                            animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                            exit={{ opacity: 0, rotate: -90, scale: 0.45 }}
+                            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                            className="inline-flex items-center justify-center"
+                          >
+                            <Paperclip className="w-4 h-4" />
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
+                    </div>
                   </motion.button>
 
+                  {!isDirectScope && (
+                    <motion.button
+                      key="composer-call"
+                      type="button"
+                      initial={{ x: -24, opacity: 0, scale: 0.72 }}
+                      animate={{
+                        x: 0,
+                        opacity: 1,
+                        scale: 1,
+                        transition: { duration: 0.22, delay: 0.08, ease: [0.22, 1, 0.36, 1] },
+                      }}
+                      exit={{
+                        x: -24,
+                        opacity: 0,
+                        scale: 0.72,
+                        transition: { duration: 0.16, delay: 0.045, ease: [0.4, 0, 1, 1] },
+                      }}
+                      disabled={isConnectingCall}
+                      onClick={onCallClick}
+                      aria-label={
+                        inCall
+                          ? 'Return to active audio call'
+                          : callActive
+                            ? 'Join active audio call'
+                            : 'Start group audio call'
+                      }
+                      title={
+                        inCall
+                          ? 'Open Call Room'
+                          : callActive
+                            ? 'Join live audio call'
+                            : 'Start group audio call'
+                      }
+                      style={
+                        inCall || callActive
+                          ? undefined
+                          : { color: themePalette.iconColor }
+                      }
+                      className={`p-2 rounded-xl transition-colors shrink-0 cursor-pointer ${
+                        inCall || callActive
+                          ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                          : 'composer-theme-btn'
+                      }`}
+                    >
+                      <Phone className="w-4 h-4" />
+                    </motion.button>
+                  )}
+
+                  {!isDirectScope && (
+                    <motion.button
+                      key="composer-payment"
+                      type="button"
+                      initial={{ x: -24, opacity: 0, scale: 0.72 }}
+                      animate={{
+                        x: 0,
+                        opacity: 1,
+                        scale: 1,
+                        transition: { duration: 0.22, delay: 0.04, ease: [0.22, 1, 0.36, 1] },
+                      }}
+                      exit={{
+                        x: -24,
+                        opacity: 0,
+                        scale: 0.72,
+                        transition: { duration: 0.16, delay: 0.09, ease: [0.4, 0, 1, 1] },
+                      }}
+                      disabled={isRecordingVoice && !disableVoiceComposer}
+                      onClick={() => onOpenPaymentPage?.()}
+                      aria-label="Send Community Payment (₹)"
+                      title="Community Payment (₹)"
+                      style={{ color: themePalette.iconColor }}
+                      className="composer-theme-btn p-2 rounded-xl disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
+                    >
+                      <IndianRupee className="w-4 h-4" />
+                    </motion.button>
+                  )}
+
+                  {/* 14M28 Neon World Gamepad Trigger (Arcade Hub in Group, Game VS Battle in DM) */}
                   <motion.button
-                    key="composer-call"
+                    key="composer-gameworld"
                     type="button"
                     initial={{ x: -24, opacity: 0, scale: 0.72 }}
                     animate={{
                       x: 0,
                       opacity: 1,
                       scale: 1,
-                      transition: { duration: 0.22, delay: 0.08, ease: [0.22, 1, 0.36, 1] },
+                      transition: { duration: 0.22, delay: 0.02, ease: [0.22, 1, 0.36, 1] },
                     }}
                     exit={{
                       x: -24,
                       opacity: 0,
                       scale: 0.72,
-                      transition: { duration: 0.16, delay: 0.045, ease: [0.4, 0, 1, 1] },
-                    }}
-                    disabled={isConnectingCall}
-                    onClick={onCallClick}
-                    aria-label={
-                      inCall
-                        ? 'Return to active audio call'
-                        : callActive
-                          ? 'Join active audio call'
-                          : 'Start group audio call'
-                    }
-                    title={
-                      inCall
-                        ? 'Open Call Room'
-                        : callActive
-                          ? 'Join live audio call'
-                          : 'Start group audio call'
-                    }
-                    className={`p-2 rounded-xl transition-colors shrink-0 cursor-pointer ${
-                      inCall || callActive
-                        ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-                        : 'text-[#2B174D] dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20'
-                    }`}
-                  >
-                    <Phone className="w-4 h-4" />
-                  </motion.button>
-
-                  <motion.button
-                    key="composer-payment"
-                    type="button"
-                    initial={{ x: -24, opacity: 0, scale: 0.72 }}
-                    animate={{
-                      x: 0,
-                      opacity: 1,
-                      scale: 1,
-                      transition: { duration: 0.22, delay: 0.04, ease: [0.22, 1, 0.36, 1] },
-                    }}
-                    exit={{
-                      x: -24,
-                      opacity: 0,
-                      scale: 0.72,
-                      transition: { duration: 0.16, delay: 0.09, ease: [0.4, 0, 1, 1] },
+                      transition: { duration: 0.16, delay: 0.11, ease: [0.4, 0, 1, 1] },
                     }}
                     disabled={isRecordingVoice && !disableVoiceComposer}
-                    onClick={() => onOpenPaymentPage?.()}
-                    aria-label="Send Community Payment (₹)"
-                    title="Community Payment (₹)"
-                    className="p-2 rounded-xl text-[#2B174D] dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20 disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
+                    onClick={() => (isDirectScope && onOpenGameVs ? onOpenGameVs() : onOpenGameWorld?.())}
+                    aria-label={isDirectScope ? 'Challenge in 14M28 Neon World VS' : '14M28 Neon World Arcade Hub'}
+                    title={isDirectScope ? 'Challenge in 14M28 Neon World VS' : '14M28 Neon World Arcade Hub'}
+                    aria-pressed={!isDirectScope && activeView === 'gameworld'}
+                    style={
+                      !isDirectScope && activeView === 'gameworld'
+                        ? {
+                            backgroundColor: themePalette.accentBg,
+                            color: themePalette.buttonOnAccentText,
+                          }
+                        : { color: themePalette.iconColor }
+                    }
+                    className={`p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-40 ${
+                      !isDirectScope && activeView === 'gameworld' ? 'shadow-xs' : 'composer-theme-btn'
+                    }`}
                   >
-                    <IndianRupee className="w-4 h-4" />
+                    <GameWorldIcon className="w-4 h-4" />
                   </motion.button>
 
                   <motion.button
@@ -854,7 +1307,8 @@ export const Composer: React.FC<ComposerProps> = ({
                     onClick={() => onOpenLocationPage?.()}
                     aria-label="Share Location via Google Maps"
                     title="Share Location via Google Maps"
-                    className="p-2 rounded-xl text-[#2B174D] dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20 disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
+                    style={{ color: themePalette.iconColor }}
+                    className="composer-theme-btn p-2 rounded-xl disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
                   >
                     <MapPin className="w-4 h-4" />
                   </motion.button>
@@ -864,14 +1318,58 @@ export const Composer: React.FC<ComposerProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {isRecordingVoice && !disableVoiceComposer ? (
+            {isEditingMode ? (
+              <>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.95 }}
+                  disabled={isModerating}
+                  onClick={() => onCancelEdit?.()}
+                  aria-label="Cancel editing message"
+                  title="Cancel editing"
+                  style={{
+                    backgroundColor: themePalette.subStripBg,
+                    borderColor: themePalette.subStripBorder,
+                    color: themePalette.primaryText,
+                  }}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer shrink-0 disabled:opacity-45"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Cancel</span>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.95 }}
+                  disabled={isModerating || !canResendEdit}
+                  onClick={handleTriggerSend}
+                  aria-label="Resend edited message"
+                  title="Resend edited message"
+                  style={{
+                    backgroundColor: themePalette.accentBg,
+                    color: themePalette.buttonOnAccentText,
+                  }}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-semibold disabled:opacity-40 transition-colors shadow-xs cursor-pointer shrink-0"
+                >
+                  {isModerating ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RotateCw className="w-3.5 h-3.5" />
+                  )}
+                  <span>Resend</span>
+                </motion.button>
+              </>
+            ) : isRecordingVoice && !disableVoiceComposer ? (
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.94 }}
                 onClick={onStopAndSendVoiceRecording}
                 aria-label="Send voice message"
                 title="Send voice message"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-xl transition-colors cursor-pointer bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:text-white dark:hover:bg-purple-400 shadow-xs"
+                style={{
+                  backgroundColor: themePalette.accentBg,
+                  color: themePalette.buttonOnAccentText,
+                }}
+                className="inline-flex items-center justify-center w-9 h-9 rounded-xl transition-colors cursor-pointer shadow-xs"
               >
                 <ArrowUp className="w-4 h-4" />
               </motion.button>
@@ -879,25 +1377,54 @@ export const Composer: React.FC<ComposerProps> = ({
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.94 }}
-                disabled={isModerating || !hasContentToSend}
+                disabled={isModerating || !hasContentToSend || hasUploadingAttachments}
                 onClick={handleTriggerSend}
                 aria-label={
-                  activeBotMode
-                    ? 'Send message to @MrBot'
-                    : isReplyingToAi
-                      ? 'Send reply to AI'
-                      : 'Send message'
+                  hasUploadingAttachments
+                    ? `Uploading video ${averageUploadPercent}%`
+                    : activeBotMode
+                      ? 'Send message to @MrBot'
+                      : isReplyingToAi
+                        ? 'Send reply to AI'
+                        : 'Send message'
                 }
                 title={
-                  activeBotMode
-                    ? 'Send message to @MrBot'
-                    : isReplyingToAi
-                      ? 'Send reply to AI'
-                      : 'Send message'
+                  hasUploadingAttachments
+                    ? `Uploading video (${averageUploadPercent}%)…`
+                    : activeBotMode
+                      ? 'Send message to @MrBot'
+                      : isReplyingToAi
+                        ? 'Send reply to AI'
+                        : 'Send message'
                 }
-                className="inline-flex items-center justify-center w-9 h-9 rounded-xl transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:text-white dark:hover:bg-purple-400 shadow-xs"
+                style={
+                  activeBotMode
+                    ? undefined
+                    : {
+                        backgroundColor: themePalette.accentBg,
+                        color: themePalette.buttonOnAccentText,
+                      }
+                }
+                className={`inline-flex items-center justify-center h-9 rounded-xl transition-colors disabled:cursor-not-allowed cursor-pointer shadow-xs ${
+                  activeBotMode
+                    ? 'bg-purple-600 text-white hover:bg-purple-700 dark:bg-purple-500 dark:hover:bg-purple-400'
+                    : ''
+                } ${
+                  hasUploadingAttachments
+                    ? 'px-2.5 gap-1.5 opacity-90'
+                    : 'w-9 disabled:opacity-40'
+                }`}
               >
-                <ArrowUp className="w-4 h-4" />
+                {hasUploadingAttachments ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span className="text-[11px] font-bold tabular-nums">
+                      {averageUploadPercent}%
+                    </span>
+                  </>
+                ) : (
+                  <ArrowUp className="w-4 h-4" />
+                )}
               </motion.button>
             ) : (
               <motion.button
@@ -907,13 +1434,18 @@ export const Composer: React.FC<ComposerProps> = ({
                 onClick={onStartVoiceRecording}
                 aria-label="Record voice message"
                 title="Record voice message"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-xl transition-colors disabled:opacity-35 cursor-pointer bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:text-white dark:hover:bg-purple-400 shadow-xs"
+                style={{
+                  backgroundColor: themePalette.accentBg,
+                  color: themePalette.buttonOnAccentText,
+                }}
+                className="inline-flex items-center justify-center w-9 h-9 rounded-xl transition-colors disabled:opacity-35 cursor-pointer shadow-xs"
               >
                 <Mic className="w-4 h-4" />
               </motion.button>
             )}
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

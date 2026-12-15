@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext';
 import { LocationMetadata } from '../types/chat';
+import { PoweredByEcoFooter } from './PoweredByEcoFooter';
 
 interface LocationPickerPageProps {
   onConfirm: (location: LocationMetadata) => void;
@@ -765,6 +766,8 @@ export const LocationPickerPage: React.FC<LocationPickerPageProps> = ({
             </button>
           </div>
         </div>
+
+        <PoweredByEcoFooter className="pt-2" />
       </div>
     </div>
   );
@@ -854,6 +857,8 @@ export const LocationViewerPage: React.FC<LocationViewerPageProps> = ({
             />
           )}
         </div>
+
+        <PoweredByEcoFooter className="pt-1" />
       </div>
     </div>
   );

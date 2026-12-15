@@ -24,6 +24,7 @@ import {
 } from '../services/communityFirestore';
 import { BanDetails, UnbanRequest } from '../types/chat';
 import { BeepBoopIcon } from './BeepBoopIcon';
+import { PoweredByEcoFooter } from './PoweredByEcoFooter';
 import { VerifiedBadge } from './VerifiedBadge';
 
 const MAX_SCREENSHOTS = 5;
@@ -173,12 +174,16 @@ export const BannedAppealScreen: React.FC<BannedAppealScreenProps> = ({
   const handleSelectScreenshots = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = '';
-    if (files.length === 0) return;
+    const inputEl = e.currentTarget;
+    const files = Array.from(inputEl.files || []);
+    if (files.length === 0) {
+      inputEl.value = '';
+      return;
+    }
 
     const remaining = MAX_SCREENSHOTS - screenshots.length;
     if (remaining <= 0) {
+      inputEl.value = '';
       setError(`You can attach up to ${MAX_SCREENSHOTS} proof screenshots maximum.`);
       return;
     }
@@ -205,6 +210,7 @@ export const BannedAppealScreen: React.FC<BannedAppealScreenProps> = ({
           : 'Could not attach selected screenshot(s).'
       );
     } finally {
+      inputEl.value = '';
       setProcessingImages(false);
     }
   };
@@ -473,11 +479,13 @@ export const BannedAppealScreen: React.FC<BannedAppealScreenProps> = ({
                             onClick={() => setPreviewSrc(src)}
                             className="aspect-square rounded-xl overflow-hidden border border-purple-400/40 dark:border-purple-300/25 hover:opacity-90 transition-opacity cursor-pointer"
                           >
-                            <img
-                              src={src}
-                              alt={`Appeal proof ${idx + 1}`}
-                              className="w-full h-full object-cover"
-                            />
+                            {src ? (
+                              <img
+                                src={src}
+                                alt={`Appeal proof ${idx + 1}`}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : null}
                           </button>
                         ))}
                       </div>
@@ -575,11 +583,13 @@ export const BannedAppealScreen: React.FC<BannedAppealScreenProps> = ({
                           className="w-full h-full cursor-pointer"
                           aria-label={`Preview proof screenshot ${idx + 1}`}
                         >
-                          <img
-                            src={src}
-                            alt={`Proof screenshot ${idx + 1}`}
-                            className="w-full h-full object-cover"
-                          />
+                          {src ? (
+                            <img
+                              src={src}
+                              alt={`Proof screenshot ${idx + 1}`}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : null}
                         </button>
                         <button
                           type="button"
@@ -686,6 +696,8 @@ export const BannedAppealScreen: React.FC<BannedAppealScreenProps> = ({
           </div>
         )}
       </AnimatePresence>
+
+      <PoweredByEcoFooter className="mt-4" />
     </div>
   );
 };

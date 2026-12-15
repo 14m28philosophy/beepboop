@@ -22,6 +22,7 @@ import {
 import { getAvatarColorClass, getFirstLetter } from '../data/communityProfiles';
 import { CallParticipant, IncomingCallAlert, MemberProfile } from '../types/chat';
 import { VerifiedBadge } from './VerifiedBadge';
+import { PoweredByEcoFooter } from './PoweredByEcoFooter';
 
 function formatCallTime(totalSeconds: number): string {
   const hrs = Math.floor(totalSeconds / 3600);
@@ -382,6 +383,7 @@ interface VoiceCallPageProps {
   onlineInvitees: MemberProfile[];
   audioLevels: Record<string, number>;
   avatarByMemberId?: Record<string, string>;
+  subscriptionVerifiedByMemberId?: Record<string, boolean>;
   onJoinCall: () => void;
   onLeaveCall: () => void;
   onEndCallForEveryone: () => void;
@@ -409,6 +411,7 @@ export const VoiceCallPage: React.FC<VoiceCallPageProps> = ({
   onlineInvitees,
   audioLevels,
   avatarByMemberId = {},
+  subscriptionVerifiedByMemberId = {},
   onJoinCall,
   onLeaveCall,
   onEndCallForEveryone,
@@ -754,7 +757,12 @@ export const VoiceCallPage: React.FC<VoiceCallPageProps> = ({
                           {p.fullName}
                           {isSelf ? ' (You)' : ''}
                         </span>
-                        {(p.isFounder || p.verified) && <VerifiedBadge size={15} />}
+                        {(p.isFounder || p.verified) && (
+                          <VerifiedBadge
+                            variant={subscriptionVerifiedByMemberId[p.memberId] ? 'app' : 'verified'}
+                            size={15}
+                          />
+                        )}
                       </div>
                       <div className="text-xs text-purple-200/75">
                         {p.roleTitle} ·{' '}
@@ -1015,6 +1023,7 @@ export const VoiceCallPage: React.FC<VoiceCallPageProps> = ({
             </button>
           </div>
         </div>
+        <PoweredByEcoFooter tone="on-dark" className="pt-2 pb-0" />
       </div>
     </motion.div>
   );

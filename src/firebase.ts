@@ -1,15 +1,50 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createFirestoreDb(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestoreDb();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({
   prompt: 'select_account',
 });
+
+async function testConnection(): Promise<void> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+if (typeof window !== 'undefined') {
+  void testConnection();
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -37,6 +72,62 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function isTransientFirestoreError(error: unknown): boolean {
+  const raw =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : String(error ?? '');
+  const lower = raw.toLowerCase();
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  if (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'cancelled' ||
+    code === 'aborted'
+  ) {
+    return true;
+  }
+  return (
+    lower.includes('code=unavailable') ||
+    lower.includes('unavailable') ||
+    lower.includes('client is offline') ||
+    lower.includes('could not reach cloud firestore backend') ||
+    lower.includes('the operation could not be completed') ||
+    lower.includes('network request failed') ||
+    lower.includes('failed to fetch')
+  );
+}
+
+export function extractFriendlyFirestoreMessage(
+  error: unknown,
+  fallback = 'Something went wrong while connecting to the server.'
+): string {
+  if (isTransientFirestoreError(error)) {
+    return 'Could not reach the server right now. Check your internet connection and try again.';
+  }
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  if (!msg) return fallback;
+  if (msg.startsWith('{') && msg.includes('"error"')) {
+    try {
+      const parsed = JSON.parse(msg) as { error?: string };
+      if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        if (isTransientFirestoreError(parsed.error)) {
+          return 'Could not reach the server right now. Check your internet connection and try again.';
+        }
+        return parsed.error;
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+  return msg;
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -62,5 +153,3 @@ export function handleFirestoreError(
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
-
-

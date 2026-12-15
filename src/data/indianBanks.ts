@@ -1,4 +1,4 @@
-import { PaymentAppPreference } from '../types/chat';
+import type { PaymentAppPreference } from '../types/chat.ts';
 
 export interface IndianBankEntry {
   code: string;
@@ -8,6 +8,8 @@ export interface IndianBankEntry {
   themeColor: string;
   ifscPrefix: string;
   pspHandles: string[];
+  domain: string;
+  altDomains?: string[];
 }
 
 export const INDIAN_BANKS: IndianBankEntry[] = [
@@ -19,6 +21,8 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#1E64D8',
     ifscPrefix: 'SBIN',
     pspHandles: ['oksbi', 'sbi', 'ybl', 'ibl'],
+    domain: 'onlinesbi.sbi',
+    altDomains: ['sbi.co.in', 'bank.sbi'],
   },
   {
     code: 'HDFC',
@@ -28,6 +32,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#004C8F',
     ifscPrefix: 'HDFC',
     pspHandles: ['okhdfcbank', 'hdfcbank', 'ybl'],
+    domain: 'hdfcbank.com',
   },
   {
     code: 'ICICI',
@@ -37,6 +42,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#F37021',
     ifscPrefix: 'ICIC',
     pspHandles: ['okicici', 'icici', 'ibl'],
+    domain: 'icicibank.com',
   },
   {
     code: 'AXIS',
@@ -46,6 +52,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#97144D',
     ifscPrefix: 'UTIB',
     pspHandles: ['okaxis', 'axisbank', 'axl'],
+    domain: 'axisbank.com',
   },
   {
     code: 'KOTAK',
@@ -55,6 +62,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#ED1C24',
     ifscPrefix: 'KKBK',
     pspHandles: ['kotak', 'okaxis', 'ybl'],
+    domain: 'kotak.com',
   },
   {
     code: 'PNB',
@@ -64,6 +72,8 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#A20A3A',
     ifscPrefix: 'PUNB',
     pspHandles: ['pnb', 'oksbi', 'paytm'],
+    domain: 'pnbindia.in',
+    altDomains: ['pnb.bank.in'],
   },
   {
     code: 'BOB',
@@ -73,6 +83,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#F26522',
     ifscPrefix: 'BARB',
     pspHandles: ['barodampay', 'okhdfcbank', 'ybl'],
+    domain: 'bankofbaroda.in',
   },
   {
     code: 'CANARA',
@@ -82,6 +93,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#008FD5',
     ifscPrefix: 'CNRB',
     pspHandles: ['cnrb', 'oksbi', 'ybl'],
+    domain: 'canarabank.com',
   },
   {
     code: 'UNION',
@@ -91,6 +103,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#E11B22',
     ifscPrefix: 'UBIN',
     pspHandles: ['uboi', 'unionbank', 'ybl'],
+    domain: 'unionbankofindia.co.in',
   },
   {
     code: 'INDUSIND',
@@ -100,6 +113,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#98272A',
     ifscPrefix: 'INDB',
     pspHandles: ['indus', 'indusind', 'ybl'],
+    domain: 'indusind.com',
   },
   {
     code: 'YES',
@@ -109,6 +123,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#005197',
     ifscPrefix: 'YESB',
     pspHandles: ['yesbank', 'ybl', 'ibl'],
+    domain: 'yesbank.in',
   },
   {
     code: 'IDFC',
@@ -118,6 +133,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#9D1D27',
     ifscPrefix: 'IDFB',
     pspHandles: ['idfcbank', 'idfc', 'ybl'],
+    domain: 'idfcfirstbank.com',
   },
   {
     code: 'FEDERAL',
@@ -127,6 +143,8 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#005A9C',
     ifscPrefix: 'FDRL',
     pspHandles: ['federal', 'fbl', 'ybl'],
+    domain: 'federalbank.co.in',
+    altDomains: ['federal.bank.in'],
   },
   {
     code: 'JKB',
@@ -136,6 +154,8 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#006A4E',
     ifscPrefix: 'JAKA',
     pspHandles: ['jkbank', 'oksbi', 'ybl'],
+    domain: 'jkbank.com',
+    altDomains: ['jkb.bank.in'],
   },
   {
     code: 'INDIAN',
@@ -145,6 +165,8 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#004A8F',
     ifscPrefix: 'IDIB',
     pspHandles: ['indianbank', 'indbank', 'oksbi'],
+    domain: 'indianbank.in',
+    altDomains: ['indianbank.bank.in'],
   },
   {
     code: 'BOI',
@@ -154,6 +176,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#F58220',
     ifscPrefix: 'BKID',
     pspHandles: ['boi', 'oksbi', 'ybl'],
+    domain: 'bankofindia.co.in',
   },
   {
     code: 'CBI',
@@ -163,6 +186,8 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#0054A6',
     ifscPrefix: 'CBIN',
     pspHandles: ['centralbank', 'cbin', 'oksbi'],
+    domain: 'centralbankofindia.co.in',
+    altDomains: ['centralbank.bank.in'],
   },
   {
     code: 'IOB',
@@ -172,6 +197,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#0D47A1',
     ifscPrefix: 'IOBA',
     pspHandles: ['iob', 'oksbi'],
+    domain: 'iob.in',
   },
   {
     code: 'UCO',
@@ -181,6 +207,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#0066B3',
     ifscPrefix: 'UCBA',
     pspHandles: ['uco', 'oksbi'],
+    domain: 'ucobank.com',
   },
   {
     code: 'BOM',
@@ -190,6 +217,8 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#0072BC',
     ifscPrefix: 'MAHB',
     pspHandles: ['mahb', 'oksbi'],
+    domain: 'bankofmaharashtra.in',
+    altDomains: ['bankofmaharashtra.bank.in'],
   },
   {
     code: 'RBL',
@@ -199,6 +228,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#224099',
     ifscPrefix: 'RATN',
     pspHandles: ['rbl', 'ybl'],
+    domain: 'rblbank.com',
   },
   {
     code: 'BANDHAN',
@@ -208,6 +238,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#E31E24',
     ifscPrefix: 'BDBL',
     pspHandles: ['bandhan', 'ybl'],
+    domain: 'bandhanbank.com',
   },
   {
     code: 'SIB',
@@ -217,6 +248,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#B71C1C',
     ifscPrefix: 'SIBL',
     pspHandles: ['sib', 'ybl'],
+    domain: 'southindianbank.com',
   },
   {
     code: 'KBL',
@@ -226,6 +258,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#7B1FA2',
     ifscPrefix: 'KARB',
     pspHandles: ['kbl', 'ybl'],
+    domain: 'karnatakabank.com',
   },
   {
     code: 'KVB',
@@ -235,6 +268,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#1B5E20',
     ifscPrefix: 'KVBL',
     pspHandles: ['kvb', 'ybl'],
+    domain: 'kvb.co.in',
   },
   {
     code: 'CUB',
@@ -244,6 +278,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#0D47A1',
     ifscPrefix: 'CIUB',
     pspHandles: ['cub', 'ybl'],
+    domain: 'cityunionbank.com',
   },
   {
     code: 'AU',
@@ -253,6 +288,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#5B2C83',
     ifscPrefix: 'AUBL',
     pspHandles: ['aubank', 'ybl'],
+    domain: 'aubank.in',
   },
   {
     code: 'EQUITAS',
@@ -262,6 +298,8 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#004A8F',
     ifscPrefix: 'ESFB',
     pspHandles: ['equitas', 'ybl'],
+    domain: 'equitasbank.com',
+    altDomains: ['equitas.bank.in'],
   },
   {
     code: 'AIRTEL',
@@ -271,6 +309,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#E40000',
     ifscPrefix: 'AIRP',
     pspHandles: ['airtel', 'airtelpaymentsbank'],
+    domain: 'airtel.in',
   },
   {
     code: 'IPPB',
@@ -280,6 +319,8 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#C62828',
     ifscPrefix: 'IPOS',
     pspHandles: ['postbank', 'ippb'],
+    domain: 'ippbonline.com',
+    altDomains: ['ippbonline.bank.in'],
   },
   {
     code: 'PAYTM_BANK',
@@ -289,6 +330,8 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#00BAF2',
     ifscPrefix: 'PYTM',
     pspHandles: ['paytm'],
+    domain: 'paytm.com',
+    altDomains: ['paytm.bank.in'],
   },
   {
     code: 'JIO',
@@ -298,6 +341,8 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#0A2885',
     ifscPrefix: 'JIOP',
     pspHandles: ['jio'],
+    domain: 'jio.com',
+    altDomains: ['jiopayments.bank.in'],
   },
   {
     code: 'DBS',
@@ -307,6 +352,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#E31837',
     ifscPrefix: 'DBSS',
     pspHandles: ['dbs', 'ybl'],
+    domain: 'dbs.com',
   },
   {
     code: 'HSBC',
@@ -316,6 +362,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#DB0011',
     ifscPrefix: 'HSBC',
     pspHandles: ['hsbc'],
+    domain: 'hsbc.co.in',
   },
   {
     code: 'SCB',
@@ -325,6 +372,7 @@ export const INDIAN_BANKS: IndianBankEntry[] = [
     themeColor: '#0072AA',
     ifscPrefix: 'SCBL',
     pspHandles: ['scb', 'ybl'],
+    domain: 'sc.com',
   },
 ];
 
@@ -469,6 +517,29 @@ const KNOWN_UPI_PSP_SUFFIXES = new Set([
   'kmbl',
   'mahabank',
   'timecosmos',
+  'jkb',
+  'yesg',
+  'yesfam',
+  'yescred',
+  'yescurie',
+  'yestp',
+  'slc',
+  'kiwi',
+  'jar',
+  'twid',
+  'okhdfc',
+  'hdfc',
+  'bob',
+  'canara',
+  'tmb',
+  'csb',
+  'dcb',
+  'idbi',
+  'karb',
+  'ikwik',
+  'fampay',
+  'sliceaxis',
+  'slicepay',
 ]);
 
 const GIBBERISH_WORDS = new Set([
@@ -546,7 +617,12 @@ export function validateUpiIdLocal(rawUpi: string): FieldCheckResult {
   if (!handle || handle.length < 2 || !/^[a-z0-9.-]+$/.test(handle)) {
     return { valid: false, reason: 'Invalid bank/app handle after @.' };
   }
-  if (handle.includes('.com') || handle.includes('.in') || handle.includes('.org')) {
+  if (
+    /\.(com|in|org|net|edu|gov|co|co\.in|io|me)$/i.test(handle) ||
+    /^(gmail|yahoo|outlook|hotmail|icloud|proton|protonmail|rediffmail|live|msn|aol)(\.|$)/i.test(
+      handle
+    )
+  ) {
     return { valid: false, reason: 'Use a UPI handle (e.g. @okaxis, @ybl), not an email.' };
   }
   if (GIBBERISH_WORDS.has(prefix) && !KNOWN_UPI_PSP_SUFFIXES.has(handle)) {
@@ -614,18 +690,124 @@ export interface UpiAppOptionMeta {
   enLabel: string;
   hiLabel: string;
   brandColor: string;
+  domain: string;
 }
 
 export const UPI_APP_CATALOG: UpiAppOptionMeta[] = [
-  { id: 'any', enLabel: 'Any UPI App', hiLabel: 'कोई भी UPI ऐप', brandColor: '#10B981' },
-  { id: 'gpay', enLabel: 'Google Pay', hiLabel: 'Google Pay', brandColor: '#4285F4' },
-  { id: 'phonepe', enLabel: 'PhonePe', hiLabel: 'PhonePe', brandColor: '#5F259F' },
-  { id: 'paytm', enLabel: 'Paytm', hiLabel: 'Paytm', brandColor: '#00BAF2' },
-  { id: 'bhim', enLabel: 'BHIM UPI', hiLabel: 'BHIM UPI', brandColor: '#F37021' },
-  { id: 'amazonpay', enLabel: 'Amazon Pay', hiLabel: 'Amazon Pay', brandColor: '#FF9900' },
-  { id: 'cred', enLabel: 'CRED Pay', hiLabel: 'CRED Pay', brandColor: '#1A1A1A' },
-  { id: 'whatsapp', enLabel: 'WhatsApp Pay', hiLabel: 'WhatsApp Pay', brandColor: '#25D366' },
-  { id: 'supermoney', enLabel: 'Super.Money', hiLabel: 'Super.Money', brandColor: '#7C3AED' },
-  { id: 'navi', enLabel: 'Navi UPI', hiLabel: 'Navi UPI', brandColor: '#22C55E' },
-  { id: 'other', enLabel: 'Other UPI', hiLabel: 'अन्य UPI ऐप', brandColor: '#6D28D9' },
+  { id: 'any', enLabel: 'Any UPI App', hiLabel: 'कोई भी UPI ऐप', brandColor: '#10B981', domain: 'npci.org.in' },
+  { id: 'gpay', enLabel: 'Google Pay', hiLabel: 'Google Pay', brandColor: '#4285F4', domain: 'pay.google.com' },
+  { id: 'phonepe', enLabel: 'PhonePe', hiLabel: 'PhonePe', brandColor: '#5F259F', domain: 'phonepe.com' },
+  { id: 'paytm', enLabel: 'Paytm', hiLabel: 'Paytm', brandColor: '#00BAF2', domain: 'paytm.com' },
+  { id: 'bhim', enLabel: 'BHIM UPI', hiLabel: 'BHIM UPI', brandColor: '#F37021', domain: 'bhimupi.org.in' },
+  { id: 'amazonpay', enLabel: 'Amazon Pay', hiLabel: 'Amazon Pay', brandColor: '#FF9900', domain: 'amazon.in' },
+  { id: 'cred', enLabel: 'CRED Pay', hiLabel: 'CRED Pay', brandColor: '#1A1A1A', domain: 'cred.club' },
+  { id: 'whatsapp', enLabel: 'WhatsApp Pay', hiLabel: 'WhatsApp Pay', brandColor: '#25D366', domain: 'whatsapp.com' },
+  { id: 'supermoney', enLabel: 'Super.Money', hiLabel: 'Super.Money', brandColor: '#7C3AED', domain: 'super.money' },
+  { id: 'navi', enLabel: 'Navi UPI', hiLabel: 'Navi UPI', brandColor: '#22C55E', domain: 'navi.com' },
+  { id: 'other', enLabel: 'Other UPI', hiLabel: 'अन्य UPI ऐप', brandColor: '#6D28D9', domain: '' },
 ];
+
+export interface OtherUpiAppEntry {
+  id: string;
+  name: string;
+  shortCode: string;
+  brandColor: string;
+  domain: string;
+  altDomains?: string[];
+  aliases: string[];
+  mappedPreference?: PaymentAppPreference;
+}
+
+export const OTHER_UPI_APP_CATALOG: OtherUpiAppEntry[] = [
+  { id: 'slice', name: 'Slice UPI', shortCode: 'SL', brandColor: '#7C3AED', domain: 'sliceit.com', altDomains: ['slice.bank.in'], aliases: ['slice', 'slice upi', 'slicepay', 'slice pay'] },
+  { id: 'jupiter', name: 'Jupiter', shortCode: 'JP', brandColor: '#E15A3E', domain: 'jupiter.money', aliases: ['jupiter', 'jupiter money', 'jupiter upi'] },
+  { id: 'fampay', name: 'FamPay', shortCode: 'FP', brandColor: '#F59E0B', domain: 'famapp.in', aliases: ['fampay', 'fam', 'famapp', 'fam upi'] },
+  { id: 'groww', name: 'Groww Pay', shortCode: 'GR', brandColor: '#00D09C', domain: 'groww.in', aliases: ['groww', 'groww pay', 'groww upi'] },
+  { id: 'mobikwik', name: 'MobiKwik', shortCode: 'MK', brandColor: '#008CFF', domain: 'mobikwik.com', aliases: ['mobikwik', 'mobi', 'kwik', 'zip upi'] },
+  { id: 'kiwi', name: 'Kiwi UPI', shortCode: 'KW', brandColor: '#16A34A', domain: 'gokiwi.in', aliases: ['kiwi', 'kiwi upi', 'gokiwi'] },
+  { id: 'payzapp', name: 'PayZapp', shortCode: 'PZ', brandColor: '#004C8F', domain: 'hdfcbank.com', aliases: ['payzapp', 'hdfc payzapp'] },
+  { id: 'tataneu', name: 'Tata Neu', shortCode: 'TN', brandColor: '#9D174D', domain: 'tataneu.com', aliases: ['tata neu', 'tataneu', 'neu upi', 'tata pay'] },
+  { id: 'freecharge', name: 'Freecharge', shortCode: 'FC', brandColor: '#EA580C', domain: 'freecharge.in', aliases: ['freecharge', 'fc upi'] },
+  { id: 'bajajpay', name: 'Bajaj Pay', shortCode: 'BJ', brandColor: '#0284C7', domain: 'bajajfinserv.in', aliases: ['bajaj', 'bajaj pay', 'bajaj finserv'] },
+  { id: 'airtel', name: 'Airtel Thanks', shortCode: 'AT', brandColor: '#E40000', domain: 'airtel.in', aliases: ['airtel', 'airtel thanks', 'airtel pay', 'airtel upi'] },
+  { id: 'samsung', name: 'Samsung Wallet', shortCode: 'SW', brandColor: '#1428A0', domain: 'samsung.com', aliases: ['samsung', 'samsung pay', 'samsung wallet'] },
+  { id: 'imobile', name: 'iMobile Pay', shortCode: 'iM', brandColor: '#F37021', domain: 'icicibank.com', aliases: ['imobile', 'imobile pay', 'icici imobile'] },
+  { id: 'yono', name: 'YONO SBI', shortCode: 'YN', brandColor: '#1E64D8', domain: 'onlinesbi.sbi', altDomains: ['sbi.co.in'], aliases: ['yono', 'yono sbi', 'sbi pay', 'bhim sbi pay'] },
+  { id: 'kotak811', name: 'Kotak 811', shortCode: 'K8', brandColor: '#ED1C24', domain: 'kotak.com', aliases: ['kotak', 'kotak 811', 'kotak upi', 'kaypay'] },
+  { id: 'fi', name: 'Fi Money', shortCode: 'Fi', brandColor: '#0D9488', domain: 'fi.money', aliases: ['fi', 'fi money', 'fi upi'] },
+  { id: 'pop', name: 'POP UPI', shortCode: 'PP', brandColor: '#DB2777', domain: 'popclub.co', aliases: ['pop', 'pop upi', 'popclub'] },
+  { id: 'bobworld', name: 'bob World UPI', shortCode: 'BW', brandColor: '#F26522', domain: 'bankofbaroda.in', aliases: ['bob world', 'bob upi', 'baroda pay'] },
+  { id: 'gpay', name: 'Google Pay', shortCode: 'GP', brandColor: '#4285F4', domain: 'pay.google.com', aliases: ['gpay', 'google pay', 'tez'], mappedPreference: 'gpay' },
+  { id: 'phonepe', name: 'PhonePe', shortCode: 'Pe', brandColor: '#5F259F', domain: 'phonepe.com', aliases: ['phonepe', 'phone pe', 'phonepay'], mappedPreference: 'phonepe' },
+  { id: 'paytm', name: 'Paytm', shortCode: 'PT', brandColor: '#00BAF2', domain: 'paytm.com', aliases: ['paytm', 'paytm upi'], mappedPreference: 'paytm' },
+  { id: 'bhim', name: 'BHIM UPI', shortCode: 'BH', brandColor: '#F37021', domain: 'bhimupi.org.in', aliases: ['bhim', 'bhim upi'], mappedPreference: 'bhim' },
+  { id: 'amazonpay', name: 'Amazon Pay', shortCode: 'AZ', brandColor: '#FF9900', domain: 'amazon.in', aliases: ['amazon', 'amazon pay', 'apay'], mappedPreference: 'amazonpay' },
+  { id: 'cred', name: 'CRED Pay', shortCode: 'CR', brandColor: '#1A1A1A', domain: 'cred.club', aliases: ['cred', 'cred pay', 'cred upi'], mappedPreference: 'cred' },
+  { id: 'whatsapp', name: 'WhatsApp Pay', shortCode: 'WA', brandColor: '#25D366', domain: 'whatsapp.com', aliases: ['whatsapp', 'whatsapp pay', 'wa pay'], mappedPreference: 'whatsapp' },
+  { id: 'supermoney', name: 'Super.Money', shortCode: 'SM', brandColor: '#7C3AED', domain: 'super.money', aliases: ['supermoney', 'super money', 'super.money'], mappedPreference: 'supermoney' },
+  { id: 'navi', name: 'Navi UPI', shortCode: 'NV', brandColor: '#15803D', domain: 'navi.com', aliases: ['navi', 'navi upi'], mappedPreference: 'navi' },
+];
+
+export function resolveOtherUpiApp(input: string): OtherUpiAppEntry | null {
+  const cleaned = cleanBankToken(input);
+  if (!cleaned) return null;
+
+  for (const app of OTHER_UPI_APP_CATALOG) {
+    if (cleanBankToken(app.name) === cleaned || app.id === cleaned) return app;
+    if (app.aliases.some((alias) => cleanBankToken(alias) === cleaned)) return app;
+  }
+
+  for (const app of OTHER_UPI_APP_CATALOG) {
+    if (
+      cleanBankToken(app.name).startsWith(cleaned) ||
+      app.aliases.some((alias) => cleanBankToken(alias).startsWith(cleaned))
+    ) {
+      return app;
+    }
+  }
+
+  if (cleaned.length >= 3) {
+    for (const app of OTHER_UPI_APP_CATALOG) {
+      if (
+        cleanBankToken(app.name).includes(cleaned) ||
+        cleaned.includes(app.id) ||
+        app.aliases.some((alias) => {
+          const a = cleanBankToken(alias);
+          return a.length >= 3 && (cleaned.includes(a) || a.includes(cleaned));
+        })
+      ) {
+        return app;
+      }
+    }
+  }
+
+  return null;
+}
+
+export function getOtherUpiSuggestions(input: string, limit = 6): OtherUpiAppEntry[] {
+  const cleaned = cleanBankToken(input);
+  const thirdPartyApps = OTHER_UPI_APP_CATALOG.filter((a) => !a.mappedPreference);
+  if (!cleaned) return thirdPartyApps.slice(0, limit);
+
+  const exact: OtherUpiAppEntry[] = [];
+  const prefix: OtherUpiAppEntry[] = [];
+  const contains: OtherUpiAppEntry[] = [];
+
+  for (const app of OTHER_UPI_APP_CATALOG) {
+    const canon = cleanBankToken(app.name);
+    const aliasExact = app.aliases.some((a) => cleanBankToken(a) === cleaned);
+    const aliasPrefix = app.aliases.some((a) => cleanBankToken(a).startsWith(cleaned));
+    const aliasContains = app.aliases.some((a) => cleanBankToken(a).includes(cleaned));
+
+    if (canon === cleaned || aliasExact) {
+      exact.push(app);
+    } else if (canon.startsWith(cleaned) || aliasPrefix) {
+      prefix.push(app);
+    } else if (canon.includes(cleaned) || aliasContains) {
+      contains.push(app);
+    }
+  }
+
+  return [...exact, ...prefix, ...contains].slice(0, limit);
+}
+

@@ -1,49 +1,11 @@
-import React, { useMemo, useState } from 'react';
-import { BarChart3, PieChart, TrendingUp } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
+import { BarChart3, PieChart, Sparkles, TrendingUp } from 'lucide-react';
 import { BotChartData } from '../types/chat';
+import { getPaletteForChartTheme, resolveCssColor } from '../utils/botStyles';
 
 interface BotChartCardProps {
   chart: BotChartData;
 }
-
-const SERIES_PALETTE = [
-  {
-    bar: 'bg-purple-600 dark:bg-purple-400',
-    dot: 'bg-purple-600 dark:bg-purple-400',
-    stroke: '#7C3AED',
-    strokeDark: '#C084FC',
-  },
-  {
-    bar: 'bg-indigo-500 dark:bg-indigo-400',
-    dot: 'bg-indigo-500 dark:bg-indigo-400',
-    stroke: '#6366F1',
-    strokeDark: '#818CF8',
-  },
-  {
-    bar: 'bg-emerald-500 dark:bg-emerald-400',
-    dot: 'bg-emerald-500 dark:bg-emerald-400',
-    stroke: '#10B981',
-    strokeDark: '#34D399',
-  },
-  {
-    bar: 'bg-rose-500 dark:bg-rose-400',
-    dot: 'bg-rose-500 dark:bg-rose-400',
-    stroke: '#F43F5E',
-    strokeDark: '#FB7185',
-  },
-  {
-    bar: 'bg-sky-500 dark:bg-sky-400',
-    dot: 'bg-sky-500 dark:bg-sky-400',
-    stroke: '#0EA5E9',
-    strokeDark: '#38BDF8',
-  },
-  {
-    bar: 'bg-amber-500 dark:bg-amber-400',
-    dot: 'bg-amber-500 dark:bg-amber-400',
-    stroke: '#F59E0B',
-    strokeDark: '#FBBF24',
-  },
-];
 
 function formatNumber(n: number): string {
   if (Number.isInteger(n)) return n.toLocaleString();
@@ -53,6 +15,11 @@ function formatNumber(n: number): string {
 export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<'bar' | 'donut' | 'line'>(chart.type);
+  const uid = useId().replace(/:/g, '_');
+
+  useEffect(() => {
+    setViewMode(chart.type);
+  }, [chart.type]);
 
   const totalValue = useMemo(
     () => chart.data.reduce((sum, item) => sum + Math.max(0, item.value), 0),
@@ -64,10 +31,65 @@ export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
     [chart.data]
   );
 
-  if (!chart.data || chart.data.length === 0) return null;
+  const avgValue = useMemo(
+    () => (chart.data.length > 0 ? totalValue / chart.data.length : 0),
+    [chart.data.length, totalValue]
+  );
 
-  const activePoint =
-    activeIndex !== null && chart.data[activeIndex] ? chart.data[activeIndex] : null;
+  const peakPoint = useMemo(() => {
+    if (chart.data.length === 0) return null;
+    return chart.data.reduce(
+      (best, cur) => (cur.value > best.value ? cur : best),
+      chart.data[0]
+    );
+  }, [chart.data]);
+
+  const palette = useMemo(
+    () => getPaletteForChartTheme(chart.colorTheme, chart.colors),
+    [chart.colorTheme, chart.colors]
+  );
+
+  const resolvedPointColors = useMemo(
+    () =>
+      chart.data.map(
+        (pt, idx) =>
+          resolveCssColor(pt.color) ||
+          palette[idx % palette.length] ||
+          '#7C3AED'
+      ),
+    [chart.data, palette]
+  );
+
+  const isRainbowTheme = chart.colorTheme === 'rainbow';
+  const isMixTheme =
+    chart.colorTheme === 'mix' ||
+    chart.colorTheme === 'sunset' ||
+    chart.colorTheme === 'neon' ||
+    chart.colorTheme === 'ocean' ||
+    chart.colorTheme === 'forest' ||
+    chart.colorTheme === 'gold' ||
+    chart.colorTheme === 'pastel' ||
+    Boolean(chart.colors && chart.colors.length >= 2);
+
+  const primaryAccent = useMemo(
+    () => resolveCssColor(chart.accentColor) || palette[0] || '#7C3AED',
+    [chart.accentColor, palette]
+  );
+
+  const rainbowBarGradient =
+    'linear-gradient(90deg, #EF4444 0%, #F97316 18%, #FACC15 36%, #22C55E 54%, #06B6D4 72%, #3B82F6 86%, #EC4899 100%)';
+
+  const multiMixGradient = useMemo(() => {
+    const stops =
+      resolvedPointColors.length >= 2
+        ? resolvedPointColors.slice(0, 8)
+        : palette.slice(0, 8);
+    if (stops.length < 2) return primaryAccent;
+    const step = 100 / (stops.length - 1);
+    return `linear-gradient(90deg, ${stops
+      .map((c, idx) => `${c} ${Math.round(idx * step)}%`)
+      .join(', ')})`;
+  }, [palette, primaryAccent, resolvedPointColors]);
 
   const donutSegments = useMemo(() => {
     const radius = 44;
@@ -88,10 +110,10 @@ export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
         dashLength,
         dashOffset,
         percent: totalValue > 0 ? Math.round(ratio * 100) : 0,
-        color: SERIES_PALETTE[idx % SERIES_PALETTE.length],
+        strokeColor: resolvedPointColors[idx] || '#7C3AED',
       };
     });
-  }, [chart.data, totalValue]);
+  }, [chart.data, resolvedPointColors, totalValue]);
 
   const lineGeometry = useMemo(() => {
     const width = 360;
@@ -108,7 +130,13 @@ export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
       const x =
         count === 1 ? padLeft + plotW / 2 : padLeft + (i / (count - 1)) * plotW;
       const y = padTop + plotH - (Math.max(0, pt.value) / maxValue) * plotH;
-      return { x, y, pt, i };
+      return {
+        x,
+        y,
+        pt,
+        i,
+        color: resolvedPointColors[i] || primaryAccent,
+      };
     });
 
     const linePath = coords
@@ -122,10 +150,31 @@ export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
         : '';
 
     return { width, height, padTop, padBottom, plotH, coords, linePath, areaPath };
-  }, [chart.data, maxValue]);
+  }, [chart.data, maxValue, primaryAccent, resolvedPointColors]);
+
+  if (!chart.data || chart.data.length === 0) return null;
+
+  const activePoint =
+    activeIndex !== null && chart.data[activeIndex] ? chart.data[activeIndex] : null;
+
+  const lineStrokeStops =
+    isRainbowTheme || isMixTheme
+      ? palette
+      : resolvedPointColors.length >= 2
+        ? resolvedPointColors
+        : [primaryAccent, primaryAccent];
+
+  const cardThemeClass = isRainbowTheme
+    ? 'border-pink-400/50 dark:border-pink-400/35 bg-gradient-to-br from-rose-50/90 via-amber-50/85 to-sky-50/90 dark:from-[#2B1539]/90 dark:via-[#1F1A3F]/90 dark:to-[#13293D]/90'
+    : 'border-purple-400/35 dark:border-purple-300/20 bg-[#E2D6F9]/85 dark:bg-[#23153E]/90';
+
+  const lineFillId = `mrbotLineFill_${uid}`;
+  const lineStrokeId = `mrbotLineStroke_${uid}`;
 
   return (
-    <div className="relative z-10 mt-2 rounded-xl border border-purple-400/35 dark:border-purple-300/20 bg-[#E2D6F9]/85 dark:bg-[#23153E]/90 p-3.5 sm:p-4 space-y-3 whitespace-normal">
+    <div
+      className={`relative z-10 mt-2 rounded-xl border p-3.5 sm:p-4 space-y-3 whitespace-normal ${cardThemeClass}`}
+    >
       {/* Header + Compact Type Switcher */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-0.5">
@@ -189,14 +238,52 @@ export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
         </div>
       </div>
 
+      {/* Compact Summary Breakdown Strip */}
+      <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+        <div className="rounded-lg bg-white/55 dark:bg-white/5 px-2.5 py-1.5 border border-purple-400/20 dark:border-purple-300/10 min-w-0">
+          <div className="text-[9.5px] uppercase tracking-wider text-purple-800/70 dark:text-purple-200/65 font-semibold">
+            Total
+          </div>
+          <div className="font-mono font-bold text-[#210F3F] dark:text-white truncate tabular-nums">
+            {formatNumber(totalValue)}
+          </div>
+        </div>
+        <div className="rounded-lg bg-white/55 dark:bg-white/5 px-2.5 py-1.5 border border-purple-400/20 dark:border-purple-300/10 min-w-0">
+          <div className="text-[9.5px] uppercase tracking-wider text-purple-800/70 dark:text-purple-200/65 font-semibold">
+            Average
+          </div>
+          <div className="font-mono font-bold text-[#210F3F] dark:text-white truncate tabular-nums">
+            {formatNumber(avgValue)}
+          </div>
+        </div>
+        <div className="rounded-lg bg-white/55 dark:bg-white/5 px-2.5 py-1.5 border border-purple-400/20 dark:border-purple-300/10 min-w-0">
+          <div className="text-[9.5px] uppercase tracking-wider text-purple-800/70 dark:text-purple-200/65 font-semibold">
+            Top / Peak
+          </div>
+          <div className="font-semibold text-[#210F3F] dark:text-white truncate tabular-nums">
+            {peakPoint ? `${peakPoint.label} (${formatNumber(peakPoint.value)})` : '—'}
+          </div>
+        </div>
+      </div>
+
       {/* Bar View */}
       {viewMode === 'bar' && (
         <div className="space-y-2.5">
           {chart.data.map((point, idx) => {
             const val = Math.max(0, point.value);
-            const widthPct = maxValue > 0 ? Math.max(val > 0 ? 4 : 0, (val / maxValue) * 100) : 0;
+            const widthPct =
+              maxValue > 0 ? Math.max(val > 0 ? 4 : 0, (val / maxValue) * 100) : 0;
             const sharePct = totalValue > 0 ? Math.round((val / totalValue) * 100) : 0;
-            const color = SERIES_PALETTE[idx % SERIES_PALETTE.length];
+            const dotColor = resolvedPointColors[idx] || primaryAccent;
+            const hasExplicitPointColor = Boolean(resolveCssColor(point.color));
+            const barFillBackground =
+              hasExplicitPointColor
+                ? dotColor
+                : isRainbowTheme
+                  ? rainbowBarGradient
+                  : isMixTheme && chart.colorTheme === 'mix' && idx % 2 === 1
+                    ? multiMixGradient
+                    : dotColor;
             const isActive = activeIndex === idx;
 
             return (
@@ -210,7 +297,10 @@ export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
               >
                 <div className="flex items-baseline justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className={`w-2 h-2 rounded-full shrink-0 ${color.dot}`} />
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: dotColor }}
+                    />
                     <span className="font-medium text-[#210F3F] dark:text-purple-50 truncate">
                       {point.label}
                     </span>
@@ -230,10 +320,13 @@ export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
                   </div>
                 </div>
 
-                <div className="mt-1.5 h-2 w-full rounded-full bg-purple-950/10 dark:bg-white/10 overflow-hidden">
+                <div className="mt-1.5 h-2.5 w-full rounded-full bg-purple-950/10 dark:bg-white/10 overflow-hidden">
                   <div
-                    style={{ width: `${widthPct}%` }}
-                    className={`h-full rounded-full ${color.bar} transition-all duration-500`}
+                    style={{
+                      width: `${widthPct}%`,
+                      background: barFillBackground,
+                    }}
+                    className="h-full rounded-full transition-all duration-500"
                   />
                 </div>
               </div>
@@ -263,7 +356,7 @@ export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
                   r={seg.radius}
                   fill="none"
                   strokeWidth={activeIndex === seg.idx ? 17 : 14}
-                  stroke={seg.color.stroke}
+                  stroke={seg.strokeColor}
                   strokeDasharray={`${seg.dashLength} ${seg.circumference}`}
                   strokeDashoffset={seg.dashOffset}
                   onMouseEnter={() => setActiveIndex(seg.idx)}
@@ -296,7 +389,10 @@ export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${seg.color.dot}`} />
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: seg.strokeColor }}
+                  />
                   <span className="font-medium text-[#210F3F] dark:text-purple-50 truncate">
                     {seg.point.label}
                   </span>
@@ -319,9 +415,30 @@ export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
               className="w-full h-36 overflow-visible"
             >
               <defs>
-                <linearGradient id="mrbotLineFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#7C3AED" stopOpacity="0.28" />
-                  <stop offset="100%" stopColor="#7C3AED" stopOpacity="0.02" />
+                <linearGradient id={lineStrokeId} x1="0" y1="0" x2="1" y2="0">
+                  {lineStrokeStops.map((c, idx) => (
+                    <stop
+                      key={`${c}-${idx}`}
+                      offset={`${
+                        lineStrokeStops.length === 1
+                          ? 0
+                          : Math.round((idx / (lineStrokeStops.length - 1)) * 100)
+                      }%`}
+                      stopColor={c}
+                    />
+                  ))}
+                </linearGradient>
+                <linearGradient id={lineFillId} x1="0" y1="0" x2="0" y2="1">
+                  <stop
+                    offset="0%"
+                    stopColor={isRainbowTheme ? '#EC4899' : primaryAccent}
+                    stopOpacity="0.28"
+                  />
+                  <stop
+                    offset="100%"
+                    stopColor={isRainbowTheme ? '#3B82F6' : primaryAccent}
+                    stopOpacity="0.02"
+                  />
                 </linearGradient>
               </defs>
 
@@ -342,18 +459,17 @@ export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
               })}
 
               {lineGeometry.areaPath && (
-                <path d={lineGeometry.areaPath} fill="url(#mrbotLineFill)" />
+                <path d={lineGeometry.areaPath} fill={`url(#${lineFillId})`} />
               )}
 
               {lineGeometry.linePath && (
                 <path
                   d={lineGeometry.linePath}
                   fill="none"
-                  stroke="#7C3AED"
-                  strokeWidth="2.5"
+                  stroke={`url(#${lineStrokeId})`}
+                  strokeWidth="2.8"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  className="dark:stroke-purple-300"
                 />
               )}
 
@@ -369,8 +485,9 @@ export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
                     <circle
                       cx={c.x}
                       cy={c.y}
-                      r={isActive ? 5.5 : 3.8}
-                      className="fill-purple-700 dark:fill-purple-300 stroke-white dark:stroke-[#23153E]"
+                      r={isActive ? 5.8 : 4}
+                      fill={c.color}
+                      className="stroke-white dark:stroke-[#23153E]"
                       strokeWidth="1.5"
                     />
                     <text
@@ -397,6 +514,13 @@ export const BotChartCard: React.FC<BotChartCardProps> = ({ chart }) => {
             </span>
             <span>Peak: {formatNumber(maxValue)}</span>
           </div>
+        </div>
+      )}
+
+      {chart.insight && (
+        <div className="flex items-start gap-2 rounded-lg border border-purple-400/25 dark:border-purple-300/15 bg-white/55 dark:bg-white/5 px-3 py-2 text-[11px] leading-snug text-[#2B174D] dark:text-purple-100">
+          <Sparkles className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 shrink-0 mt-0.5" />
+          <span className="break-words [overflow-wrap:anywhere]">{chart.insight}</span>
         </div>
       )}
     </div>

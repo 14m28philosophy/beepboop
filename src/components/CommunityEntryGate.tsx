@@ -6,6 +6,7 @@ import {
   Camera,
   Check,
   ChevronRight,
+  Image as ImageIcon,
   IndianRupee,
   KeyRound,
   Loader2,
@@ -16,14 +17,14 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
-  Sparkles,
+  FileText,
   Trash2,
   Unlock,
   User,
   X,
 } from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext';
-import { auth } from '../firebase';
+import { auth, extractFriendlyFirestoreMessage } from '../firebase';
 import {
   checkCommunityStatus,
   createFounderCommunity,
@@ -39,6 +40,8 @@ import { BanDetails, MemberProfile } from '../types/chat';
 import { getAvatarColorClass, getFirstLetter } from '../data/communityProfiles';
 import { BannedAppealScreen } from './BannedAppealScreen';
 import { BeepBoopIcon } from './BeepBoopIcon';
+import { BeepBoopLoader } from './BeepBoopLoader';
+import { PoweredByEcoFooter } from './PoweredByEcoFooter';
 import { VerifiedBadge } from './VerifiedBadge';
 
 
@@ -225,9 +228,7 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
       }
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Could not check your community account.'
+        extractFriendlyFirestoreMessage(err, 'Could not check your community account.')
       );
     } finally {
       setCheckingAccount(false);
@@ -281,9 +282,7 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
       } catch (err) {
         if (!cancelled) {
           setError(
-            err instanceof Error
-              ? err.message
-              : 'Could not check your community account.'
+            extractFriendlyFirestoreMessage(err, 'Could not check your community account.')
           );
         }
       } finally {
@@ -368,14 +367,17 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
   };
 
   const handleGallerySelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       setAvatarStudioError('Please select a valid image file.');
+      inputEl.value = '';
       return;
     }
     const reader = new FileReader();
     reader.onload = (event) => {
+      inputEl.value = '';
       const result = event.target?.result;
       if (typeof result === 'string') {
         const img = new Image();
@@ -402,8 +404,11 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
         img.src = result;
       }
     };
+    reader.onerror = () => {
+      inputEl.value = '';
+      setAvatarStudioError('Could not read the selected photo. Please try choosing it again.');
+    };
     reader.readAsDataURL(file);
-    e.target.value = '';
   };
 
   const handleCloseAvatarStudio = () => {
@@ -516,7 +521,7 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
       className={
         isModal
           ? 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140B27]/70 backdrop-blur-xs overflow-y-auto'
-          : 'min-h-screen w-screen flex items-center justify-center p-4 sm:p-6 bg-gradient-to-br from-[#E4D8FA] via-[#DDD0F4] to-[#D1C0F0] dark:from-[#22153D] dark:via-[#1E1336] dark:to-[#180E2E] overflow-y-auto'
+          : 'min-h-screen w-screen flex flex-col items-center justify-center p-4 sm:p-6 bg-gradient-to-br from-[#E4D8FA] via-[#DDD0F4] to-[#D1C0F0] dark:from-[#22153D] dark:via-[#1E1336] dark:to-[#180E2E] overflow-y-auto'
       }
     >
       <motion.div
@@ -529,9 +534,9 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
         <div className="px-6 py-4 border-b border-purple-400/25 dark:border-purple-300/15 bg-[#DFD2F7] dark:bg-[#312056] flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <BeepBoopIcon
-              size={36}
-              variant="plain"
-              className="text-purple-700 dark:text-purple-400"
+              size={34}
+              variant="brand"
+              className="shrink-0"
             />
             <div className="min-w-0 leading-tight">
               <div className="flex items-center gap-1.5">
@@ -770,7 +775,7 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
                 About / Bio (Optional)
               </label>
               <div className="relative">
-                <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-300 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <FileText className="w-4 h-4 text-purple-600 dark:text-purple-300 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="beepboop-bio"
                   type="text"
@@ -843,17 +848,15 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
             </div>
           </form>
         ) : !authReady || checkingAccount ? (
-          <div className="p-8 text-center space-y-3">
-            <BeepBoopIcon
-              size={38}
-              variant="emblem"
-              className="mx-auto text-purple-700 dark:text-purple-300 animate-pulse"
+          <div className="p-8 text-center flex flex-col items-center justify-center">
+            <BeepBoopLoader
+              size={72}
+              label={
+                !authReady
+                  ? 'Connecting to Firebase…'
+                  : 'Loading your permanent BeepBoop account…'
+              }
             />
-            <p className="text-xs font-medium text-[#442874] dark:text-purple-200">
-              {!authReady
-                ? 'Connecting to Firebase…'
-                : 'Loading your permanent BeepBoop account…'}
-            </p>
           </div>
         ) : !firebaseUser ? (
           <div className="p-6 space-y-5">
@@ -1035,7 +1038,7 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
                 About / Bio (Optional)
               </label>
               <div className="relative">
-                <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-300 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <FileText className="w-4 h-4 text-purple-600 dark:text-purple-300 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="beepboop-bio"
                   type="text"
@@ -1220,7 +1223,7 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
                       className="p-2.5 rounded-xl border border-purple-400/40 dark:border-purple-300/25 text-purple-700 dark:text-purple-200 hover:bg-purple-300/45 dark:hover:bg-white/10 transition-colors cursor-pointer"
                       title="Choose from Gallery"
                     >
-                      <Camera className="w-4 h-4 rotate-90" />
+                      <ImageIcon className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
@@ -1311,6 +1314,8 @@ export const CommunityEntryGate: React.FC<CommunityEntryGateProps> = ({
           </div>
         )}
       </AnimatePresence>
+
+      {!isModal && <PoweredByEcoFooter className="mt-4" />}
     </div>
   );
 };

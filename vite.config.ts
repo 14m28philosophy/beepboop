@@ -8,9 +8,8 @@ import {defineConfig} from 'vite';
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(() => {
- return {
- base:'/beepboop/',
-   plugins: [
+  return {
+    plugins: [
       react(),
       tailwindcss(),
       // Copies src/assets into dist/ so root-relative URLs like

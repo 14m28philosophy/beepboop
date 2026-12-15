@@ -14,6 +14,7 @@ import {
 import { MemberProfile, PaymentMetadata } from '../types/chat';
 import { getAvatarColorClass, getFirstLetter } from '../data/communityProfiles';
 import { VerifiedBadge } from './VerifiedBadge';
+import { PoweredByEcoFooter } from './PoweredByEcoFooter';
 
 import {
   fetchOwnPaymentMethod,
@@ -234,7 +235,7 @@ export const CommunityPaymentPage: React.FC<CommunityPaymentPageProps> = ({
 
   return (
     <div className="relative z-10 flex-1 min-w-0 h-full flex flex-col bg-[#F3EEFC]/95 dark:bg-[#1C1033]/95 backdrop-blur-sm overflow-y-auto p-4 sm:p-8">
-      <div className="max-w-3xl mx-auto w-full space-y-6">
+      <div className="max-w-3xl mx-auto w-full flex-1 flex flex-col space-y-6">
         {/* Full-Page Header */}
         <div className="flex items-center justify-between gap-4 pb-3 border-b border-purple-400/20 dark:border-purple-300/15">
           <div className="flex items-center gap-3 min-w-0">
@@ -362,7 +363,12 @@ export const CommunityPaymentPage: React.FC<CommunityPaymentPageProps> = ({
                         <span className="text-sm font-bold text-[#130728] dark:text-white truncate">
                           {member.fullName}
                         </span>
-                        {member.verified && <VerifiedBadge size={14} />}
+                        {member.verified && (
+                          <VerifiedBadge
+                            variant={member.subscriptionVerified ? 'app' : 'verified'}
+                            size={14}
+                          />
+                        )}
                       </div>
                       <div className="text-xs text-[#442874] dark:text-purple-200/75 truncate flex items-center gap-1.5">
                         <span>{member.roleTitle}</span>
@@ -474,7 +480,12 @@ export const CommunityPaymentPage: React.FC<CommunityPaymentPageProps> = ({
                         <span className="text-base font-bold text-[#130728] dark:text-white truncate">
                           {selectedRecipient.fullName}
                         </span>
-                        {selectedRecipient.verified && <VerifiedBadge size={15} />}
+                        {selectedRecipient.verified && (
+                          <VerifiedBadge
+                            variant={selectedRecipient.subscriptionVerified ? 'app' : 'verified'}
+                            size={15}
+                          />
+                        )}
                       </div>
                       <div className="text-xs text-[#442874] dark:text-purple-200/80 truncate">
                         {selectedRecipient.roleTitle} · Payment Ready
@@ -626,6 +637,8 @@ export const CommunityPaymentPage: React.FC<CommunityPaymentPageProps> = ({
             )}
           </div>
         )}
+
+        <PoweredByEcoFooter className="mt-auto pt-4" />
       </div>
 
       {/* Professional English Permission & Confirmation Popups */}
@@ -732,10 +745,10 @@ export const CommunityPaymentPage: React.FC<CommunityPaymentPageProps> = ({
                       )}
                     </div>
 
-                    {/* Strict Gateway Verification (Account Holder, UPI ID, Bank Name matched against Firebase DB) */}
+                    {/* Strict Cashfree Gateway & Vault Verification */}
                     <div className="p-3.5 rounded-2xl border border-purple-400/30 dark:border-purple-300/20 bg-white/75 dark:bg-[#1B0F33]/80 space-y-2">
                       <div className="text-[11px] font-bold uppercase tracking-wider text-purple-800 dark:text-purple-200 flex items-center justify-between gap-2">
-                        <span>Gateway Verification</span>
+                        <span>Cashfree Gateway Verification</span>
                         {loadingVaultForConfirm && (
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-600 dark:text-purple-300" />
                         )}
@@ -776,7 +789,7 @@ export const CommunityPaymentPage: React.FC<CommunityPaymentPageProps> = ({
                         />
                       </div>
                       <p className="text-[10px] text-[#442874]/85 dark:text-purple-200/75 leading-snug">
-                        Matched against Firebase vault &amp; live receiver account validity before transfer.
+                        Authorizes via real-time Cashfree Payment Gateway after vault &amp; receiver validation.
                       </p>
                     </div>
 
@@ -813,12 +826,12 @@ export const CommunityPaymentPage: React.FC<CommunityPaymentPageProps> = ({
                     {isSending ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Verifying…</span>
+                        <span>Processing Cashfree…</span>
                       </>
                     ) : (
                       <>
                         <CheckCircle2 className="w-4 h-4" />
-                        <span>Accept</span>
+                        <span>{popup.kind === 'confirm_payment' ? 'Pay Now' : 'Accept'}</span>
                       </>
                     )}
                   </button>

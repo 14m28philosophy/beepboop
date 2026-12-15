@@ -1,16 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  BarChart3,
   Check,
+  CheckCheck,
+  Clock,
   Copy,
   CornerUpLeft,
+  Crown,
   Download,
-  ExternalLink,
-  Eye,
-  FileText,
+  Images,
   IndianRupee,
+  Lock,
   MapPin,
-  Music,
+  Mic,
   Pause,
   Pencil,
   Phone,
@@ -18,25 +21,71 @@ import {
   Pin,
   PinOff,
   Play,
+  Plus,
+  RotateCcw,
   SmilePlus,
+  Sparkles,
+  Swords,
   Trash2,
+  Trophy,
+  Unlock,
   Users,
+  Video,
   Volume2,
   X,
 } from 'lucide-react';
 import { getAvatarColorClass, getFirstLetter } from '../data/communityProfiles';
-import { Attachment, ChatMessage, LocationMetadata, MemberProfile } from '../types/chat';
+import {
+  AlienTabId,
+  Attachment,
+  ChatMessage,
+  DirectMessageDeliveryStatus,
+  LocationMetadata,
+  MemberProfile,
+} from '../types/chat';
+import { getBotBubbleThemeClasses } from '../utils/botStyles';
+import { getChatThemeComposerPalette } from '../utils/chatThemes';
+import { AlienAvatar } from './AlienAvatar';
 import { BeepBoopIcon } from './BeepBoopIcon';
 import { BotChartCard } from './BotChartCard';
 import { MrBotAvatar } from './MrBotAvatar';
-import { PlatformLinkIcon, getUrlHostname } from './PlatformLinkIcon';
+import {
+  DocumentAttachmentCard,
+  PhotoAttachmentCard,
+  RichLiveLinkCard,
+  RichUrlPreviewCard,
+  VideoAttachmentCard,
+} from './RichMessageMediaCards';
 import { VerifiedBadge } from './VerifiedBadge';
+import { NoteOrbitAvatar } from './NoteOrbitAvatar';
+import { getActiveMemberNote } from '../utils/statusTokenParser';
 import { findMemberMentionRanges } from '../utils/mentions';
+import { loadLocalVideoBlob } from '../utils/localVideoVault';
+import { StackedMediaDeckCard } from './StackedMediaDeckCard';
+import { PollCard } from './PollCard';
+import { GameBadgeCrest } from './GameBadgeCrest';
+import { AnimatedReactionEmoji } from './AnimatedReactionEmoji';
+import {
+  DEFAULT_QUICK_PLUSH_EMOJIS,
+  OFFICIAL_PLUSH_REACTION_CATEGORIES,
+  getPlushEmojiAsset,
+  getReactionVisualSpec,
+  isOfficialPlushEmoji,
+  normalizeEmojiKey,
+} from '../utils/animatedReactions';
+import {
+  getCachedVoiceTranscript,
+  onVoiceTranscriptUpdated,
+  transcribeVoiceAttachment,
+  VoiceTranscriptEntry,
+} from '../utils/voiceTranscription';
 
 interface MessageItemProps {
   message: ChatMessage;
   currentMemberId: string | null;
   senderAvatarUrl?: string;
+  senderMember?: MemberProfile;
+  memberById?: Record<string, MemberProfile>;
   readByMembers?: MemberProfile[];
   canFounderModerate?: boolean;
   canAdminModerate?: boolean;
@@ -51,18 +100,74 @@ interface MessageItemProps {
   onToggleSelect?: (messageId: string) => void;
   onTogglePin?: (message: ChatMessage) => void;
   onToggleReaction?: (messageId: string, emoji: string) => void;
+  onVotePoll?: (messageId: string, optionId: string) => void;
+  onTogglePollClosed?: (messageId: string, closed: boolean) => void;
   onReplyMessage: (message: ChatMessage) => void;
   onJumpToMessage: (messageId: string) => void;
   onJumpToLatestReply: (targetMessageId: string) => void;
-  onEditMessage: (id: string, nextContent: string) => void;
+  isBeingEdited?: boolean;
+  onStartEditMessage?: (message: ChatMessage) => void;
+  onResolveBotProposal?: (
+    message: ChatMessage,
+    decision: 'approved' | 'rejected'
+  ) => void;
   onDeleteMessage: (message: ChatMessage, canDeleteForEveryone: boolean) => void;
   onPreviewDocument: (attachment: Attachment) => void;
-  onPreviewMedia: (attachment: Attachment) => void;
+  onPreviewMedia: (attachment: Attachment, mediaList?: Attachment[]) => void;
   onViewLocation?: (location: LocationMetadata) => void;
+  onSelectMemberCustomStatus?: (member: MemberProfile) => void;
   memberNames?: string[];
+  getIdToken?: () => Promise<string | null>;
+  chatThemeId?: string;
+  themeMode?: 'dark' | 'light';
+  chatScope?: 'community' | 'direct';
+  dmDeliveryStatus?: DirectMessageDeliveryStatus;
+  onJoinGameVs?: (message: ChatMessage) => void;
+  onResolveGameVs?: (message: ChatMessage) => void;
+  onOpenAlienMode?: (tab?: AlienTabId) => void;
 }
 
-const QUICK_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '🔥', '🙏'] as const;
+const DEFAULT_QUICK_REACTION_EMOJIS = DEFAULT_QUICK_PLUSH_EMOJIS;
+const FAV_EMOJIS_STORAGE_KEY = 'beepboop_fav_emojis_v3';
+const FAV_EMOJIS_EVENT = 'beepboop:fav-emojis-updated';
+
+const REACTION_CATEGORIES = OFFICIAL_PLUSH_REACTION_CATEGORIES;
+
+function readFavoriteReactions(): string[] {
+  try {
+    const raw = localStorage.getItem(FAV_EMOJIS_STORAGE_KEY);
+    if (!raw) return DEFAULT_QUICK_REACTION_EMOJIS;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const seen = new Set<string>();
+      const cleaned: string[] = [];
+      for (const e of parsed) {
+        if (typeof e !== 'string') continue;
+        const trimmed = e.trim();
+        if (!trimmed || trimmed.length > 16 || !isOfficialPlushEmoji(trimmed)) continue;
+        const canonical = getPlushEmojiAsset(trimmed)?.emoji || trimmed;
+        const normKey = normalizeEmojiKey(canonical);
+        if (seen.has(normKey)) continue;
+        seen.add(normKey);
+        cleaned.push(canonical);
+        if (cleaned.length >= 8) break;
+      }
+      if (cleaned.length >= 2) return cleaned;
+    }
+  } catch {
+    // Fallback to defaults
+  }
+  return DEFAULT_QUICK_REACTION_EMOJIS;
+}
+
+function writeFavoriteReactions(list: string[]): void {
+  try {
+    localStorage.setItem(FAV_EMOJIS_STORAGE_KEY, JSON.stringify(list));
+    window.dispatchEvent(new CustomEvent(FAV_EMOJIS_EVENT));
+  } catch {
+    // Ignore storage error
+  }
+}
 
 function formatAudioTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -116,10 +221,14 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
 const URL_REGEX = /(https?:\/\/[^\s]+)/g;
 const PURE_URL_REGEX = /^https?:\/\/[^\s]+$/i;
 
+function trimTrailingUrlPunctuation(raw: string): string {
+  return raw.replace(/[),.;!?\]"']+$/g, '');
+}
+
 function extractFirstUrl(text: string): string | null {
   if (!text) return null;
   const match = text.match(URL_REGEX);
-  return match ? match[0] : null;
+  return match ? trimTrailingUrlPunctuation(match[0]) || null : null;
 }
 
 function renderTextWithMentions(
@@ -180,17 +289,21 @@ function renderContentWithLinks(
   return parts.map((part, i) => {
     if (URL_REGEX.test(part)) {
       URL_REGEX.lastIndex = 0;
+      const cleanHref = trimTrailingUrlPunctuation(part);
+      const trailing = part.slice(cleanHref.length);
       return (
-        <a
-          key={i}
-          href={part}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className="text-purple-600 dark:text-purple-300 underline font-medium hover:text-purple-800 dark:hover:text-white break-all"
-        >
-          {renderHighlightedText(part, query)}
-        </a>
+        <React.Fragment key={i}>
+          <a
+            href={cleanHref || part}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="text-purple-600 dark:text-purple-300 underline font-medium hover:text-purple-800 dark:hover:text-white break-all"
+          >
+            {renderHighlightedText(cleanHref || part, query)}
+          </a>
+          {trailing}
+        </React.Fragment>
       );
     }
     return (
@@ -204,9 +317,14 @@ function renderContentWithLinks(
 interface VoiceNotePlayerProps {
   attachment: Attachment;
   isOwn: boolean;
+  getIdToken?: () => Promise<string | null>;
 }
 
-const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ attachment, isOwn }) => {
+const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
+  attachment,
+  isOwn,
+  getIdToken,
+}) => {
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -217,6 +335,57 @@ const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ attachment, isOwn }) 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState<number>(attachment.durationSec || 0);
+  const [transcriptExpanded, setTranscriptExpanded] = useState(false);
+  const [transcriptEntry, setTranscriptEntry] = useState<VoiceTranscriptEntry | null>(
+    () => getCachedVoiceTranscript(attachment.id)
+  );
+  const [transcribing, setTranscribing] = useState(false);
+  const [transcriptError, setTranscriptError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTranscriptEntry(getCachedVoiceTranscript(attachment.id));
+    return onVoiceTranscriptUpdated(attachment.id, (entry) => {
+      setTranscriptEntry(entry);
+      setTranscriptError(null);
+    });
+  }, [attachment.id]);
+
+  const handleToggleTranscription = async () => {
+    if (transcriptExpanded) {
+      setTranscriptExpanded(false);
+      return;
+    }
+
+    setTranscriptExpanded(true);
+    const cached = getCachedVoiceTranscript(attachment.id);
+    if (cached && !cached.isSilent && cached.transcript.trim()) {
+      setTranscriptEntry(cached);
+      setTranscriptError(null);
+      return;
+    }
+
+    if (!getIdToken) {
+      setTranscriptError('Sign in to view transcription.');
+      return;
+    }
+
+    setTranscribing(true);
+    setTranscriptError(null);
+    try {
+      const result = await transcribeVoiceAttachment(attachment, getIdToken, {
+        forceRetry: true,
+      });
+      setTranscriptEntry(result);
+    } catch (err) {
+      setTranscriptError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unable to transcribe this voice message.'
+      );
+    } finally {
+      setTranscribing(false);
+    }
+  };
 
   const baseBars = useMemo(
     () => buildWaveformProfile(attachment.id || attachment.name),
@@ -358,15 +527,15 @@ const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ attachment, isOwn }) 
 
   return (
     <div
-      className={`flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border min-w-[235px] sm:min-w-[280px] ${
+      className={`w-[252px] sm:w-[292px] rounded-2xl border backdrop-blur-md p-3 shadow-sm space-y-2 transition-colors ${
         isOwn
-          ? 'bg-[#D2C1F2] dark:bg-[#4B3082] border-purple-400/40 dark:border-purple-300/25 text-[#210F3F] dark:text-purple-50'
-          : 'bg-[#E3D8F9] dark:bg-[#2F1F52] border-purple-400/30 dark:border-purple-300/20 text-[#210F3F] dark:text-purple-50'
+          ? 'bg-violet-500/22 dark:bg-[#4B3082]/90 border-purple-400/45 dark:border-purple-300/30 text-[#210F3F] dark:text-purple-50'
+          : 'bg-purple-400/18 dark:bg-[#2F1F52]/90 border-purple-400/35 dark:border-purple-300/25 text-[#210F3F] dark:text-purple-50'
       }`}
     >
       <audio
         ref={audioRef}
-        src={attachment.dataUrl}
+        src={attachment.dataUrl || undefined}
         preload="metadata"
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
@@ -385,57 +554,99 @@ const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ attachment, isOwn }) 
         }}
       />
 
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          togglePlay();
-        }}
-        aria-label={isPlaying ? 'Pause voice message' : 'Play voice message'}
-        className="w-9 h-9 rounded-full bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-      >
-        {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
-      </button>
+      <div className="flex items-center justify-between gap-2 text-[10px] font-mono opacity-85">
+        <span className="inline-flex items-center gap-1 font-bold tracking-tight">
+          <Mic className="w-3 h-3" />
+          <span>beepboop.voice</span>
+        </span>
+        <span className="tabular-nums font-semibold">
+          {formatAudioTime(isPlaying || currentTime > 0 ? currentTime : duration)}
+        </span>
+      </div>
 
-      <div className="flex-1 min-w-0 space-y-1.5">
-        <div
-          onClick={handleSeek}
-          role="slider"
-          aria-label="Voice message waveform"
-          aria-valuemin={0}
-          aria-valuemax={Math.round(duration)}
-          aria-valuenow={Math.round(currentTime)}
-          tabIndex={0}
-          className="h-7 w-full flex items-center justify-between gap-[2.5px] cursor-pointer select-none"
+      <div className="flex items-center gap-3 bg-[#FBFBF9] text-[#171717] rounded-xl px-3 py-2.5 shadow-2xs">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            togglePlay();
+          }}
+          aria-label={isPlaying ? 'Pause voice message' : 'Play voice message'}
+          className="w-11 h-11 rounded-full bg-purple-700 text-white hover:bg-purple-800 flex items-center justify-center shrink-0 transition-transform active:scale-95 shadow-xs cursor-pointer"
         >
-          {liveBars.map((heightPct, idx) => {
-            const barProgress = ((idx + 0.5) / WAVEFORM_BAR_COUNT) * 100;
-            const isPlayed = barProgress <= progress;
-            return (
-              <span
-                key={idx}
-                style={{ height: `${heightPct}%` }}
-                className={`w-[3px] rounded-full transition-[height,background-color] duration-100 ${
-                  isPlayed
-                    ? 'bg-purple-700 dark:bg-purple-200'
-                    : isPlaying
-                      ? 'bg-purple-600/45 dark:bg-purple-300/45'
-                      : 'bg-purple-950/25 dark:bg-purple-200/25'
-                }`}
-              />
-            );
-          })}
-        </div>
+          {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+        </button>
 
-        <div className="flex items-center justify-between text-[11px] text-purple-800 dark:text-purple-200 tabular-nums">
-          <span className="inline-flex items-center gap-1">
-            <Volume2 className={`w-3 h-3 ${isPlaying ? 'animate-pulse text-purple-700 dark:text-purple-200' : ''}`} />
-            <span>{isPlaying ? 'Playing…' : 'Voice message'}</span>
-          </span>
-          <span>
-            {formatAudioTime(isPlaying || currentTime > 0 ? currentTime : duration)}
-          </span>
+        <div className="flex-1 min-w-0 space-y-1.5">
+          <div
+            onClick={handleSeek}
+            role="slider"
+            aria-label="Voice message waveform"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration)}
+            aria-valuenow={Math.round(currentTime)}
+            tabIndex={0}
+            className="h-7 w-full flex items-center justify-between gap-[2.5px] cursor-pointer select-none"
+          >
+            {liveBars.map((heightPct, idx) => {
+              const barProgress = ((idx + 0.5) / WAVEFORM_BAR_COUNT) * 100;
+              const isPlayed = barProgress <= progress;
+              return (
+                <span
+                  key={idx}
+                  style={{ height: `${heightPct}%` }}
+                  className={`w-[3px] rounded-full transition-[height,background-color] duration-100 ${
+                    isPlayed
+                      ? 'bg-purple-700'
+                      : isPlaying
+                        ? 'bg-purple-500/45'
+                        : 'bg-neutral-300'
+                  }`}
+                />
+              );
+            })}
+          </div>
+
+          <div className="flex items-center justify-between text-[10px] font-mono text-neutral-600 tabular-nums">
+            <span className="inline-flex items-center gap-1 font-semibold">
+              <Volume2 className={`w-3 h-3 ${isPlaying ? 'animate-pulse text-purple-700' : ''}`} />
+              <span>{isPlaying ? 'Playing voice note' : 'Voice memo'}</span>
+            </span>
+            <span>{formatAudioTime(duration)}</span>
+          </div>
         </div>
+      </div>
+
+      {/* Subtle clickable transcription text directly under the voice card */}
+      <div className="pt-0.5 px-0.5">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            void handleToggleTranscription();
+          }}
+          className="block w-full text-left cursor-pointer bg-transparent border-0 p-0 focus-visible:outline-none"
+        >
+          {!transcriptExpanded ? (
+            <span className="text-[11.5px] font-medium text-purple-900/75 dark:text-purple-100/75 hover:text-purple-950 dark:hover:text-white transition-colors">
+              View transcription
+            </span>
+          ) : transcribing ? (
+            <span className="text-[11.5px] italic text-purple-900/75 dark:text-purple-100/75">
+              Transcribing…
+            </span>
+          ) : transcriptError ? (
+            <span className="text-[11.5px] text-red-700 dark:text-red-300">
+              {transcriptError}
+            </span>
+          ) : (
+            <span className="block text-[12px] leading-relaxed text-[#210F3F] dark:text-purple-50 whitespace-pre-wrap break-words select-text">
+              {transcriptEntry?.isSilent || !transcriptEntry?.transcript
+                ? 'No speech detected in this voice message.'
+                : transcriptEntry.transcript}
+            </span>
+          )}
+        </button>
       </div>
     </div>
   );
@@ -459,6 +670,20 @@ function triggerAttachmentDownload(att: Attachment): void {
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
+
+  if (att.kind === 'video' && (att.localVideoId || att.id)) {
+    void loadLocalVideoBlob(att.localVideoId || att.id).then((blob) => {
+      if (blob && blob.size > 0) {
+        saveBlob(blob);
+      } else if (att.dataUrl) {
+        fetch(att.dataUrl)
+          .then((res) => res.blob())
+          .then((remoteBlob) => saveBlob(remoteBlob))
+          .catch(() => {});
+      }
+    });
+    return;
+  }
 
   if (att.dataUrl) {
     fetch(att.dataUrl)
@@ -530,11 +755,11 @@ const SharedAudioFilePlayer: React.FC<SharedAudioFilePlayerProps> = ({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="flex flex-col gap-2.5 p-3 rounded-2xl border border-indigo-400/40 dark:border-indigo-300/25 bg-white/85 dark:bg-[#231643]/95 text-[#210F3F] dark:text-purple-50 min-w-[250px] sm:min-w-[300px] max-w-[340px] shadow-xs"
+      className="w-[264px] sm:w-[300px] rounded-2xl border border-indigo-400/40 dark:border-indigo-300/30 bg-indigo-500/15 dark:bg-[#221740]/95 backdrop-blur-md p-3.5 text-[#170E2E] dark:text-purple-50 shadow-sm space-y-2.5"
     >
       <audio
         ref={audioRef}
-        src={attachment.dataUrl}
+        src={attachment.dataUrl || undefined}
         preload="metadata"
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
@@ -553,75 +778,94 @@ const SharedAudioFilePlayer: React.FC<SharedAudioFilePlayerProps> = ({
         }}
       />
 
-      <div className="flex items-center gap-2.5 min-w-0">
-        <div
-          className={`w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-purple-600 text-white flex items-center justify-center shrink-0 shadow-xs ${
-            isPlaying ? 'animate-pulse' : ''
-          }`}
-        >
-          <Music className="w-5 h-5" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-xs font-bold text-[#130728] dark:text-white truncate">
-            {attachment.name}
-          </div>
-          <div className="flex items-center gap-1.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 tabular-nums mt-0.5">
-            <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/15 dark:bg-indigo-400/20">
-              {formatBadge}
-            </span>
-            <span>{sizeKb} KB</span>
-            <span aria-hidden="true">·</span>
-            <span>Audio Track</span>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDownload();
-          }}
-          aria-label={`Download ${attachment.name}`}
-          title={`Download ${attachment.name}`}
-          className="p-2 rounded-xl border border-indigo-400/30 dark:border-indigo-300/20 text-indigo-700 dark:text-indigo-200 hover:bg-indigo-500/15 transition-colors shrink-0 cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5" />
-        </button>
+      <div className="flex items-center justify-between gap-2 text-[10px] font-mono opacity-85">
+        <span className="font-bold tracking-tight truncate">beepboop.audio</span>
+        <span className="tabular-nums shrink-0">
+          {formatBadge} · {sizeKb} KB
+        </span>
       </div>
 
-      <div className="flex items-center gap-2.5">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            togglePlay();
-          }}
-          aria-label={isPlaying ? 'Pause audio track' : 'Play audio track'}
-          className="w-8 h-8 rounded-full bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-        >
-          {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
-        </button>
-
-        <div className="flex-1 min-w-0 space-y-1">
-          <div
-            onClick={handleSeek}
-            role="slider"
-            aria-label="Audio track scrubber"
-            aria-valuemin={0}
-            aria-valuemax={Math.round(duration)}
-            aria-valuenow={Math.round(currentTime)}
-            tabIndex={0}
-            className="h-2 w-full rounded-full bg-indigo-500/20 dark:bg-indigo-300/20 overflow-hidden cursor-pointer relative"
-          >
-            <div
-              style={{ width: `${progress}%` }}
-              className="h-full rounded-full bg-indigo-600 dark:bg-indigo-300 transition-[width] duration-100"
-            />
+      {/* Crisp Vinyl Single Sleeve */}
+      <div className="bg-[#FBFBF9] text-[#171717] rounded-xl p-3 shadow-2xs space-y-2.5">
+        <div className="flex items-center gap-3 min-w-0">
+          {/* Spinning vinyl disc icon */}
+          <div className="w-11 h-11 shrink-0 flex items-center justify-center">
+            <svg
+              viewBox="0 0 40 40"
+              className={`w-11 h-11 ${isPlaying ? 'animate-[spin_4s_linear_infinite]' : ''}`}
+              aria-hidden="true"
+            >
+              <circle cx="20" cy="20" r="18" fill="#18181B" />
+              <circle cx="20" cy="20" r="14" fill="none" stroke="#3F3F46" strokeWidth="0.9" />
+              <circle cx="20" cy="20" r="10.5" fill="none" stroke="#3F3F46" strokeWidth="0.9" />
+              <circle cx="20" cy="20" r="6.5" fill="#4F46E5" />
+              <circle cx="20" cy="20" r="2.2" fill="#FBFBF9" />
+            </svg>
           </div>
-          <div className="flex items-center justify-between text-[10px] text-indigo-800/80 dark:text-indigo-200/80 tabular-nums">
-            <span>{formatAudioTime(currentTime)}</span>
-            <span>{formatAudioTime(duration)}</span>
+
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-xs font-extrabold text-[#171717] truncate">
+              {attachment.name}
+            </div>
+            <div className="text-[10.5px] font-mono text-neutral-600 tabular-nums">
+              Audio Track · {formatBadge} · {sizeKb} KB
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDownload();
+            }}
+            aria-label={`Download ${attachment.name}`}
+            title={`Download ${attachment.name}`}
+            className="min-w-[40px] min-h-[40px] rounded-xl border border-neutral-200 bg-neutral-50 hover:bg-indigo-100 text-neutral-800 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePlay();
+            }}
+            aria-label={isPlaying ? 'Pause audio track' : 'Play audio track'}
+            className="w-10 h-10 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+          >
+            {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+          </button>
+
+          <div className="flex-1 min-w-0 space-y-1">
+            <div
+              onClick={handleSeek}
+              role="slider"
+              aria-label="Audio track scrubber"
+              aria-valuemin={0}
+              aria-valuemax={Math.round(duration)}
+              aria-valuenow={Math.round(currentTime)}
+              tabIndex={0}
+              className="h-2.5 w-full rounded-full bg-indigo-500/20 overflow-hidden cursor-pointer relative"
+            >
+              <div
+                style={{ width: `${progress}%` }}
+                className="h-full rounded-full bg-indigo-600 transition-[width] duration-100"
+              />
+            </div>
+            <div className="flex items-center justify-between text-[10px] font-mono text-neutral-600 tabular-nums">
+              <span>{formatAudioTime(currentTime)}</span>
+              <span>{formatAudioTime(duration)}</span>
+            </div>
           </div>
         </div>
+      </div>
+
+      <div className="w-full px-3.5 py-1.5 rounded-full bg-[#111111] text-indigo-200 text-[10.5px] font-mono font-semibold flex items-center justify-between">
+        <span>{isPlaying ? 'Now playing audio' : 'Tap play to listen'}</span>
+        <span aria-hidden="true">{isPlaying ? '♫' : '▶'}</span>
       </div>
     </div>
   );
@@ -634,6 +878,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   message,
   currentMemberId,
   senderAvatarUrl,
+  senderMember,
+  memberById = {},
   readByMembers = [],
   canFounderModerate = false,
   canAdminModerate = false,
@@ -648,22 +894,47 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   onToggleSelect,
   onTogglePin,
   onToggleReaction,
+  onVotePoll,
+  onTogglePollClosed,
   onReplyMessage,
   onJumpToMessage,
   onJumpToLatestReply,
-  onEditMessage,
+  isBeingEdited = false,
+  onStartEditMessage,
+  onResolveBotProposal,
   onDeleteMessage,
   onPreviewDocument,
   onPreviewMedia,
   onViewLocation,
+  onSelectMemberCustomStatus,
   memberNames = [],
+  getIdToken,
+  chatThemeId = 'default-silk',
+  themeMode = 'light',
+  chatScope = 'community',
+  dmDeliveryStatus,
+  onJoinGameVs,
+  onResolveGameVs,
+  onOpenAlienMode,
 }) => {
   const [copied, setCopied] = useState(false);
-  const [isEditing, setIsEditing] = useState(false);
-  const [draftContent, setDraftContent] = useState(message.content);
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
   const [botProfileOpen, setBotProfileOpen] = useState(false);
   const [reactionPickerOpen, setReactionPickerOpen] = useState(false);
+  const [expandedReactionDrawer, setExpandedReactionDrawer] = useState(false);
+  const [customizingFavorites, setCustomizingFavorites] = useState(false);
+  const [favoriteEmojis, setFavoriteEmojis] = useState<string[]>(() =>
+    readFavoriteReactions()
+  );
+  const [inspectingReactionEmoji, setInspectingReactionEmoji] = useState<string | null>(null);
+  const [allReactionsOpen, setAllReactionsOpen] = useState(false);
+  const [justPinned, setJustPinned] = useState(false);
+  const prevPinnedRef = useRef<boolean>(Boolean(message.pinned));
+
+  const uiPalette = useMemo(
+    () => getChatThemeComposerPalette(chatThemeId, themeMode),
+    [chatThemeId, themeMode]
+  );
 
   const swipeStartRef = useRef<{
     pointerId: number;
@@ -673,10 +944,27 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   } | null>(null);
   const suppressNextTapRef = useRef(false);
 
+  useEffect(() => {
+    const nowPinned = Boolean(message.pinned);
+    if (nowPinned && !prevPinnedRef.current) {
+      setJustPinned(true);
+      const timer = window.setTimeout(() => setJustPinned(false), 1700);
+      prevPinnedRef.current = true;
+      return () => window.clearTimeout(timer);
+    }
+    prevPinnedRef.current = nowPinned;
+    if (!nowPinned) {
+      setJustPinned(false);
+    }
+  }, [message.pinned]);
+
   const isAssistant = message.role === 'assistant';
   const isMrBot =
     isAssistant &&
     (message.senderId === '__mrbot__' || message.senderName === 'MrBot');
+  const isAlienMessage =
+    isAssistant &&
+    (message.senderId === '__alien__' || Boolean(message.alienEvent));
   const isOwn =
     message.role === 'user' &&
     (!message.senderId || message.senderId === currentMemberId);
@@ -689,11 +977,18 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const isAutoLocationText = Boolean(
     message.location && /^Shared (?:Google Maps )?location\b/i.test(trimmedMessageText)
   );
+  const isAutoGameVsText = Boolean(
+    message.gameVs && /^(?:⚔️\s*)?Game VS Challenge\b/i.test(trimmedMessageText)
+  );
   const hideTextBubble = Boolean(
     message.payment ||
     message.liveLink ||
+    message.poll ||
+    message.alienEvent ||
     isPureUrlMessage ||
     isAutoLocationText ||
+    isAutoGameVsText ||
+    (message.gameVs && !trimmedMessageText) ||
     (message.location && !trimmedMessageText) ||
     (message.attachments && message.attachments.length > 0 && !trimmedMessageText)
   );
@@ -703,6 +998,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     !message.payment &&
     !message.location &&
     !message.liveLink &&
+    !message.poll &&
+    !message.gameVs &&
+    !message.alienEvent &&
     !isPureUrlMessage &&
     !(message.attachments && message.attachments.length > 0) &&
     Boolean(trimmedMessageText);
@@ -715,18 +1013,12 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     : isAssistant
       ? isSystemMessage
         ? canFounderModerate
-        : isGuardMessage
+        : isGuardMessage || isAlienMessage
           ? canAdminModerate
           : isMrBot
             ? canDeleteBotMessages
             : canFounderModerate
       : canFounderModerate;
-
-  useEffect(() => {
-    if (!isEditing) {
-      setDraftContent(message.content);
-    }
-  }, [isEditing, message.content]);
 
   useEffect(() => {
     if (isSelected) {
@@ -735,10 +1027,28 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   }, [isSelected]);
 
   useEffect(() => {
-    if (!reactionPickerOpen) return;
-    const handleOutside = () => setReactionPickerOpen(false);
+    const syncFavs = () => setFavoriteEmojis(readFavoriteReactions());
+    window.addEventListener(FAV_EMOJIS_EVENT, syncFavs);
+    return () => window.removeEventListener(FAV_EMOJIS_EVENT, syncFavs);
+  }, []);
+
+  useEffect(() => {
+    if (!reactionPickerOpen) {
+      setExpandedReactionDrawer(false);
+      setCustomizingFavorites(false);
+      return;
+    }
+    const handleOutside = () => {
+      setReactionPickerOpen(false);
+      setExpandedReactionDrawer(false);
+      setCustomizingFavorites(false);
+    };
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setReactionPickerOpen(false);
+      if (e.key === 'Escape') {
+        setReactionPickerOpen(false);
+        setExpandedReactionDrawer(false);
+        setCustomizingFavorites(false);
+      }
     };
     window.addEventListener('click', handleOutside);
     window.addEventListener('keydown', handleKey);
@@ -747,6 +1057,26 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       window.removeEventListener('keydown', handleKey);
     };
   }, [reactionPickerOpen]);
+
+  useEffect(() => {
+    if (!inspectingReactionEmoji && !allReactionsOpen) return;
+    const closeInspector = () => {
+      setInspectingReactionEmoji(null);
+      setAllReactionsOpen(false);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setInspectingReactionEmoji(null);
+        setAllReactionsOpen(false);
+      }
+    };
+    window.addEventListener('click', closeInspector);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('click', closeInspector);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [allReactionsOpen, inspectingReactionEmoji]);
 
   const visibleContent = message.content;
 
@@ -765,25 +1095,11 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     }
   };
 
-  const canSaveEdit =
-    draftContent.trim().length > 0 || Boolean(message.attachments?.length);
-
-  const handleSaveEdit = () => {
-    if (!canSaveEdit) return;
-    onEditMessage(message.id, draftContent);
-    setIsEditing(false);
-  };
-
-  const handleCancelEdit = () => {
-    setDraftContent(message.content);
-    setIsEditing(false);
-  };
-
   // Swipe-to-Reply pointer handlers:
   // - Own messages (isOwn): swipe LEFT (negative X)
   // - Incoming / others' messages (!isOwn): swipe RIGHT (positive X)
   const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
-    if (isEditing) return;
+    if (isBeingEdited) return;
     const target = e.target as HTMLElement | null;
     if (
       target &&
@@ -845,7 +1161,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   };
 
   const handleBubbleTap = (e: React.MouseEvent<HTMLElement>) => {
-    if (isEditing || message.callLog) return;
+    if (isBeingEdited || message.callLog) return;
     if (suppressNextTapRef.current) {
       suppressNextTapRef.current = false;
       return;
@@ -880,19 +1196,25 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       <button
         type="button"
         onClick={() => onJumpToMessage(quote.id)}
-        className={`relative z-10 w-full text-left px-3 py-2 rounded-xl border transition-colors cursor-pointer ${
-          isOwn
-            ? 'border-purple-400/35 dark:border-purple-200/20 bg-purple-950/10 dark:bg-[#382266] hover:bg-purple-950/15 dark:hover:bg-[#412875]'
-            : 'border-purple-400/30 dark:border-purple-300/20 bg-[#D8C8F5] dark:bg-[#382560] hover:bg-[#CEBBEF] dark:hover:bg-[#422D70]'
-        }`}
+        style={{
+          backgroundColor: uiPalette.replyQuoteBg,
+          borderColor: uiPalette.replyQuoteBorder,
+        }}
+        className="relative z-10 w-full text-left px-3 py-2 rounded-xl border backdrop-blur-md transition-opacity hover:opacity-90 cursor-pointer"
       >
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-purple-800 dark:text-purple-200">
+        <div
+          className="flex items-center gap-1.5 text-[11px] font-semibold"
+          style={{ color: uiPalette.replyQuoteTitle }}
+        >
           <CornerUpLeft className="w-3 h-3 shrink-0" />
           <span className="truncate">
             {renderHighlightedText(quote.senderName, searchQuery)}
           </span>
         </div>
-        <div className="text-xs text-[#442874] dark:text-purple-200/85 truncate mt-0.5">
+        <div
+          className="text-xs truncate mt-0.5"
+          style={{ color: uiPalette.replyQuoteSnippet }}
+        >
           {renderHighlightedText(quote.contentSnippet, searchQuery)}
         </div>
       </button>
@@ -901,80 +1223,96 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
   const renderAttachments = (alignEnd: boolean) => {
     if (!message.attachments || message.attachments.length === 0) return null;
+    const highlightOverlayNode = !message.content ? innerGlitterOverlay : undefined;
+    const highlightFlag = Boolean(isHighlighted && !message.content);
+    const mediaAttachments = message.attachments.filter(
+      (a) => a.kind === 'image' || a.kind === 'video'
+    );
+    const nonMediaAttachments = message.attachments.filter(
+      (a) => a.kind !== 'image' && a.kind !== 'video'
+    );
+
+    const hasMultiMedia = mediaAttachments.length >= 2;
+
     return (
-      <div
-        className={`flex flex-wrap ${
-          alignEnd ? 'justify-end' : 'justify-start'
-        } gap-2.5`}
-      >
-        {message.attachments.map((att) =>
-          att.kind === 'audio' ? (
-            <div
-              key={att.id}
-              className={`relative rounded-2xl overflow-hidden ${
-                isHighlighted && !message.content ? 'reply-bubble-glitter' : ''
-              }`}
-            >
-              {!message.content && innerGlitterOverlay}
-              {isVoiceMessageAttachment(att) ? (
-                <VoiceNotePlayer attachment={att} isOwn={isOwn} />
+      <div className={`flex flex-col ${alignEnd ? 'items-end' : 'items-start'} gap-2.5`}>
+        {/* If multiple photos or videos are sent together, render the fanned card deck */}
+        {hasMultiMedia ? (
+          <StackedMediaDeckCard
+            mediaAttachments={mediaAttachments}
+            senderName={message.senderName || 'Member'}
+            isOwn={isOwn}
+            onPreviewMedia={onPreviewMedia}
+            alignEnd={alignEnd}
+          />
+        ) : (
+          mediaAttachments.length === 1 && (
+            <div className={`flex flex-wrap ${alignEnd ? 'justify-end' : 'justify-start'}`}>
+              {mediaAttachments[0].kind === 'image' ? (
+                <PhotoAttachmentCard
+                  attachment={mediaAttachments[0]}
+                  renderTitle={(name) => renderHighlightedText(name, searchQuery)}
+                  onOpen={() => onPreviewMedia(mediaAttachments[0], mediaAttachments)}
+                  onDownload={() => triggerAttachmentDownload(mediaAttachments[0])}
+                  highlightOverlay={highlightOverlayNode}
+                  isHighlighted={highlightFlag}
+                />
               ) : (
-                <SharedAudioFilePlayer
-                  attachment={att}
-                  onDownload={() => triggerAttachmentDownload(att)}
+                <VideoAttachmentCard
+                  attachment={mediaAttachments[0]}
+                  renderTitle={(name) => renderHighlightedText(name, searchQuery)}
+                  onOpen={() => onPreviewMedia(mediaAttachments[0], mediaAttachments)}
+                  onDownload={() => triggerAttachmentDownload(mediaAttachments[0])}
+                  highlightOverlay={highlightOverlayNode}
+                  isHighlighted={highlightFlag}
                 />
               )}
             </div>
-          ) : att.kind === 'image' || att.kind === 'video' ? (
-            <button
-              key={att.id}
-              type="button"
-              onClick={() => onPreviewMedia(att)}
-              title={`Open ${att.name}`}
-              aria-label={`Open ${att.name}`}
-              className={`relative rounded-xl overflow-hidden border border-purple-400/35 dark:border-purple-300/25 max-w-[230px] cursor-pointer hover:opacity-95 transition-opacity block bg-black/10 ${
-                isHighlighted && !message.content ? 'reply-bubble-glitter' : ''
-              }`}
-            >
-              {!message.content && innerGlitterOverlay}
-              {att.kind === 'video' ? (
-                <video
-                  src={att.dataUrl}
-                  muted
-                  playsInline
-                  className="w-full h-36 object-cover bg-black"
-                />
-              ) : (
-                <img
-                  src={att.dataUrl}
-                  alt={att.name}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-36 object-cover"
-                />
-              )}
-            </button>
-          ) : (
-            <button
-              key={att.id}
-              type="button"
-              onClick={() => onPreviewDocument(att)}
-              className="group/doc inline-flex items-center gap-2.5 px-3 py-2 rounded-xl border border-purple-400/35 dark:border-purple-300/20 bg-[#EAE2FB] dark:bg-[#2E1E50] hover:border-purple-500 text-left transition-colors cursor-pointer"
-            >
-              <FileText className="w-4 h-4 text-purple-700 dark:text-purple-300 shrink-0" />
-              <div className="min-w-0">
-                <div className="text-xs font-medium text-[#210F3F] dark:text-purple-100 truncate max-w-[170px]">
-                  {renderHighlightedText(att.name, searchQuery)}
-                </div>
-                <div className="text-[10px] text-purple-700 dark:text-purple-300 tabular-nums">
-                  {Math.max(1, Math.round(att.size / 1024))} KB ·{' '}
-                  {att.mimeType === 'application/pdf' || /\.pdf$/i.test(att.name)
-                    ? 'PDF Preview'
-                    : 'Preview'}
-                </div>
-              </div>
-              <Eye className="w-3.5 h-3.5 text-purple-600 dark:text-purple-300 shrink-0" />
-            </button>
           )
+        )}
+
+        {/* Non-media attachments (Voice notes, audio files, documents) */}
+        {nonMediaAttachments.length > 0 && (
+          <div
+            className={`flex flex-wrap ${
+              alignEnd ? 'justify-end' : 'justify-start'
+            } gap-2.5`}
+          >
+            {nonMediaAttachments.map((att) =>
+              att.kind === 'audio' ? (
+                <div
+                  key={att.id}
+                  className={`relative rounded-2xl overflow-hidden ${
+                    highlightFlag ? 'reply-bubble-glitter' : ''
+                  }`}
+                >
+                  {highlightOverlayNode}
+                  {isVoiceMessageAttachment(att) ? (
+                    <VoiceNotePlayer
+                      attachment={att}
+                      isOwn={isOwn}
+                      getIdToken={getIdToken}
+                    />
+                  ) : (
+                    <SharedAudioFilePlayer
+                      attachment={att}
+                      onDownload={() => triggerAttachmentDownload(att)}
+                    />
+                  )}
+                </div>
+              ) : (
+                <DocumentAttachmentCard
+                  key={att.id}
+                  attachment={att}
+                  renderTitle={(name) => renderHighlightedText(name, searchQuery)}
+                  onOpen={() => onPreviewDocument(att)}
+                  onDownload={() => triggerAttachmentDownload(att)}
+                  highlightOverlay={highlightOverlayNode}
+                  isHighlighted={highlightFlag}
+                />
+              )
+            )}
+          </div>
         )}
       </div>
     );
@@ -983,63 +1321,304 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const renderPaymentCard = () => {
     if (!message.payment) return null;
     const p = message.payment;
+    const statusKey: 'completed' | 'pending' | 'user_dropped' | 'failed' =
+      p.status === 'pending' || p.status === 'user_dropped' || p.status === 'failed'
+        ? p.status
+        : 'completed';
+
+    const themeMap = {
+      completed: {
+        wrapper:
+          'bg-emerald-500/22 dark:bg-emerald-500/22 border-emerald-500/45 text-emerald-950 dark:text-emerald-50',
+        topBadge: 'INSTANT UPI',
+        headline: 'PAID INSTANTLY.',
+        subline: 'Instant community transfer.',
+        paperChip: 'bg-[#B9F63E]',
+        paperSubtitle: 'COMMUNITY RECEIPT',
+        totalLabel: 'TOTAL PAID',
+        settlementTextClass: 'text-emerald-700',
+        settlementLabel: 'INSTANT',
+        barcodeNote: '*verified community transfer',
+        stampBox: 'bg-[#B9F63E]/90 border-[#111827] text-[#111827]',
+        stampTitle: 'PAID',
+        stampSub: 'TODAY',
+        footerTextClass: 'text-[#D8F98E]',
+        footerText: 'Recorded in ledger',
+        footerIcon: '✓',
+      },
+      pending: {
+        wrapper:
+          'bg-amber-400/26 dark:bg-amber-400/22 border-amber-500/50 text-amber-950 dark:text-amber-50',
+        topBadge: 'PENDING SYNC',
+        headline: 'PAYMENT PENDING.',
+        subline: 'Awaiting bank · Auto-turns green.',
+        paperChip: 'bg-amber-300',
+        paperSubtitle: 'PENDING SETTLEMENT',
+        totalLabel: 'PENDING AMOUNT',
+        settlementTextClass: 'text-amber-600',
+        settlementLabel: 'PENDING',
+        barcodeNote: '*auto-verifying with Cashfree',
+        stampBox: 'bg-amber-300/95 border-[#92400E] text-[#78350F]',
+        stampTitle: 'PENDING',
+        stampSub: 'SYNCING',
+        footerTextClass: 'text-amber-300',
+        footerText: 'Awaiting confirmation',
+        footerIcon: '⋯',
+      },
+      user_dropped: {
+        wrapper:
+          'bg-blue-500/22 dark:bg-blue-500/22 border-blue-500/45 text-blue-950 dark:text-blue-50',
+        topBadge: 'USER DROPPED',
+        headline: 'CHECKOUT DROPPED.',
+        subline: p.failureReason || 'User exited checkout before payment.',
+        paperChip: 'bg-blue-300',
+        paperSubtitle: 'DROPPED CHECKOUT',
+        totalLabel: 'DROPPED AMOUNT',
+        settlementTextClass: 'text-blue-700',
+        settlementLabel: 'DROPPED',
+        barcodeNote: '*checkout closed before payment',
+        stampBox: 'bg-blue-300/90 border-[#1E3A8A] text-[#1E3A8A]',
+        stampTitle: 'DROPPED',
+        stampSub: 'EXITED',
+        footerTextClass: 'text-blue-300',
+        footerText: 'Checkout exited early',
+        footerIcon: '↺',
+      },
+      failed: {
+        wrapper:
+          'bg-red-500/20 dark:bg-red-500/24 border-red-500/40 text-red-950 dark:text-red-50',
+        topBadge: 'GATEWAY REJECTED',
+        headline: 'PAYMENT FAILED.',
+        subline: p.failureReason || 'Details mismatch · Declined.',
+        paperChip: 'bg-red-300',
+        paperSubtitle: 'FAILED ATTEMPT',
+        totalLabel: 'ATTEMPTED',
+        settlementTextClass: 'text-red-700',
+        settlementLabel: 'DECLINED',
+        barcodeNote: '*transaction declined by gateway',
+        stampBox: 'bg-red-300/90 border-[#7F1D1D] text-[#7F1D1D]',
+        stampTitle: 'FAILED',
+        stampSub: 'DECLINED',
+        footerTextClass: 'text-red-300',
+        footerText: 'Transaction rejected',
+        footerIcon: '!',
+      },
+    } as const;
+
+    const theme = themeMap[statusKey];
+
+    const sawtoothPoints = Array.from({ length: 24 }, (_, idx) => {
+      const x1 = idx * 10;
+      const xm = x1 + 5;
+      const x2 = x1 + 10;
+      return `${x1},6 ${xm},0 ${x2},6`;
+    }).join(' ');
+
+    const bottomSawtoothPoints = Array.from({ length: 24 }, (_, idx) => {
+      const x1 = idx * 10;
+      const xm = x1 + 5;
+      const x2 = x1 + 10;
+      return `${x1},0 ${xm},6 ${x2},0`;
+    }).join(' ');
+
+    const barcodeBars = [2, 1, 3, 1, 2, 2, 1, 3, 1, 1, 2, 3, 1, 2, 1, 2, 3, 1, 1, 2, 1, 3, 2, 1, 2];
+    const targetLine = p.isAllMembers
+      ? `${p.recipientCount || 'All'} × Members`
+      : `1 × @${p.recipientName || 'Member'}`;
+
     return (
-      <div className="flex flex-col gap-2 p-3.5 rounded-2xl border bg-emerald-500/12 dark:bg-emerald-500/15 backdrop-blur-md border-emerald-500/35 text-emerald-950 dark:text-emerald-100 min-w-[240px] max-w-sm shadow-xs">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0 font-bold">
-              <IndianRupee className="w-4 h-4" />
-            </div>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-              {p.isAllMembers ? 'Community Split' : 'Community Payment'}
-            </div>
+      <div
+        className={`w-[272px] sm:w-[304px] rounded-2xl border backdrop-blur-md p-3.5 sm:p-4 shadow-sm space-y-2.5 transition-colors duration-300 ${theme.wrapper}`}
+      >
+        {/* Top micro-brand strip */}
+        <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+          <div className="flex items-center gap-1.5 font-bold min-w-0">
+            <span className="w-5 h-5 rounded-md bg-[#111111] text-white flex items-center justify-center shrink-0">
+              <IndianRupee className="w-3 h-3" />
+            </span>
+            <span className="truncate">beepboop.pay</span>
           </div>
-          <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-500/20 text-emerald-800 dark:text-emerald-200">
-            Success
+          <span className="uppercase tracking-wider font-semibold opacity-85 shrink-0 flex items-center gap-1.5">
+            {statusKey === 'pending' && (
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-600 dark:bg-amber-300 animate-ping" />
+            )}
+            {theme.topBadge}
           </span>
         </div>
 
-        <div className="flex items-center justify-between gap-3 pt-0.5">
-          <div className="space-y-0.5">
-            <div className="text-xl font-black tabular-nums tracking-tight text-emerald-950 dark:text-white">
-              ₹{p.amount.toLocaleString('en-IN')}
-            </div>
-            {p.isAllMembers && p.amountPerMember && (
-              <div className="text-[10px] font-semibold text-emerald-800/85 dark:text-emerald-200/80 tabular-nums">
-                ₹{p.amountPerMember.toLocaleString('en-IN')} / member
-              </div>
-            )}
+        {/* Bold editorial headline + italic subline */}
+        <div className="space-y-0.5">
+          <div className="text-[17px] font-black tracking-tight leading-none uppercase">
+            {theme.headline}
           </div>
-          {p.isAllMembers ? (
-            <div className="flex items-center gap-1.5 min-w-0 bg-white/40 dark:bg-[#1E1138]/55 px-2.5 py-1 rounded-xl border border-emerald-500/25">
-              <Users className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300 shrink-0" />
-              <span className="text-xs font-bold text-emerald-900 dark:text-emerald-100 truncate">
-                All Members ({p.recipientCount || 'All'})
-              </span>
-            </div>
-          ) : (
-            p.recipientName && (
-              <div className="flex items-center gap-1.5 min-w-0 bg-white/40 dark:bg-[#1E1138]/55 px-2 py-1 rounded-xl border border-emerald-500/25">
-                <span
-                  className={`w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center shrink-0 ${getAvatarColorClass(
-                    p.recipientAvatarColor || 'purple'
-                  )}`}
-                >
-                  {getFirstLetter(p.recipientName)}
-                </span>
-                <span className="text-xs font-bold text-emerald-900 dark:text-emerald-100 truncate max-w-[120px]">
-                  @{p.recipientName}
-                </span>
-              </div>
-            )
-          )}
+          <div className="font-display italic text-[14px] leading-snug underline decoration-1 underline-offset-2 opacity-90 truncate">
+            {theme.subline}
+          </div>
         </div>
 
-        {p.note && (
-          <div className="text-xs text-emerald-950/85 dark:text-emerald-100/85 bg-white/35 dark:bg-black/20 px-2.5 py-1.5 rounded-xl truncate">
-            {p.note}
+        {/* Tilted Normal Paper Thermal Receipt */}
+        <div className="relative -rotate-[1.1deg] py-0.5 drop-shadow-[0_12px_20px_rgba(0,0,0,0.22)]">
+          <svg
+            viewBox="0 0 240 6"
+            preserveAspectRatio="none"
+            className="w-full h-[6px] block"
+            aria-hidden="true"
+          >
+            <polygon points={`0,6 ${sawtoothPoints} 240,6`} fill="#FBFBF9" />
+          </svg>
+
+          <div className="bg-[#FBFBF9] text-[#171717] px-3.5 py-2.5 space-y-2">
+            {/* Paper receipt inner header */}
+            <div className="flex flex-col items-center gap-1">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`w-4 h-4 rounded-sm flex items-center justify-center text-[#111111] font-bold transition-colors ${theme.paperChip}`}
+                >
+                  <IndianRupee className="w-2.5 h-2.5" />
+                </span>
+                <span className="font-mono text-[11px] font-bold tracking-tight">
+                  beepboop.pay
+                </span>
+              </div>
+              <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-neutral-500">
+                {theme.paperSubtitle}
+              </span>
+            </div>
+
+            <div className="border-t border-dashed border-neutral-300" />
+
+            {/* Recipient line item */}
+            <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+              <span className="truncate flex items-center gap-1 text-neutral-800">
+                {p.isAllMembers && <Users className="w-3 h-3 shrink-0 text-neutral-600" />}
+                <span className="truncate">{targetLine}</span>
+              </span>
+              <span className="font-semibold tabular-nums shrink-0">
+                ₹{p.amount.toLocaleString('en-IN')}
+              </span>
+            </div>
+
+            <div className="border-t border-dashed border-neutral-300" />
+
+            {/* Bold total */}
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="font-mono text-[11px] font-extrabold tracking-tight uppercase">
+                {theme.totalLabel}
+              </span>
+              <span className="font-mono text-[15px] font-black tabular-nums tracking-tight">
+                ₹{p.amount.toLocaleString('en-IN')}
+              </span>
+            </div>
+
+            {/* Key-value ledger rows */}
+            <div className="space-y-0.5 font-mono text-[10px] text-neutral-600">
+              {p.isAllMembers && p.amountPerMember && (
+                <div className="flex items-center justify-between gap-2">
+                  <span>Per member</span>
+                  <span className="font-semibold text-neutral-900 tabular-nums">
+                    ₹{p.amountPerMember.toLocaleString('en-IN')}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <span>Mode</span>
+                <span className="font-bold text-neutral-900 uppercase">
+                  {p.paymentMode || 'UPI INSTANT'}
+                </span>
+              </div>
+              {p.cashfreeOrderId && (
+                <div className="flex items-center justify-between gap-2">
+                  <span>Ref</span>
+                  <span className="font-semibold text-neutral-800 truncate max-w-[135px] tabular-nums">
+                    {p.cashfreeOrderId}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <span>Settlement</span>
+                <span className={`font-bold ${theme.settlementTextClass}`}>
+                  {theme.settlementLabel}
+                </span>
+              </div>
+              {p.note && (
+                <div className="flex items-center justify-between gap-2">
+                  <span>Note</span>
+                  <span className="font-medium text-neutral-800 truncate max-w-[135px]">
+                    {p.note}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="border-t border-dashed border-neutral-300" />
+
+            {/* Barcode + Tilted PAID / PENDING / DROPPED / FAILED Stamp */}
+            <div className="relative flex items-end justify-between gap-2 pt-0.5">
+              <div className="space-y-1 min-w-0">
+                <svg
+                  viewBox="0 0 110 20"
+                  className="w-28 h-5 block text-[#171717]"
+                  aria-hidden="true"
+                >
+                  {(() => {
+                    let cursor = 0;
+                    return barcodeBars.map((width, idx) => {
+                      const x = cursor;
+                      const barW = width * 1.6;
+                      cursor += barW + (idx % 2 === 0 ? 1.8 : 1.2);
+                      return (
+                        <rect
+                          key={idx}
+                          x={x}
+                          y={0}
+                          width={barW}
+                          height={20}
+                          fill="currentColor"
+                        />
+                      );
+                    });
+                  })()}
+                </svg>
+                <div className="font-mono text-[8px] text-neutral-500 truncate">
+                  {theme.barcodeNote}
+                </div>
+              </div>
+
+              <div
+                className={`-rotate-6 px-2.5 py-1 rounded-[4px] border-2 text-center shadow-xs shrink-0 select-none transition-colors ${theme.stampBox}`}
+              >
+                <div className="font-mono text-xs font-black tracking-wider leading-none">
+                  {theme.stampTitle}
+                </div>
+                <div className="font-mono text-[7px] font-bold tracking-widest leading-tight mt-0.5">
+                  {theme.stampSub}
+                </div>
+              </div>
+            </div>
           </div>
-        )}
+
+          <svg
+            viewBox="0 0 240 6"
+            preserveAspectRatio="none"
+            className="w-full h-[6px] block"
+            aria-hidden="true"
+          >
+            <polygon points={`0,0 ${bottomSawtoothPoints} 240,0`} fill="#FBFBF9" />
+          </svg>
+        </div>
+
+        {/* Bottom dark pill status bar */}
+        <div className="w-full px-3.5 py-1.5 rounded-full bg-[#111111] text-[10.5px] font-mono font-semibold flex items-center justify-between text-white/95">
+          <span className={`${theme.footerTextClass} flex items-center gap-1.5`}>
+            {statusKey === 'pending' && (
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />
+            )}
+            <span>{theme.footerText}</span>
+          </span>
+          <span aria-hidden="true" className={theme.footerTextClass}>
+            {theme.footerIcon}
+          </span>
+        </div>
       </div>
     );
   };
@@ -1068,46 +1647,78 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           }
         }}
         aria-label={`Open ${loc.name || 'Google Maps Location'} in full screen`}
-        className="w-full max-w-sm rounded-2xl border border-purple-400/40 dark:border-purple-300/25 bg-purple-500/10 dark:bg-purple-500/15 backdrop-blur-md hover:border-purple-500/70 dark:hover:border-purple-300/50 overflow-hidden shadow-xs space-y-2.5 p-3.5 text-left transition-all cursor-pointer"
+        className="w-[272px] sm:w-[304px] rounded-2xl border border-purple-400/45 dark:border-purple-300/30 bg-purple-500/18 dark:bg-purple-500/22 backdrop-blur-md hover:border-purple-500/75 dark:hover:border-purple-300/55 p-3.5 sm:p-4 text-left shadow-sm space-y-2.5 transition-all cursor-pointer"
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="w-7 h-7 rounded-lg bg-red-500/15 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
-              <MapPin className="w-4 h-4" />
+        {/* Top micro-brand strip */}
+        <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-[#210F3F] dark:text-purple-100">
+          <div className="flex items-center gap-1.5 font-bold min-w-0">
+            <span className="w-5 h-5 rounded-md bg-[#111111] text-white flex items-center justify-center shrink-0">
+              <MapPin className="w-3 h-3 text-rose-400" />
             </span>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400 truncate">
-              Google Maps Location
-            </span>
+            <span className="truncate">beepboop.maps</span>
           </div>
-
-          {loc.purpose && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-purple-600/15 text-purple-800 dark:bg-purple-400/20 dark:text-purple-200 shrink-0">
-              {loc.purpose}
-            </span>
-          )}
+          <span className="uppercase tracking-wider font-semibold opacity-80 shrink-0">
+            {loc.purpose ? loc.purpose.toUpperCase() : 'LIVE PIN'}
+          </span>
         </div>
 
-        {/* Live Interactive Map Preview Thumbnail */}
-        <div className="w-full h-36 rounded-xl overflow-hidden border border-purple-400/30 dark:border-purple-300/20 relative bg-black/10">
-          <iframe
-            title="Google Maps Location Preview"
-            width="100%"
-            height="100%"
-            loading="lazy"
-            src={`https://maps.google.com/maps?q=${mapsQuery}&z=14&output=embed`}
-            className="border-0 w-full h-full pointer-events-none"
-          />
+        {/* Bold editorial headline + italic subline */}
+        <div className="space-y-0.5 text-[#1B0B35] dark:text-white">
+          <div className="text-[17px] font-black tracking-tight leading-none uppercase truncate">
+            {loc.purpose ? `${loc.purpose.toUpperCase()}.` : 'PINNED SPOT.'}
+          </div>
+          <div className="font-display italic text-[14px] leading-snug underline decoration-1 underline-offset-2 opacity-90 truncate">
+            Live GPS waybill · Tap to navigate.
+          </div>
         </div>
 
-        <div className="min-w-0 space-y-0.5">
-          <div className="text-sm font-bold text-[#210F3F] dark:text-white truncate">
-            {loc.name || 'Shared Location'}
+        {/* Tilted Crisp Paper Polaroid Map Pass */}
+        <div className="relative rotate-[0.9deg] bg-[#FBFBF9] text-[#171717] rounded-xl p-2 shadow-[0_12px_22px_-8px_rgba(0,0,0,0.28)] space-y-2">
+          <div className="w-full h-32 rounded-lg overflow-hidden border border-neutral-200 relative bg-neutral-100">
+            <iframe
+              title="Google Maps Location Preview"
+              width="100%"
+              height="100%"
+              loading="lazy"
+              src={`https://maps.google.com/maps?q=${mapsQuery}&z=14&output=embed`}
+              className="border-0 w-full h-full pointer-events-none"
+            />
+            {hasCoords && (
+              <div className="absolute top-1.5 left-1.5 bg-[#FBFBF9]/95 text-[#171717] px-1.5 py-0.5 rounded font-mono text-[9px] font-bold tabular-nums shadow-xs">
+                {loc.latitude.toFixed(3)}, {loc.longitude.toFixed(3)}
+              </div>
+            )}
           </div>
-          {loc.address && loc.address !== loc.name && (
-            <div className="text-xs text-purple-900/80 dark:text-purple-200/80 truncate">
-              {loc.address}
+
+          <div className="px-1 pb-0.5 space-y-1.5">
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-xs font-extrabold text-[#171717] truncate">
+                {loc.name || 'Shared Location'}
+              </div>
+              {loc.address && loc.address !== loc.name && (
+                <div className="text-[10.5px] text-neutral-600 truncate">
+                  {loc.address}
+                </div>
+              )}
             </div>
-          )}
+
+            <div className="border-t border-dashed border-neutral-300" />
+
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className="font-mono text-[8.5px] uppercase tracking-wider text-neutral-500">
+                GOOGLE MAPS · GPS
+              </span>
+              <span className="-rotate-3 px-2 py-0.5 rounded-[4px] border-[1.5px] border-[#111827] bg-purple-200/90 text-[#111827] font-mono text-[9px] font-black tracking-wider">
+                PINNED
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom dark pill CTA */}
+        <div className="w-full px-3.5 py-2 rounded-full bg-[#111111] text-[#E9D5FF] text-[11px] font-mono font-semibold flex items-center justify-between shadow-xs">
+          <span>Open full-screen map</span>
+          <span aria-hidden="true">→</span>
         </div>
       </div>
     );
@@ -1117,65 +1728,291 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     if (message.liveLink || !message.content) return null;
     const firstUrl = extractFirstUrl(message.content);
     if (!firstUrl) return null;
-
-    const domain = getUrlHostname(firstUrl) || 'Link';
-
-    return (
-      <a
-        href={firstUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={(e) => e.stopPropagation()}
-        className="group/urlpreview flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border border-purple-500/40 dark:border-purple-300/30 bg-purple-500/12 dark:bg-purple-500/15 backdrop-blur-md hover:bg-purple-500/20 hover:border-purple-600 dark:hover:border-purple-300/60 transition-all cursor-pointer min-w-[220px] max-w-sm shadow-xs"
-      >
-        <div className="w-9 h-9 rounded-xl bg-purple-500/15 dark:bg-purple-400/20 flex items-center justify-center shrink-0 group-hover/urlpreview:scale-105 transition-transform">
-          <PlatformLinkIcon url={firstUrl} />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-purple-800 dark:text-purple-200 truncate">
-              {domain}
-            </span>
-            <ExternalLink className="w-3 h-3 text-purple-700 dark:text-purple-300 group-hover/urlpreview:translate-x-0.5 transition-transform shrink-0" />
-          </div>
-          <div className="text-xs text-[#210F3F] dark:text-purple-50 truncate mt-0.5 font-medium">
-            {firstUrl}
-          </div>
-        </div>
-      </a>
-    );
+    return <RichUrlPreviewCard url={firstUrl} />;
   };
 
   const renderLiveLinkCard = () => {
     if (!message.liveLink) return null;
-    const l = message.liveLink;
+    return <RichLiveLinkCard liveLink={message.liveLink} />;
+  };
+
+  const renderPollCard = () => {
+    if (!message.poll) return null;
+
+    const canManagePoll = Boolean(
+      currentMemberId &&
+        (message.poll.createdBy === currentMemberId ||
+          message.senderId === currentMemberId ||
+          canFounderModerate ||
+          canAdminModerate)
+    );
+
     return (
-      <a
-        href={l.url}
-        target="_blank"
-        rel="noopener noreferrer"
+      <PollCard
+        poll={message.poll}
+        messageId={message.id}
+        currentMemberId={currentMemberId}
+        memberById={memberById}
+        searchQuery={searchQuery}
+        canManagePoll={canManagePoll}
+        onVotePoll={onVotePoll}
+        onTogglePollClosed={onTogglePollClosed}
+        renderHighlightedText={renderHighlightedText}
+      />
+    );
+  };
+
+  const renderAlienEventCard = () => {
+    if (!message.alienEvent) return null;
+    const ev = message.alienEvent;
+    return (
+      <div
         onClick={(e) => e.stopPropagation()}
-        className="group/link block p-3.5 rounded-2xl border border-purple-500/40 dark:border-purple-300/30 bg-purple-500/12 dark:bg-purple-500/15 backdrop-blur-md hover:bg-purple-500/20 hover:border-purple-600 transition-all cursor-pointer min-w-[240px] sm:min-w-[280px] shadow-xs"
+        className="w-[280px] sm:w-[324px] rounded-2xl border border-purple-400/50 bg-[linear-gradient(135deg,rgba(46,16,101,0.96),rgba(76,29,149,0.94)_55%,rgba(30,27,75,0.96))] backdrop-blur-xl p-4 text-white shadow-[0_14px_34px_-10px_rgba(124,58,237,0.5)] space-y-3"
       >
-        <div className="flex items-center justify-between gap-2 mb-1">
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-red-500/20 text-red-700 dark:text-red-300 text-[10px] font-bold uppercase tracking-wider">
-            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-            Live Link
+        <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold tracking-wide text-purple-200 tabular-nums">
+          <span className="inline-flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-fuchsia-300" />
+            <span>{ev.dayWindowLabel}</span>
           </span>
-          <PlatformLinkIcon url={l.url} />
+          <span className="text-sky-200">{ev.scheduleLabel}</span>
         </div>
-        <div className="text-sm font-bold text-[#210F3F] dark:text-white truncate mb-0.5">
-          {l.title}
+
+        <div className="flex items-start gap-3">
+          <AlienAvatar size={34} />
+          <div className="min-w-0 flex-1 space-y-1">
+            <h4 className="text-sm sm:text-base font-extrabold tracking-tight text-white leading-snug">
+              {ev.title}
+            </h4>
+            <p className="text-xs text-purple-100/90 leading-relaxed">
+              {ev.subtitle}
+            </p>
+          </div>
         </div>
-        <div className="text-xs text-purple-900/80 dark:text-purple-200/80 truncate">
-          {l.url}
+
+        <button
+          type="button"
+          onClick={() => onOpenAlienMode?.(ev.targetTab)}
+          className="w-full min-h-[42px] px-4 rounded-xl bg-gradient-to-r from-purple-500 via-fuchsia-500 to-indigo-500 hover:brightness-110 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
+        >
+          <Sparkles className="w-4 h-4 shrink-0" />
+          <span>{ev.ctaLabel || 'Open Alien Mode'}</span>
+        </button>
+      </div>
+    );
+  };
+
+  const renderGameVsCard = () => {
+    if (!message.gameVs) return null;
+    const vs = message.gameVs;
+    const challenger = memberById[vs.challengerId];
+    const opponent = memberById[vs.opponentId];
+    const isFinished = vs.status === 'finished';
+    const isParticipant =
+      currentMemberId === vs.challengerId || currentMemberId === vs.opponentId;
+    const winnerId =
+      vs.winnerId ||
+      (vs.opponentScore > vs.challengerScore ? vs.opponentId : vs.challengerId);
+    const winnerMember = memberById[winnerId];
+    const winnerName =
+      vs.winnerName ||
+      winnerMember?.fullName ||
+      (winnerId === vs.challengerId ? vs.challengerName : vs.opponentName);
+    const myFinished =
+      currentMemberId === vs.challengerId
+        ? Boolean(vs.challengerFinished)
+        : currentMemberId === vs.opponentId
+          ? Boolean(vs.opponentFinished)
+          : false;
+
+    if (isFinished) {
+      return (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-[280px] sm:w-[324px] rounded-2xl border border-cyan-400/50 bg-gradient-to-br from-[#120729]/95 via-[#1C0B3F]/95 to-[#0C1D3A]/95 backdrop-blur-xl p-4 text-white shadow-[0_14px_36px_-10px_rgba(34,211,238,0.42)] space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-widest">
+            <span className="inline-flex items-center gap-1.5 text-cyan-300 font-bold">
+              <Trophy className="w-3.5 h-3.5 text-amber-300" />
+              <span>14M28 VS RESULT</span>
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold">
+              FINISHED
+            </span>
+          </div>
+
+          {/* Neon Winner Showcase */}
+          <div className="relative overflow-hidden rounded-xl border border-amber-300/45 bg-gradient-to-r from-amber-500/18 via-fuchsia-500/18 to-cyan-500/18 p-3 flex items-center gap-3">
+            <div className="relative shrink-0">
+              <div className="w-12 h-12 rounded-full overflow-hidden ring-2 ring-amber-300 shadow-[0_0_18px_rgba(251,191,36,0.55)] bg-purple-700 flex items-center justify-center font-bold text-base">
+                {winnerMember?.avatarUrl ? (
+                  <img
+                    src={winnerMember.avatarUrl}
+                    alt={winnerName}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  getFirstLetter(winnerName)
+                )}
+              </div>
+              <span className="absolute -top-2 -right-1 w-5 h-5 rounded-full bg-amber-400 text-[#1D0F38] flex items-center justify-center shadow-md">
+                <Crown className="w-3 h-3 stroke-[2.5]" />
+              </span>
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300 font-bold">
+                Neon Arena Winner
+              </div>
+              <div className="text-sm font-black text-white truncate flex items-center gap-1.5">
+                <span className="truncate">{winnerName}</span>
+                {winnerMember?.verified && (
+                  <VerifiedBadge
+                    variant={winnerMember.subscriptionVerified ? 'app' : 'verified'}
+                    size={14}
+                  />
+                )}
+              </div>
+              <div className="text-[11px] text-cyan-200/90 tabular-nums">
+                Top Score:{' '}
+                <span className="font-extrabold text-white">
+                  {Math.max(vs.challengerScore, vs.opponentScore).toLocaleString()} pts
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Final Head-to-Head Scoreboard */}
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div
+              className={`rounded-xl border px-2.5 py-2 ${
+                winnerId === vs.challengerId
+                  ? 'border-cyan-400/50 bg-cyan-500/12'
+                  : 'border-white/15 bg-white/5'
+              }`}
+            >
+              <div className="text-[10.5px] font-semibold text-purple-200/85 truncate">
+                {vs.challengerName}
+              </div>
+              <div className="text-sm font-black tabular-nums text-white mt-0.5">
+                {vs.challengerScore.toLocaleString()}
+              </div>
+            </div>
+            <div
+              className={`rounded-xl border px-2.5 py-2 ${
+                winnerId === vs.opponentId
+                  ? 'border-cyan-400/50 bg-cyan-500/12'
+                  : 'border-white/15 bg-white/5'
+              }`}
+            >
+              <div className="text-[10.5px] font-semibold text-purple-200/85 truncate">
+                {vs.opponentName}
+              </div>
+              <div className="text-sm font-black tabular-nums text-white mt-0.5">
+                {vs.opponentScore.toLocaleString()}
+              </div>
+            </div>
+          </div>
         </div>
-        {l.description && (
-          <div className="text-xs text-purple-900/75 dark:text-purple-300/80 mt-1.5 line-clamp-2">
-            {l.description}
+      );
+    }
+
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-[280px] sm:w-[324px] rounded-2xl border border-fuchsia-400/45 bg-gradient-to-br from-[#170933]/95 via-[#240D4C]/95 to-[#12163D]/95 backdrop-blur-xl p-4 text-white shadow-[0_14px_36px_-10px_rgba(192,132,252,0.45)] space-y-3"
+      >
+        <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-widest">
+          <span className="inline-flex items-center gap-1.5 text-fuchsia-300 font-bold">
+            <Swords className="w-3.5 h-3.5 text-cyan-300" />
+            <span>14M28 NEON WORLD VS</span>
+          </span>
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/20 border border-cyan-400/35 text-cyan-200 font-bold">
+            <span className="w-1.5 h-1.5 rounded-full bg-cyan-300 animate-pulse" />
+            LIVE BATTLE
+          </span>
+        </div>
+
+        {/* VS Combatants Row */}
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/6 px-3 py-2.5">
+          <div className="min-w-0 flex-1 flex flex-col items-center text-center gap-1">
+            <div className="w-9 h-9 rounded-full overflow-hidden ring-2 ring-fuchsia-400/80 bg-purple-700 flex items-center justify-center text-xs font-bold">
+              {challenger?.avatarUrl ? (
+                <img
+                  src={challenger.avatarUrl}
+                  alt={vs.challengerName}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                getFirstLetter(vs.challengerName)
+              )}
+            </div>
+            <span className="text-[11px] font-bold truncate max-w-full">
+              {vs.challengerName}
+            </span>
+            <span className="font-mono text-xs font-black text-cyan-300 tabular-nums">
+              {vs.challengerScore.toLocaleString()}
+            </span>
+          </div>
+
+          <div className="shrink-0 flex flex-col items-center px-1">
+            <span className="text-xs font-black italic tracking-wider bg-gradient-to-r from-cyan-300 to-fuchsia-300 bg-clip-text text-transparent">
+              VS
+            </span>
+          </div>
+
+          <div className="min-w-0 flex-1 flex flex-col items-center text-center gap-1">
+            <div className="w-9 h-9 rounded-full overflow-hidden ring-2 ring-cyan-400/80 bg-purple-700 flex items-center justify-center text-xs font-bold">
+              {opponent?.avatarUrl ? (
+                <img
+                  src={opponent.avatarUrl}
+                  alt={vs.opponentName}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                getFirstLetter(vs.opponentName)
+              )}
+            </div>
+            <span className="text-[11px] font-bold truncate max-w-full">
+              {vs.opponentName}
+            </span>
+            <span className="font-mono text-xs font-black text-fuchsia-300 tabular-nums">
+              {vs.opponentScore.toLocaleString()}
+            </span>
+          </div>
+        </div>
+
+        {isParticipant && (
+          <div className="flex items-center gap-2">
+            {onJoinGameVs && (
+              <button
+                type="button"
+                onClick={() => onJoinGameVs(message)}
+                className="flex-1 h-9 px-3 rounded-xl bg-gradient-to-r from-fuchsia-600 to-cyan-500 hover:brightness-110 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-md transition-all cursor-pointer"
+              >
+                <Swords className="w-3.5 h-3.5" />
+                <span>{myFinished ? 'Replay / View' : 'Play VS Now'}</span>
+              </button>
+            )}
+            {onResolveGameVs &&
+              (vs.challengerScore > 0 ||
+                vs.opponentScore > 0 ||
+                vs.challengerFinished ||
+                vs.opponentFinished) && (
+                <button
+                  type="button"
+                  onClick={() => onResolveGameVs(message)}
+                  className="h-9 px-3 rounded-xl border border-amber-300/45 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer shrink-0"
+                >
+                  <Trophy className="w-3.5 h-3.5" />
+                  <span>Finish</span>
+                </button>
+              )}
           </div>
         )}
-      </a>
+      </div>
     );
   };
 
@@ -1183,84 +2020,433 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     ([emoji, voters]) => Boolean(emoji) && Array.isArray(voters) && voters.length > 0
   );
 
+  const toggleFavoriteEmoji = (emoji: string) => {
+    const targetNorm = normalizeEmojiKey(emoji);
+    const canonical = getPlushEmojiAsset(emoji)?.emoji || emoji;
+    setFavoriteEmojis((prev) => {
+      const exists = prev.some((item) => normalizeEmojiKey(item) === targetNorm);
+      let next: string[];
+      if (exists) {
+        if (prev.length <= 2) return prev;
+        next = prev.filter((item) => normalizeEmojiKey(item) !== targetNorm);
+      } else {
+        next = [...prev.slice(-7), canonical];
+      }
+      writeFavoriteReactions(next);
+      return next;
+    });
+  };
+
   const renderReactionBar = (align: 'start' | 'end') => {
     if (reactionEntries.length === 0) return null;
+    const hasOverflow = reactionEntries.length > 3;
+    const visibleReactionEntries = hasOverflow
+      ? reactionEntries.slice(0, 3)
+      : reactionEntries;
+    const inspectedVoters = inspectingReactionEmoji
+      ? message.reactions?.[inspectingReactionEmoji] || []
+      : [];
+
     return (
-      <div
-        className={`flex flex-wrap items-center ${
-          align === 'end' ? 'justify-end' : 'justify-start'
-        } gap-1.5 pt-0.5`}
-      >
-        {reactionEntries.map(([emoji, voters]) => {
-          const reacted = Boolean(currentMemberId && voters.includes(currentMemberId));
-          return (
+      <div className="relative space-y-1">
+        <div
+          className={`flex flex-wrap items-center ${
+            align === 'end' ? 'justify-end' : 'justify-start'
+          } gap-1 pt-0.5`}
+        >
+          <AnimatePresence initial={false}>
+            {visibleReactionEntries.map(([emoji, voters]) => {
+              const reacted = Boolean(currentMemberId && voters.includes(currentMemberId));
+              const spec = getReactionVisualSpec(emoji);
+              const voterNames = voters
+                .map((uid) => memberById[uid]?.fullName || 'Member')
+                .join(', ');
+              return (
+                <motion.button
+                  key={emoji}
+                  type="button"
+                  layout
+                  initial={{ opacity: 0, scale: 0.72, y: 3 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.72 }}
+                  whileHover={{ scale: 1.14, y: -1 }}
+                  whileTap={{ scale: 0.92 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 26 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleReaction?.(message.id, emoji);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setAllReactionsOpen(false);
+                    setInspectingReactionEmoji((prev) => (prev === emoji ? null : emoji));
+                  }}
+                  title={
+                    voterNames
+                      ? `${spec.label} · ${voterNames}`
+                      : `React with ${emoji}`
+                  }
+                  aria-pressed={reacted}
+                  aria-label={`React with ${emoji} (${voters.length})`}
+                  className="inline-flex items-center gap-0.5 px-0.5 py-0 bg-transparent border-0 outline-none cursor-pointer tabular-nums select-none"
+                >
+                  <AnimatedReactionEmoji emoji={emoji} sizeClass="text-[14px]" />
+                  <span
+                    style={{
+                      color: reacted
+                        ? uiPalette.reactionActiveText
+                        : uiPalette.reactionCountText,
+                    }}
+                    className={`text-[9.5px] leading-none ${
+                      reacted ? 'font-black' : 'font-bold'
+                    }`}
+                  >
+                    {voters.length}
+                  </span>
+                </motion.button>
+              );
+            })}
+          </AnimatePresence>
+
+          {hasOverflow && (
             <button
-              key={emoji}
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onToggleReaction?.(message.id, emoji);
+                setInspectingReactionEmoji(null);
+                setAllReactionsOpen((prev) => !prev);
               }}
-              aria-pressed={reacted}
-              aria-label={`React with ${emoji} (${voters.length})`}
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-xl border text-xs font-medium tabular-nums transition-all cursor-pointer ${
-                reacted
-                  ? 'border-purple-600/70 dark:border-purple-300/70 bg-purple-600/20 dark:bg-purple-400/25 text-[#210F3F] dark:text-white shadow-xs'
-                  : 'border-purple-400/35 dark:border-purple-300/20 bg-[#EAE2FB]/85 dark:bg-[#2F1F52]/85 text-[#210F3F] dark:text-purple-100 hover:border-purple-500/55'
-              }`}
+              aria-expanded={allReactionsOpen}
+              aria-label={`View all ${reactionEntries.length} reactions`}
+              title={`View all ${reactionEntries.length} reactions`}
+              style={
+                allReactionsOpen
+                  ? {
+                      backgroundColor: uiPalette.accentBg,
+                      color: uiPalette.buttonOnAccentText,
+                    }
+                  : {
+                      backgroundColor: uiPalette.actionButtonHoverBg,
+                      color: uiPalette.actionButtonText,
+                    }
+              }
+              className="w-[18px] h-[18px] rounded-full inline-flex items-center justify-center transition-colors cursor-pointer backdrop-blur-md"
             >
-              <span>{emoji}</span>
-              <span className="text-[11px]">{voters.length}</span>
+              <Plus className={`w-2.5 h-2.5 transition-transform duration-150 ${allReactionsOpen ? 'rotate-45' : ''}`} />
             </button>
-          );
-        })}
+          )}
+        </div>
+
+        <AnimatePresence>
+          {allReactionsOpen && hasOverflow && (
+            <motion.div
+              initial={{ opacity: 0, y: -4, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -4, scale: 0.96 }}
+              transition={{ duration: 0.14 }}
+              onClick={(e) => e.stopPropagation()}
+              className={`flex ${align === 'end' ? 'justify-end' : 'justify-start'}`}
+            >
+              <div
+                style={{
+                  backgroundColor: uiPalette.glassMenuBg,
+                  borderColor: uiPalette.glassMenuBorder,
+                  color: uiPalette.primaryText,
+                }}
+                className="w-[248px] px-3 py-2 rounded-2xl border backdrop-blur-xl shadow-xl text-[11px] space-y-2 z-30"
+              >
+                <div className="flex items-center justify-between gap-2 font-semibold text-purple-800 dark:text-purple-200">
+                  <span>All Reactions ({reactionEntries.length})</span>
+                  <button
+                    type="button"
+                    onClick={() => setAllReactionsOpen(false)}
+                    aria-label="Close all reactions"
+                    className="opacity-70 hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="max-h-44 overflow-y-auto space-y-1.5 pr-0.5">
+                  {reactionEntries.map(([emoji, voters]) => {
+                    const reacted = Boolean(currentMemberId && voters.includes(currentMemberId));
+                    const names = voters
+                      .map((uid) =>
+                        uid === currentMemberId ? 'You' : memberById[uid]?.fullName || 'Member'
+                      )
+                      .join(', ');
+                    return (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => onToggleReaction?.(message.id, emoji)}
+                        className={`w-full flex items-center gap-2 px-1.5 py-1 rounded-xl text-left transition-colors cursor-pointer ${
+                          reacted
+                            ? 'bg-purple-600/15 dark:bg-purple-400/20'
+                            : 'hover:bg-purple-500/10'
+                        }`}
+                      >
+                        <AnimatedReactionEmoji emoji={emoji} sizeClass="text-sm" />
+                        <span className="text-[11px] font-bold tabular-nums text-purple-800 dark:text-purple-200 shrink-0">
+                          {voters.length}
+                        </span>
+                        <span className="text-[10.5px] text-[#3B1E6E]/80 dark:text-purple-200/80 truncate flex-1">
+                          {names}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {inspectingReactionEmoji && inspectedVoters.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: -4, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -4, scale: 0.96 }}
+              transition={{ duration: 0.14 }}
+              onClick={(e) => e.stopPropagation()}
+              className={`flex ${align === 'end' ? 'justify-end' : 'justify-start'}`}
+            >
+              <div className="max-w-[260px] px-3 py-2 rounded-xl border border-purple-400/40 dark:border-purple-300/25 bg-[#F2ECFE]/95 dark:bg-[#271847]/95 backdrop-blur-lg shadow-lg text-[11px] text-[#210F3F] dark:text-purple-100 space-y-1">
+                <div className="flex items-center justify-between gap-3 font-semibold text-purple-800 dark:text-purple-200">
+                  <span className="inline-flex items-center gap-1.5">
+                    <AnimatedReactionEmoji emoji={inspectingReactionEmoji} sizeClass="text-xs" />
+                    <span>Reactions ({inspectedVoters.length})</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setInspectingReactionEmoji(null)}
+                    aria-label="Close voter list"
+                    className="opacity-70 hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+                <div className="truncate font-medium">
+                  {inspectedVoters
+                    .map((uid) =>
+                      uid === currentMemberId ? 'You' : memberById[uid]?.fullName || 'Member'
+                    )
+                    .join(' · ')}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     );
   };
 
-  const renderEmojiReactionPicker = (align: 'start' | 'end') => (
-    <AnimatePresence>
-      {reactionPickerOpen && !isEditing && !message.callLog && (
-        <motion.div
-          initial={{ opacity: 0, y: -6, scale: 0.94 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -4, scale: 0.94 }}
-          transition={{ type: 'spring', stiffness: 480, damping: 30 }}
-          onClick={(e) => e.stopPropagation()}
-          role="menu"
-          aria-label="Choose an emoji reaction"
-          className={`flex ${
-            align === 'end' ? 'justify-end' : 'justify-start'
-          } pt-1`}
-        >
-          <div className="inline-flex flex-wrap items-center gap-1 px-2.5 py-1.5 rounded-2xl border border-purple-400/45 dark:border-purple-300/30 bg-[#F0E9FD] dark:bg-[#312056] shadow-lg">
-            {QUICK_REACTION_EMOJIS.map((emoji) => {
-              const voters = message.reactions?.[emoji] || [];
-              const reacted = Boolean(currentMemberId && voters.includes(currentMemberId));
-              return (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => {
-                    onToggleReaction?.(message.id, emoji);
-                    setReactionPickerOpen(false);
+  const renderEmojiReactionPicker = (align: 'start' | 'end') => {
+    return (
+      <AnimatePresence>
+        {reactionPickerOpen && !isBeingEdited && !message.callLog && (
+          <motion.div
+            initial={{ opacity: 0, y: -6, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.94 }}
+            transition={{ type: 'spring', stiffness: 480, damping: 30 }}
+            onClick={(e) => e.stopPropagation()}
+            role="menu"
+            aria-label="Choose an emoji reaction"
+            className={`flex flex-col ${
+              align === 'end' ? 'items-end' : 'items-start'
+            } gap-2 pt-1`}
+          >
+            {/* Quick Boxless Plush Reaction Bar */}
+            <div
+              style={{
+                backgroundColor: uiPalette.glassMenuBg,
+                borderColor: uiPalette.glassMenuBorder,
+              }}
+              className="inline-flex flex-wrap items-center gap-1 px-2.5 py-1.5 rounded-full border backdrop-blur-xl shadow-[0_12px_30px_-8px_rgba(15,23,42,0.28)]"
+            >
+              {favoriteEmojis.map((emoji) => {
+                const normEmoji = normalizeEmojiKey(emoji);
+                const voters =
+                  message.reactions?.[emoji] ||
+                  message.reactions?.[normEmoji] ||
+                  [];
+                const reacted = Boolean(currentMemberId && voters.includes(currentMemberId));
+                const spec = getReactionVisualSpec(emoji);
+                return (
+                  <motion.button
+                    key={emoji}
+                    type="button"
+                    whileHover={{ scale: 1.24, y: -2 }}
+                    whileTap={{ scale: 0.9 }}
+                    onClick={() => {
+                      onToggleReaction?.(message.id, emoji);
+                      setReactionPickerOpen(false);
+                      setExpandedReactionDrawer(false);
+                    }}
+                    title={spec.label}
+                    aria-label={`React with ${emoji} (${spec.label})`}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                      reacted
+                        ? 'bg-purple-600/15 dark:bg-purple-400/25 ring-2 ring-purple-600/55 dark:ring-purple-300/55'
+                        : 'hover:bg-purple-500/10 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    <AnimatedReactionEmoji emoji={emoji} sizeClass="text-lg" />
+                  </motion.button>
+                );
+              })}
+
+              <span aria-hidden="true" className="w-px h-5 bg-purple-400/35 mx-0.5" />
+
+              <button
+                type="button"
+                onClick={() => setExpandedReactionDrawer((prev) => !prev)}
+                aria-label="More emojis and customize favorites"
+                title="Open Reaction Studio"
+                style={
+                  expandedReactionDrawer
+                    ? {
+                        backgroundColor: uiPalette.accentBg,
+                        color: uiPalette.buttonOnAccentText,
+                      }
+                    : {
+                        backgroundColor: uiPalette.actionButtonHoverBg,
+                        color: uiPalette.actionButtonText,
+                      }
+                }
+                className="w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <Plus className={`w-4 h-4 transition-transform duration-200 ${expandedReactionDrawer ? 'rotate-45' : ''}`} />
+              </button>
+            </div>
+
+            {/* Clean BeepBoop Plush Emoji Gallery */}
+            <AnimatePresence>
+              {expandedReactionDrawer && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.95 }}
+                  transition={{ duration: 0.16 }}
+                  style={{
+                    backgroundColor: uiPalette.glassMenuBg,
+                    borderColor: uiPalette.glassMenuBorder,
+                    color: uiPalette.primaryText,
                   }}
-                  aria-label={`React with ${emoji}`}
-                  className={`w-7 h-7 rounded-xl text-sm flex items-center justify-center transition-transform hover:scale-125 cursor-pointer ${
-                    reacted
-                      ? 'bg-purple-600/25 dark:bg-purple-400/30 ring-1 ring-purple-500/60'
-                      : 'hover:bg-purple-300/45 dark:hover:bg-purple-500/25'
-                  }`}
+                  className="w-[296px] sm:w-[340px] max-w-[calc(100vw-2.5rem)] rounded-2xl border backdrop-blur-2xl shadow-[0_20px_50px_-12px_rgba(15,23,42,0.42)] p-3.5 space-y-3 z-30"
                 >
-                  {emoji}
-                </button>
-              );
-            })}
-          </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
+                  {/* Gallery Header with official BeepBoop reaction icon */}
+                  <div className="flex items-center justify-between gap-2 text-[11px] border-b border-purple-400/20 dark:border-purple-300/15 pb-2">
+                    <div className="flex items-center gap-2 font-extrabold text-[#210F3F] dark:text-white">
+                      <BeepBoopIcon size={18} variant="reaction" />
+                      <span>Reaction Studio</span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCustomizingFavorites((prev) => !prev)}
+                        className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition-colors ${
+                          customizingFavorites
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-purple-700 dark:text-purple-200 bg-purple-500/10 hover:bg-purple-500/20'
+                        }`}
+                      >
+                        {customizingFavorites ? 'Done ✓' : 'Customize Bar'}
+                      </button>
+
+                      {customizingFavorites && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFavoriteEmojis(DEFAULT_QUICK_REACTION_EMOJIS);
+                            writeFavoriteReactions(DEFAULT_QUICK_REACTION_EMOJIS);
+                          }}
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-purple-700/80 dark:text-purple-200/80 hover:underline cursor-pointer"
+                        >
+                          <RotateCcw className="w-2.5 h-2.5" />
+                          <span>Reset</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {customizingFavorites && (
+                    <p className="text-[10.5px] text-purple-800/85 dark:text-purple-200/85 leading-snug">
+                      Tap emojis below to pin or unpin them on your quick bar (up to 8).
+                    </p>
+                  )}
+
+                  {/* Box-free, Label-free 5-Column Plush Emoji Sections */}
+                  <div className="max-h-64 overflow-y-auto overflow-x-hidden space-y-4 px-1">
+                    {REACTION_CATEGORIES.map((category) => (
+                      <div key={category.label} className="space-y-2">
+                        <div className="text-[12px] font-bold tracking-wide text-[#7C3AED] dark:text-purple-300 px-1">
+                          {category.label}
+                        </div>
+                        <div className="grid grid-cols-5 gap-1.5">
+                          {category.emojis.map((emoji) => {
+                            const normEmoji = normalizeEmojiKey(emoji);
+                            const isPinned = favoriteEmojis.some(
+                              (fav) => normalizeEmojiKey(fav) === normEmoji
+                            );
+                            const voters =
+                              message.reactions?.[emoji] ||
+                              message.reactions?.[normEmoji] ||
+                              [];
+                            const reacted = Boolean(currentMemberId && voters.includes(currentMemberId));
+                            const spec = getReactionVisualSpec(emoji);
+                            return (
+                              <motion.button
+                                key={emoji}
+                                type="button"
+                                whileHover={{ scale: 1.12, y: -1.5 }}
+                                whileTap={{ scale: 0.92 }}
+                                onClick={() => {
+                                  if (customizingFavorites) {
+                                    toggleFavoriteEmoji(emoji);
+                                  } else {
+                                    onToggleReaction?.(message.id, emoji);
+                                    setReactionPickerOpen(false);
+                                    setExpandedReactionDrawer(false);
+                                  }
+                                }}
+                                title={spec.label}
+                                aria-label={
+                                  customizingFavorites
+                                    ? `${isPinned ? 'Unpin' : 'Pin'} ${emoji} in favorites`
+                                    : `React with ${emoji} (${spec.label})`
+                                }
+                                className={`relative min-h-[44px] rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                                  (customizingFavorites && isPinned) || (!customizingFavorites && reacted)
+                                    ? 'bg-purple-600/15 dark:bg-purple-400/25 ring-2 ring-purple-600/60 dark:ring-purple-300/60'
+                                    : 'hover:bg-purple-500/10 dark:hover:bg-white/10'
+                                }`}
+                              >
+                                {customizingFavorites && isPinned && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="absolute top-1 right-1 w-2 h-2 rounded-full bg-purple-600 dark:bg-purple-300"
+                                  />
+                                )}
+                                <AnimatedReactionEmoji emoji={emoji} sizeClass="text-xl" />
+                              </motion.button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    );
+  };
 
   const hasDownloadableAttachments = Boolean(
     message.attachments?.some((att) => Boolean(att.dataUrl || typeof att.textContent === 'string'))
@@ -1301,9 +2487,14 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
   const renderMessageControls = (align: 'start' | 'end') => (
     <div
+      style={
+        {
+          '--composer-hover-bg': uiPalette.actionButtonHoverBg,
+        } as React.CSSProperties
+      }
       className={`inline-flex flex-wrap items-center ${
         align === 'end' ? 'justify-end' : 'justify-start'
-      } gap-0.5 opacity-90 sm:opacity-75 sm:group-hover:opacity-100 transition-opacity`}
+      } gap-0.5 opacity-95 sm:opacity-80 sm:group-hover:opacity-100 transition-opacity`}
     >
       <button
         type="button"
@@ -1314,11 +2505,15 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         aria-label="React with emoji"
         aria-expanded={reactionPickerOpen}
         title="React with emoji"
-        className={`p-1.5 rounded-lg transition-colors shrink-0 cursor-pointer ${
+        style={
           reactionPickerOpen
-            ? 'bg-purple-600/20 text-purple-900 dark:bg-purple-400/25 dark:text-white'
-            : 'text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/25'
-        }`}
+            ? {
+                backgroundColor: uiPalette.actionButtonActiveBg,
+                color: uiPalette.actionButtonText,
+              }
+            : { color: uiPalette.actionButtonText }
+        }
+        className="composer-theme-btn p-1.5 rounded-lg transition-colors shrink-0 cursor-pointer"
       >
         <SmilePlus className="w-3.5 h-3.5" />
       </button>
@@ -1332,7 +2527,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           }}
           aria-label="Download attachment"
           title="Download"
-          className="p-1.5 rounded-lg text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
+          style={{ color: uiPalette.actionButtonText }}
+          className="composer-theme-btn p-1.5 rounded-lg transition-colors shrink-0 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
         </button>
@@ -1347,16 +2543,21 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           }}
           aria-label={message.pinned ? 'Unpin message' : 'Pin message'}
           title={message.pinned ? 'Unpin message' : 'Pin message'}
-          className={`p-1.5 rounded-lg transition-colors shrink-0 cursor-pointer ${
+          style={
             message.pinned
-              ? 'text-amber-600 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25'
-              : 'text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/25'
+              ? undefined
+              : { color: uiPalette.actionButtonText }
+          }
+          className={`group/pin p-1.5 rounded-lg transition-all duration-150 hover:scale-110 active:scale-95 shrink-0 cursor-pointer ${
+            message.pinned
+              ? 'text-amber-600 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 shadow-[0_0_10px_rgba(245,158,11,0.25)]'
+              : 'composer-theme-btn'
           }`}
         >
           {message.pinned ? (
-            <PinOff className="w-3.5 h-3.5" />
+            <PinOff className="w-3.5 h-3.5 transition-transform duration-150 group-hover/pin:scale-105" />
           ) : (
-            <Pin className="w-3.5 h-3.5" />
+            <Pin className="w-3.5 h-3.5 -rotate-12 transition-transform duration-150 group-hover/pin:rotate-0" />
           )}
         </button>
       )}
@@ -1370,29 +2571,30 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           }}
           aria-label="Reply to message"
           title={isOwn ? 'Reply (or swipe left)' : 'Reply (or swipe right)'}
-          className="p-1.5 rounded-lg text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
+          style={{ color: uiPalette.actionButtonText }}
+          className="composer-theme-btn p-1.5 rounded-lg transition-colors shrink-0 cursor-pointer"
         >
           <CornerUpLeft className="w-3.5 h-3.5" />
         </button>
       )}
 
-      {canEditMessage && !isEditing && (
+      {canEditMessage && !isBeingEdited && (
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            setDraftContent(message.content);
-            setIsEditing(true);
+            onStartEditMessage?.(message);
           }}
           aria-label="Edit message"
           title="Edit message"
-          className="p-1.5 rounded-lg text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
+          style={{ color: uiPalette.actionButtonText }}
+          className="composer-theme-btn p-1.5 rounded-lg transition-colors shrink-0 cursor-pointer"
         >
           <Pencil className="w-3.5 h-3.5" />
         </button>
       )}
 
-      {message.content && !isAutoLocationText && !message.payment && (
+      {message.content && !isAutoLocationText && !message.payment && !isAutoGameVsText && (
         <button
           type="button"
           onClick={(e) => {
@@ -1401,7 +2603,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           }}
           aria-label={copied ? 'Copied' : 'Copy message'}
           title={copied ? 'Copied' : 'Copy'}
-          className="p-1.5 rounded-lg text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
+          style={{ color: uiPalette.actionButtonText }}
+          className="composer-theme-btn p-1.5 rounded-lg transition-colors shrink-0 cursor-pointer"
         >
           {copied ? (
             <Check className="w-3.5 h-3.5 text-emerald-500" />
@@ -1419,15 +2622,79 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         }}
         aria-label="Delete message"
         title={canDelete ? 'Delete message' : 'Delete for me'}
-        className="p-1.5 rounded-lg text-purple-700 dark:text-purple-300 hover:text-red-500 hover:bg-purple-300/45 dark:hover:bg-purple-500/25 transition-colors shrink-0 cursor-pointer"
+        style={{ color: uiPalette.actionButtonText }}
+        className="composer-theme-btn p-1.5 rounded-lg hover:text-red-500 transition-colors shrink-0 cursor-pointer"
       >
         <Trash2 className="w-3.5 h-3.5" />
       </button>
     </div>
   );
 
+  const renderDmDeliveryTicks = () => {
+    if (chatScope !== 'direct' || !isOwn || !dmDeliveryStatus) return null;
+    if (dmDeliveryStatus === 'sending') {
+      return (
+        <span
+          title="Sending…"
+          aria-label="Sending"
+          style={{ color: uiPalette.metaMutedText }}
+          className="inline-flex items-center ml-0.5 opacity-80"
+        >
+          <Clock className="w-3 h-3 animate-pulse" />
+        </span>
+      );
+    }
+    if (dmDeliveryStatus === 'sent') {
+      return (
+        <motion.span
+          key="tick-sent"
+          initial={{ scale: 0.7, opacity: 0.4 }}
+          animate={{ scale: 1, opacity: 0.9 }}
+          transition={{ duration: 0.2 }}
+          title="Sent"
+          aria-label="Sent"
+          style={{ color: uiPalette.metaMutedText }}
+          className="inline-flex items-center ml-0.5"
+        >
+          <Check className="w-3.5 h-3.5" />
+        </motion.span>
+      );
+    }
+    if (dmDeliveryStatus === 'delivered') {
+      return (
+        <motion.span
+          key="tick-delivered"
+          initial={{ scale: 0.78, opacity: 0.6 }}
+          animate={{ scale: 1, opacity: 0.92 }}
+          transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+          title="Delivered"
+          aria-label="Delivered"
+          style={{ color: uiPalette.metaMutedText }}
+          className="inline-flex items-center ml-0.5"
+        >
+          <CheckCheck className="w-3.5 h-3.5" />
+        </motion.span>
+      );
+    }
+    return (
+      <motion.span
+        key="tick-seen"
+        initial={{ scale: 0.65, opacity: 0.5 }}
+        animate={{ scale: [0.85, 1.18, 1], opacity: 1 }}
+        transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+        title="Seen"
+        aria-label="Seen"
+        className="inline-flex items-center ml-0.5 text-sky-400 drop-shadow-[0_0_6px_rgba(56,189,248,0.6)]"
+      >
+        <CheckCheck className="w-3.5 h-3.5 stroke-[2.4]" />
+      </motion.span>
+    );
+  };
+
   const renderReadByStrip = (align: 'start' | 'end') => {
-    if (!readByMembers || readByMembers.length === 0 || message.callLog) return null;
+    if (chatScope === 'direct' || !readByMembers || readByMembers.length === 0 || message.callLog) {
+      return null;
+    }
     const maxVisible = 6;
     const visibleReaders = readByMembers.slice(0, maxVisible);
     const overflowCount = readByMembers.length - visibleReaders.length;
@@ -1464,7 +2731,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           ))}
         </div>
         {overflowCount > 0 && (
-          <span className="text-[10px] font-semibold text-purple-800/80 dark:text-purple-200/80 tabular-nums">
+          <span
+            style={{ color: uiPalette.metaMutedText }}
+            className="text-[10px] font-semibold tabular-nums"
+          >
             +{overflowCount}
           </span>
         )}
@@ -1476,22 +2746,39 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     const isStarted = message.callLog.event === 'started';
     const dur = message.callLog.durationSec;
     const count = message.callLog.participantCount;
+    const isVideoMode = message.callLog.mode === 'video';
+    const isDmCall = chatScope === 'direct';
 
     return (
-      <div
+      <motion.div
         id={`msg-${message.id}`}
+        initial={{ opacity: 0, y: 6, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
         className="flex items-center justify-center py-1"
       >
-        <div className="inline-flex flex-wrap items-center justify-center gap-1.5 text-xs text-purple-800/85 dark:text-purple-200/80 tabular-nums px-3 py-1.5 rounded-xl bg-[#EAE2FB]/65 dark:bg-[#2B1C4B]/70 border border-purple-400/20 dark:border-purple-300/12">
-          {isStarted ? (
-            <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+        <div
+          style={{
+            backgroundColor: uiPalette.glassMenuBg,
+            borderColor: uiPalette.glassMenuBorder,
+            color: uiPalette.metaMutedText,
+          }}
+          className="inline-flex flex-wrap items-center justify-center gap-1.5 text-xs tabular-nums px-3.5 py-1.5 rounded-xl border backdrop-blur-xl shadow-xs"
+        >
+          {isVideoMode ? (
+            <Video className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+          ) : isStarted ? (
+            <Phone className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
           ) : (
-            <PhoneOff className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 shrink-0" />
+            <PhoneOff className="w-3.5 h-3.5 opacity-80 shrink-0" />
           )}
           <span className="font-medium">
-            {isStarted
-              ? `${message.callLog.actorName} started a group audio call`
-              : 'Group audio call ended'}
+            {isDmCall
+              ? message.content ||
+                (isVideoMode ? 'Personal video call' : 'Personal audio call')
+              : isStarted
+                ? `${message.callLog.actorName} started a group audio call`
+                : 'Group audio call ended'}
           </span>
           {!isStarted && typeof dur === 'number' && dur > 0 && (
             <>
@@ -1499,18 +2786,16 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               <span className="font-mono">{formatAudioTime(dur)}</span>
             </>
           )}
-          {!isStarted && typeof count === 'number' && count > 0 && (
+          {!isDmCall && !isStarted && typeof count === 'number' && count > 0 && (
             <>
               <span aria-hidden="true">·</span>
-              <span>
-                {count} {count === 1 ? 'joined' : 'joined'}
-              </span>
+              <span>{count} joined</span>
             </>
           )}
           <span aria-hidden="true">·</span>
           <span>{formattedTime}</span>
         </div>
-      </div>
+      </motion.div>
     );
   }
 
@@ -1518,9 +2803,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     return (
       <motion.article
         id={`msg-${message.id}`}
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+        initial={{ opacity: 0, y: 10, x: 10, scale: 0.975 }}
+        animate={{ opacity: 1, y: 0, x: 0, scale: 1 }}
+        transition={{ type: 'spring', stiffness: 440, damping: 32, mass: 0.8 }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishSwipe}
@@ -1565,22 +2850,38 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         )}
 
         <div className="flex flex-col items-end max-w-[82%] md:max-w-[72%] min-w-0 space-y-1.5 ml-auto">
-          <div className="flex flex-wrap items-center justify-end gap-1.5 text-xs text-purple-800 dark:text-purple-200 tabular-nums">
+          <div
+            style={{ color: uiPalette.metaMutedText }}
+            className="flex flex-wrap items-center justify-end gap-1.5 text-xs tabular-nums"
+          >
             {message.pinned && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-                <Pin className="w-2.5 h-2.5" />
+              <span
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/12 border border-amber-500/25 ${
+                  justPinned ? 'pin-impact-badge' : ''
+                }`}
+              >
+                <Pin className="w-2.5 h-2.5 pin-banner-tack" />
                 <span>Pinned</span>
               </span>
             )}
-            <span className="font-semibold text-[#210F3F] dark:text-white">
+            <span className="font-semibold" style={{ color: uiPalette.metaNameText }}>
               {renderHighlightedText(message.senderName || 'You', searchQuery)}
             </span>
             <span aria-hidden="true">·</span>
             <span>{formattedTime}</span>
+            {renderDmDeliveryTicks()}
             {message.editedAt && (
               <>
                 <span aria-hidden="true">·</span>
                 <span>Edited</span>
+              </>
+            )}
+            {isBeingEdited && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-amber-600 dark:text-amber-300">
+                  Editing…
+                </span>
               </>
             )}
             {replyCount > 0 && (
@@ -1589,7 +2890,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 <button
                   type="button"
                   onClick={() => onJumpToLatestReply(message.id)}
-                  className="font-semibold text-purple-700 dark:text-purple-300 hover:underline cursor-pointer"
+                  style={{ color: uiPalette.accentText }}
+                  className="font-semibold hover:underline cursor-pointer"
                 >
                   {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
                 </button>
@@ -1602,73 +2904,43 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             className="flex flex-col items-end max-w-full space-y-1.5 cursor-pointer"
           >
             {renderAttachments(true)}
+            {renderPollCard()}
+            {renderGameVsCard()}
             {renderPaymentCard()}
             {renderLocationCard()}
             {renderLiveLinkCard()}
             {renderUrlPreviewCard()}
 
-            {isEditing ? (
-              <div className="p-3 rounded-2xl border border-purple-400/50 dark:border-purple-300/35 bg-[#EAE2FB] dark:bg-[#332258] shadow-xs space-y-2 min-w-[240px] sm:min-w-[320px]">
+            {(!hideTextBubble || Boolean(message.replyTo)) && (
+              <motion.div
+                animate={{ scale: isSelected ? 1.01 : 1 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+                style={{
+                  backgroundColor: uiPalette.ownBubbleBg,
+                  borderColor: uiPalette.ownBubbleBorder,
+                  color: uiPalette.ownBubbleText,
+                  boxShadow: uiPalette.ownBubbleShadow,
+                }}
+                className={`relative overflow-hidden w-fit max-w-full break-words px-4 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap border backdrop-blur-xl backdrop-saturate-150 space-y-2 transition-all ${
+                  isHighlighted ? 'reply-bubble-glitter' : ''
+                } ${justPinned ? 'pin-impact-bubble' : ''} ${
+                  isSelected
+                    ? 'ring-2 ring-purple-500/70 dark:ring-purple-300/70'
+                    : isBeingEdited
+                      ? 'ring-2 ring-amber-500/80 dark:ring-amber-300/75'
+                      : message.pinned
+                        ? 'ring-1 ring-amber-400/45 dark:ring-amber-300/35'
+                        : ''
+                }`}
+              >
+                {innerGlitterOverlay}
                 {renderReplyQuote()}
-                <textarea
-                  autoFocus
-                  rows={3}
-                  value={draftContent}
-                  onChange={(e) => setDraftContent(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      handleSaveEdit();
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault();
-                      handleCancelEdit();
-                    }
-                  }}
-                  placeholder="Edit your message…"
-                  className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#210F3F] dark:text-purple-50 placeholder:text-purple-600/60 outline-none"
-                />
-                <div className="flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={handleCancelEdit}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium text-purple-800 dark:text-purple-200 hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Cancel</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canSaveEdit}
-                    onClick={handleSaveEdit}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium bg-purple-700 text-white hover:bg-purple-800 dark:bg-purple-500 dark:hover:bg-purple-400 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Save</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              (!hideTextBubble || Boolean(message.replyTo)) && (
-                <motion.div
-                  animate={{ scale: isSelected ? 1.01 : 1 }}
-                  transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-                  className={`relative overflow-hidden w-fit max-w-full break-words px-4 py-2.5 rounded-2xl text-[15px] leading-relaxed whitespace-pre-wrap bg-[#D1BFF3] text-[#210F3F] border border-purple-400/40 dark:bg-[#492F7E] dark:text-[#F5EEFF] dark:border-purple-300/25 shadow-xs space-y-2 transition-all ${
-                    isHighlighted ? 'reply-bubble-glitter' : ''
-                  } ${
-                    isSelected
-                      ? 'ring-2 ring-purple-600/70 dark:ring-purple-300/70 shadow-md'
-                      : ''
-                  }`}
-                >
-                  {innerGlitterOverlay}
-                  {renderReplyQuote()}
-                  {!hideTextBubble && message.content && (
-                    <div className="relative z-10">
-                      {renderContentWithLinks(message.content, searchQuery, memberNames, true)}
-                    </div>
-                  )}
-                </motion.div>
-              )
+                {!hideTextBubble && message.content && (
+                  <div className="relative z-10">
+                    {renderContentWithLinks(message.content, searchQuery, memberNames, true)}
+                  </div>
+                )}
+              </motion.div>
             )}
           </div>
 
@@ -1689,9 +2961,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   return (
     <motion.article
       id={`msg-${message.id}`}
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+      initial={{ opacity: 0, y: 10, x: -10, scale: 0.975 }}
+      animate={{ opacity: 1, y: 0, x: 0, scale: 1 }}
+      transition={{ type: 'spring', stiffness: 440, damping: 32, mass: 0.8 }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={finishSwipe}
@@ -1745,6 +3017,16 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             >
               <MrBotAvatar size={34} />
             </button>
+          ) : isAlienMessage ? (
+            <button
+              type="button"
+              onClick={() => onOpenAlienMode?.(message.alienEvent?.targetTab || 'games')}
+              aria-label="Open Alien Mode"
+              title="Open Alien Mode"
+              className="cursor-pointer"
+            >
+              <AlienAvatar size={32} />
+            </button>
           ) : (
             <BeepBoopIcon
               size={28}
@@ -1752,38 +3034,79 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               className="text-purple-700 dark:text-purple-400"
             />
           )
-        ) : (
-          <div
-            className={`w-8 h-8 rounded-full overflow-hidden ${getAvatarColorClass(
-              message.senderAvatarColor
-            )} font-semibold text-xs flex items-center justify-center`}
-          >
-            {senderAvatarUrl ? (
-              <img
-                src={senderAvatarUrl}
-                alt={message.senderName || 'Member'}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
+        ) : (() => {
+          const activeSenderNote = senderMember ? getActiveMemberNote(senderMember) : undefined;
+          const senderGameBadgeId = senderMember?.gameBadgeId;
+          if (activeSenderNote && senderMember) {
+            return (
+              <NoteOrbitAvatar
+                name={senderMember.fullName || message.senderName || 'Member'}
+                avatarColor={message.senderAvatarColor}
+                avatarUrl={senderAvatarUrl || senderMember.avatarUrl}
+                note={activeSenderNote}
+                fontStyle={senderMember.customStatusFont}
+                textColor={senderMember.customStatusColor}
+                size="sm"
+                bottomRightBadge={
+                  senderGameBadgeId ? (
+                    <GameBadgeCrest badgeId={senderGameBadgeId} size="chat" />
+                  ) : undefined
+                }
+                onClick={
+                  onSelectMemberCustomStatus
+                    ? (e) => {
+                        e.stopPropagation();
+                        onSelectMemberCustomStatus(senderMember);
+                      }
+                    : undefined
+                }
               />
-            ) : (
-              getFirstLetter(message.senderName)
-            )}
-          </div>
-        )}
+            );
+          }
+          return (
+            <div className="relative shrink-0">
+              <div
+                className={`w-8 h-8 rounded-full overflow-hidden ${getAvatarColorClass(
+                  message.senderAvatarColor
+                )} font-semibold text-xs flex items-center justify-center`}
+              >
+                {senderAvatarUrl ? (
+                  <img
+                    src={senderAvatarUrl}
+                    alt={message.senderName || 'Member'}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  getFirstLetter(message.senderName)
+                )}
+              </div>
+              {senderGameBadgeId && (
+                <span className="absolute -bottom-1 -right-1 z-30 pointer-events-none flex items-center justify-center">
+                  <GameBadgeCrest badgeId={senderGameBadgeId} size="chat" />
+                </span>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       <div className="flex flex-col items-start flex-1 max-w-[85%] md:max-w-[78%] min-w-0 space-y-1.5">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-purple-800 dark:text-purple-200 tabular-nums">
+        <div
+          style={{ color: uiPalette.metaMutedText }}
+          className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums"
+        >
           {isMrBot ? (
             <button
               type="button"
               onClick={() => setBotProfileOpen(true)}
-              className="font-semibold text-[#210F3F] dark:text-white hover:text-purple-700 dark:hover:text-purple-300 transition-colors cursor-pointer"
+              style={{ color: uiPalette.metaNameText }}
+              className="font-semibold hover:opacity-80 transition-opacity cursor-pointer"
             >
               {renderHighlightedText(message.senderName || 'MrBot', searchQuery)}
             </button>
           ) : (
-            <span className="font-semibold text-[#210F3F] dark:text-white">
+            <span className="font-semibold" style={{ color: uiPalette.metaNameText }}>
               {renderHighlightedText(
                 isAssistant
                   ? message.senderName || 'BeepBoop'
@@ -1794,8 +3117,19 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           )}
           {isMrBot ? (
             <VerifiedBadge variant="ai" size={16} />
+          ) : isAlienMessage ? (
+            <VerifiedBadge variant="alien" size={15} />
+          ) : isAssistant ? (
+            <VerifiedBadge variant="verified" size={14} />
           ) : (
-            (isAssistant || message.senderVerified) && <VerifiedBadge size={14} />
+            (senderMember
+              ? Boolean(senderMember.verified || senderMember.isFounder || senderMember.isAdmin)
+              : Boolean(message.senderVerified)) && (
+              <VerifiedBadge
+                variant={senderMember?.subscriptionVerified ? 'app' : 'verified'}
+                size={14}
+              />
+            )
           )}
           <span aria-hidden="true">·</span>
           <span>{formattedTime}</span>
@@ -1808,8 +3142,12 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           {message.pinned && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-                <Pin className="w-2.5 h-2.5" />
+              <span
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/12 border border-amber-500/25 ${
+                  justPinned ? 'pin-impact-badge' : ''
+                }`}
+              >
+                <Pin className="w-2.5 h-2.5 pin-banner-tack" />
                 <span>Pinned</span>
               </span>
             </>
@@ -1820,7 +3158,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               <button
                 type="button"
                 onClick={() => onJumpToLatestReply(message.id)}
-                className="font-semibold text-purple-700 dark:text-purple-300 hover:underline cursor-pointer"
+                style={{ color: uiPalette.accentText }}
+                className="font-semibold hover:underline cursor-pointer"
               >
                 {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
               </button>
@@ -1833,6 +3172,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           className="flex flex-col items-start w-full max-w-full space-y-1.5 cursor-pointer"
         >
           {renderAttachments(false)}
+          {renderPollCard()}
+          {renderGameVsCard()}
+          {renderAlienEventCard()}
           {renderPaymentCard()}
           {renderLocationCard()}
           {renderLiveLinkCard()}
@@ -1841,30 +3183,131 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           {((!hideTextBubble && Boolean(message.content)) ||
             Boolean(message.replyTo) ||
             Boolean(message.chart) ||
-            isAssistant) && (
-            <motion.div
-              animate={{ scale: isSelected ? 1.01 : 1 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-              className={`relative overflow-hidden ${
-                message.chart ? 'w-full' : 'w-fit max-w-full'
-              } break-words rounded-2xl px-4 py-2.5 border border-purple-400/30 dark:border-purple-300/20 bg-[#EAE2FB] dark:bg-[#2C1C4C] text-sm leading-relaxed text-[#210F3F] dark:text-[#F5EEFF] whitespace-pre-wrap shadow-xs space-y-2 transition-all ${
-                isHighlighted ? 'reply-bubble-glitter' : ''
-              } ${
-                isSelected
-                  ? 'ring-2 ring-purple-600/70 dark:ring-purple-300/70 shadow-md'
-                  : ''
-              }`}
-            >
-              {innerGlitterOverlay}
-              {renderReplyQuote()}
-              {!hideTextBubble && visibleContent && (
-                <div className="relative z-10">
-                  {renderContentWithLinks(visibleContent, searchQuery, memberNames, false)}
-                </div>
-              )}
-              {message.chart && <BotChartCard chart={message.chart} />}
-            </motion.div>
-          )}
+            Boolean(message.botProposal) ||
+            isAssistant) && (() => {
+            const botTheme = isMrBot
+              ? getBotBubbleThemeClasses(message.botStyle)
+              : null;
+            const textSizeFontClass = botTheme?.fontClass
+              ? botTheme.fontClass.includes('text-')
+                ? botTheme.fontClass
+                : `text-sm leading-relaxed ${botTheme.fontClass}`
+              : 'text-sm leading-relaxed';
+            const proposal = message.botProposal;
+            const bubbleStyle = botTheme
+              ? botTheme.bubbleInlineStyle
+              : {
+                  backgroundColor: uiPalette.peerBubbleBg,
+                  borderColor: uiPalette.peerBubbleBorder,
+                  color: uiPalette.peerBubbleText,
+                  boxShadow: uiPalette.peerBubbleShadow,
+                };
+
+            return (
+              <motion.div
+                animate={{ scale: isSelected ? 1.01 : 1 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+                style={bubbleStyle}
+                className={`relative overflow-hidden ${
+                  message.chart || proposal ? 'w-full' : 'w-fit max-w-full'
+                } break-words rounded-2xl px-4 py-2.5 border backdrop-blur-xl backdrop-saturate-150 ${
+                  botTheme ? `${botTheme.bubbleClass}` : ''
+                } ${textSizeFontClass} whitespace-pre-wrap space-y-2 transition-all ${
+                  isHighlighted ? 'reply-bubble-glitter' : ''
+                } ${justPinned ? 'pin-impact-bubble' : ''} ${
+                  isSelected
+                    ? 'ring-2 ring-purple-500/70 dark:ring-purple-300/70'
+                    : message.pinned
+                      ? 'ring-1 ring-amber-400/45 dark:ring-amber-300/35'
+                      : ''
+                }`}
+              >
+                {innerGlitterOverlay}
+                {renderReplyQuote()}
+                {!hideTextBubble && visibleContent && (
+                  <div
+                    style={botTheme?.textInlineStyle}
+                    className={`relative z-10 ${botTheme?.textClass || ''}`}
+                  >
+                    {renderContentWithLinks(visibleContent, searchQuery, memberNames, false)}
+                  </div>
+                )}
+                {message.chart && <BotChartCard chart={message.chart} />}
+                {proposal && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="relative z-10 mt-2 rounded-xl border border-purple-500/35 dark:border-purple-300/25 bg-white/75 dark:bg-[#1E1238]/85 p-3 space-y-2 text-[#210F3F] dark:text-purple-100 whitespace-normal font-sans text-xs shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-purple-800 dark:text-purple-200">
+                        <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-300 shrink-0" />
+                        <span>@MrBot Upgrade Request</span>
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                          proposal.status === 'approved'
+                            ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300'
+                            : proposal.status === 'rejected'
+                              ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                              : 'bg-amber-500/20 text-amber-800 dark:text-amber-200'
+                        }`}
+                      >
+                        {proposal.status === 'approved'
+                          ? 'Approved'
+                          : proposal.status === 'rejected'
+                            ? 'Declined'
+                            : 'Founder Approval'}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="font-semibold text-[13px] text-[#190A33] dark:text-white">
+                        {proposal.title}
+                      </div>
+                      <p className="text-[11.5px] leading-relaxed text-[#382163] dark:text-purple-200/90">
+                        {proposal.description}
+                      </p>
+                      {proposal.guidelineText && (
+                        <div className="px-2.5 py-1.5 rounded-lg bg-purple-500/10 border border-purple-400/20 text-[11px] font-medium text-purple-900 dark:text-purple-200">
+                          Rule / Behavior: “{proposal.guidelineText}”
+                        </div>
+                      )}
+                    </div>
+
+                    {proposal.status === 'pending' && canFounderModerate && onResolveBotProposal ? (
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => onResolveBotProposal(message, 'rejected')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-red-700 dark:text-red-300 hover:bg-red-500/15 border border-red-400/30 transition-colors cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Decline</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onResolveBotProposal(message, 'approved')}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Approve</span>
+                        </button>
+                      </div>
+                    ) : proposal.status === 'pending' ? (
+                      <div className="text-[10.5px] text-purple-800/75 dark:text-purple-200/70 italic">
+                        Only the Community Founder can approve or decline @MrBot changes.
+                      </div>
+                    ) : proposal.resolvedByName ? (
+                      <div className="text-[10.5px] text-purple-800/75 dark:text-purple-200/70">
+                        {proposal.status === 'approved' ? 'Approved' : 'Declined'} by{' '}
+                        {proposal.resolvedByName}
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+              </motion.div>
+            );
+          })()}
         </div>
 
         {renderEmojiReactionPicker('start')}

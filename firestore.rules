@@ -80,6 +80,15 @@ service cloud.firestore {
       );
     }
 
+    function isCommunityChatLockedNow() {
+      return exists(/databases/$(database)/documents/community/chatState)
+        && get(/databases/$(database)/documents/community/chatState).data.isLocked == true
+        && (
+          get(/databases/$(database)/documents/community/chatState).data.lockedUntilMs == 0 ||
+          request.time.toMillis() < get(/databases/$(database)/documents/community/chatState).data.lockedUntilMs
+        );
+    }
+
     // -------------------------------------------------------------------------
     // Phase 2 & 4: Validation Blueprints (Anti-Update-Gap)
     // -------------------------------------------------------------------------
@@ -91,6 +100,43 @@ service cloud.firestore {
         && isValidId(data.founderUid)
         && data.founderName is string && data.founderName.size() >= 2 && data.founderName.size() <= 50
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityChatState(data) {
+      return data.keys().hasAll(['isLocked', 'lockedUntilMs', 'lockLabel', 'lockReason', 'lockedById', 'lockedByName', 'updatedAt'])
+        && data.keys().hasOnly(['isLocked', 'lockedUntilMs', 'lockLabel', 'lockReason', 'lockedById', 'lockedByName', 'updatedAt'])
+        && data.isLocked is bool
+        && data.lockedUntilMs is int && data.lockedUntilMs >= 0
+        && data.lockLabel is string && data.lockLabel.size() <= 80
+        && data.lockReason is string && data.lockReason.size() <= 200
+        && isValidId(data.lockedById)
+        && data.lockedByName is string && data.lockedByName.size() >= 1 && data.lockedByName.size() <= 50
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBotConfig(data) {
+      return data.keys().hasAll([
+          'allowCustomColors', 'allowCustomFonts', 'allowDetailedCharts',
+          'allowWebLinks', 'allowAdaptiveMemory', 'learnedGuidelines',
+          'updatedAtMs', 'updatedById', 'updatedByName', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'allowCustomColors', 'allowCustomFonts', 'allowDetailedCharts',
+          'allowWebLinks', 'allowAdaptiveMemory', 'learnedGuidelines',
+          'updatedAtMs', 'updatedById', 'updatedByName', 'updatedAt'
+        ])
+        && data.allowCustomColors is bool
+        && data.allowCustomFonts is bool
+        && data.allowDetailedCharts is bool
+        && data.allowWebLinks is bool
+        && data.allowAdaptiveMemory is bool
+        && data.learnedGuidelines is list
+        && data.learnedGuidelines.size() <= 25
+        && (data.learnedGuidelines.size() == 0 || (data.learnedGuidelines[0] is string && data.learnedGuidelines[0].size() <= 180))
+        && data.updatedAtMs is int && data.updatedAtMs >= 0
+        && isValidId(data.updatedById)
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 50
         && data.updatedAt is timestamp;
     }
 
@@ -115,13 +161,37 @@ service cloud.firestore {
     }
 
     function isValidAvailabilityStatus(status) {
-      return status in ['available', 'focusing', 'dnd'];
+      return status in ['available', 'focusing', 'dnd', 'custom'];
     }
 
     function isValidAvatarUrl(val) {
       return val is string
         && val.size() <= 180000
-        && (val == '' || val.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'));
+        && (val == '' || val.matches('^data:image/(jpg|JPG|jpeg|JPEG|png|PNG|webp|WEBP);base64,[A-Za-z0-9+/=]+$'));
+    }
+
+    function isValidMemberColor(color) {
+      return color in ['purple', 'violet', 'indigo', 'rose', 'emerald', 'sky'];
+    }
+
+    function isValidGameBadgeId(val) {
+      return val is string && (
+        val == '' ||
+        val in [
+          'badge_starter_spark',
+          'badge_bronze_token',
+          'badge_azure_crest',
+          'trail_purple',
+          'trail_gold',
+          'badge_flame',
+          'badge_crown',
+          'avatar_starfighter',
+          'badge_shield',
+          'perk_coin_boost',
+          'theme_royal_aurora',
+          'vault_cosmic_emperor'
+        ]
+      );
     }
 
     function isValidMemberProfile(data) {
@@ -134,7 +204,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'fullName', 'roleTitle', 'bio', 'avatarColor', 'avatarUrl',
-          'availabilityStatus', 'lastReadAtMs', 'paymentConfigured', 'paymentVerified', 'paymentIntegrityHash',
+          'availabilityStatus', 'customStatus', 'customStatusUpdatedAtMs', 'customStatusColor', 'customStatusFont', 'lastReadAtMs', 'lastSeenAtMs', 'paymentConfigured', 'paymentVerified', 'paymentIntegrityHash',
+          'subscriptionVerified', 'subscriptionId', 'subscriptionStatus', 'subscriptionNextChargeAtMs', 'subscriptionLastChargedAtMs',
+          'gameBadgeId', 'gameCoins',
           'isFounder', 'isAdmin', 'verified', 'inviteCodeHash',
           'nameChangePending', 'nameChangeApproved',
           'isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem',
@@ -144,13 +216,25 @@ service cloud.firestore {
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 50
         && data.roleTitle in ['Community Founder', 'Community Admin', 'Member']
         && data.bio is string && data.bio.size() <= 120
-        && data.avatarColor == 'purple'
+        && isValidMemberColor(data.avatarColor)
         && (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl))
         && (!('availabilityStatus' in data) || isValidAvailabilityStatus(data.availabilityStatus))
-        && (!('lastReadAtMs' in data) || (data.lastReadAtMs is int && data.lastReadAtMs >= 0))
+        && (!('customStatus' in data) || (data.customStatus is string && data.customStatus.size() <= 80))
+        && (!('customStatusUpdatedAtMs' in data) || ((data.customStatusUpdatedAtMs is int || data.customStatusUpdatedAtMs is float) && data.customStatusUpdatedAtMs >= 0))
+        && (!('customStatusColor' in data) || (data.customStatusColor is string && data.customStatusColor.size() <= 160))
+        && (!('customStatusFont' in data) || (data.customStatusFont is string && data.customStatusFont.size() <= 32))
+        && (!('lastReadAtMs' in data) || ((data.lastReadAtMs is int || data.lastReadAtMs is float) && data.lastReadAtMs >= 0))
+        && (!('lastSeenAtMs' in data) || ((data.lastSeenAtMs is int || data.lastSeenAtMs is float) && data.lastSeenAtMs >= 0))
         && (!('paymentConfigured' in data) || data.paymentConfigured is bool)
         && (!('paymentVerified' in data) || data.paymentVerified is bool)
         && (!('paymentIntegrityHash' in data) || (data.paymentIntegrityHash is string && (data.paymentIntegrityHash == '' || isValidCodeHash(data.paymentIntegrityHash))))
+        && (!('subscriptionVerified' in data) || data.subscriptionVerified is bool)
+        && (!('subscriptionId' in data) || (data.subscriptionId is string && data.subscriptionId.size() <= 80 && (data.subscriptionId == '' || data.subscriptionId.matches('^BB_SUB_[a-zA-Z0-9_-]{4,70}$'))))
+        && (!('subscriptionStatus' in data) || data.subscriptionStatus in ['none', 'INITIALIZED', 'ACTIVE', 'ON_HOLD', 'PAST_DUE', 'PAUSED', 'CANCELLED', 'EXPIRED', 'FAILED'])
+        && (!('subscriptionNextChargeAtMs' in data) || ((data.subscriptionNextChargeAtMs is int || data.subscriptionNextChargeAtMs is float) && data.subscriptionNextChargeAtMs >= 0))
+        && (!('subscriptionLastChargedAtMs' in data) || ((data.subscriptionLastChargedAtMs is int || data.subscriptionLastChargedAtMs is float) && data.subscriptionLastChargedAtMs >= 0))
+        && (!('gameBadgeId' in data) || isValidGameBadgeId(data.gameBadgeId))
+        && (!('gameCoins' in data) || ((data.gameCoins is int || data.gameCoins is float) && data.gameCoins >= 0 && data.gameCoins <= 100000000))
         && data.isFounder is bool
         && data.isAdmin is bool
         && data.verified is bool
@@ -158,7 +242,7 @@ service cloud.firestore {
         && data.nameChangePending is bool
         && data.nameChangeApproved is bool
         && data.isMuted is bool
-        && data.mutedUntil is int && data.mutedUntil >= 0
+        && (data.mutedUntil is int || data.mutedUntil is float) && data.mutedUntil >= 0
         && data.muteIsTimed is bool
         && data.muteLabel is string && data.muteLabel.size() <= 80
         && data.muteReason is string && data.muteReason.size() <= 160
@@ -188,7 +272,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'accountHolderName', 'upiId', 'bankName',
-          'accountLast4', 'ifscCode', 'preferredApp', 'otherUpiApp', 'createdAt', 'updatedAt'
+          'accountLast4', 'ifscCode', 'preferredApp', 'otherUpiApp', 'pinHash', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.accountHolderName is string && data.accountHolderName.size() >= 2 && data.accountHolderName.size() <= 80
@@ -199,6 +283,7 @@ service cloud.firestore {
         && data.preferredApp in ['any', 'gpay', 'phonepe', 'paytm', 'bhim', 'amazonpay', 'cred', 'whatsapp', 'supermoney', 'navi', 'other']
         && (!('otherUpiApp' in data) || (data.otherUpiApp is string && data.otherUpiApp.size() <= 50))
         && (data.preferredApp != 'other' || ('otherUpiApp' in data && data.otherUpiApp is string && data.otherUpiApp.size() >= 2 && data.otherUpiApp.size() <= 50))
+        && (!('pinHash' in data) || (data.pinHash is string && (data.pinHash == '' || isValidCodeHash(data.pinHash))))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -252,16 +337,77 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPollMap(poll) {
+      return poll is map
+        && poll.keys().hasAll(['question', 'options'])
+        && ('question' in poll) && poll.question is string && poll.question.size() >= 1 && poll.question.size() <= 240
+        && ('options' in poll) && poll.options is list && poll.options.size() >= 2 && poll.options.size() <= 10
+        && poll.options[0] is map
+        && poll.options[1] is map
+        && (!('allowMultiple' in poll) || poll.allowMultiple is bool)
+        && (!('closed' in poll) || poll.closed is bool)
+        && (!('createdBy' in poll) || (poll.createdBy is string && poll.createdBy.size() <= 128))
+        && (!('closedAtMs' in poll) || poll.closedAtMs is int || poll.closedAtMs is float || poll.closedAtMs == null || poll.closedAtMs == 0);
+    }
+
+    function isValidBotStyleMap(s) {
+      return s is map
+        && s.keys().hasOnly(['textColor', 'bubbleColor', 'fontStyle'])
+        && s.size() <= 3
+        && (!('textColor' in s) || (s.textColor is string && s.textColor.size() <= 80))
+        && (!('bubbleColor' in s) || (s.bubbleColor is string && s.bubbleColor.size() <= 80))
+        && (!('fontStyle' in s) || (s.fontStyle is string && s.fontStyle.size() <= 32));
+    }
+
+    function isValidBotProposalMap(p) {
+      return p is map
+        && p.keys().hasAll(['id', 'title', 'description', 'status'])
+        && p.keys().hasOnly([
+          'id', 'title', 'description', 'capabilityKey', 'guidelineText',
+          'requestedByName', 'status', 'resolvedByName', 'resolvedAtMs'
+        ])
+        && isValidId(p.id)
+        && p.title is string && p.title.size() >= 1 && p.title.size() <= 120
+        && p.description is string && p.description.size() <= 600
+        && (!('capabilityKey' in p) || (p.capabilityKey is string && p.capabilityKey.size() <= 40))
+        && (!('guidelineText' in p) || (p.guidelineText is string && p.guidelineText.size() <= 180))
+        && (!('requestedByName' in p) || (p.requestedByName is string && p.requestedByName.size() <= 60))
+        && p.status in ['pending', 'approved', 'rejected']
+        && (!('resolvedByName' in p) || (p.resolvedByName is string && p.resolvedByName.size() <= 60))
+        && (!('resolvedAtMs' in p) || ((p.resolvedAtMs is int || p.resolvedAtMs is float) && p.resolvedAtMs >= 0));
+    }
+
+    function isValidAlienEventMap(e) {
+      return e is map
+        && e.keys().hasAll([
+          'eventKey', 'title', 'subtitle', 'scheduleLabel', 'dayWindowLabel',
+          'ctaLabel', 'targetTab', 'dateKey', 'themeKey'
+        ])
+        && e.keys().hasOnly([
+          'eventKey', 'title', 'subtitle', 'scheduleLabel', 'dayWindowLabel',
+          'ctaLabel', 'targetTab', 'dateKey', 'themeKey'
+        ])
+        && e.eventKey in ['saturday_party', 'wednesday_madness', 'sunday_chill']
+        && e.title is string && e.title.size() >= 1 && e.title.size() <= 100
+        && e.subtitle is string && e.subtitle.size() >= 1 && e.subtitle.size() <= 240
+        && e.scheduleLabel is string && e.scheduleLabel.size() >= 1 && e.scheduleLabel.size() <= 60
+        && e.dayWindowLabel is string && e.dayWindowLabel.size() >= 1 && e.dayWindowLabel.size() <= 60
+        && e.ctaLabel is string && e.ctaLabel.size() >= 1 && e.ctaLabel.size() <= 50
+        && e.targetTab in ['hangouts', 'games', 'polls', 'events']
+        && e.dateKey is string && e.dateKey.size() >= 8 && e.dateKey.size() <= 16
+        && isValidAlienThemeKey(e.themeKey);
+    }
+
     function isValidMessage(data) {
       return data.keys().hasAll([
           'id', 'role', 'content', 'senderId', 'senderName',
-          'senderRoleTitle', 'senderAvatarColor', 'senderVerified',
-          'attachments', 'editedAtMs', 'createdAt', 'updatedAt'
+          'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'id', 'role', 'content', 'senderId', 'senderName',
           'senderRoleTitle', 'senderAvatarColor', 'senderVerified',
-          'attachments', 'replyTo', 'callLog', 'chart', 'payment', 'location', 'liveLink',
+          'attachments', 'replyTo', 'callLog', 'chart', 'payment', 'location', 'liveLink', 'poll',
+          'botStyle', 'botProposal', 'alienEvent',
           'reactions', 'pinned', 'pinnedAtMs', 'pinnedBy', 'pinnedByName',
           'editedAtMs', 'createdAt', 'updatedAt'
         ])
@@ -270,25 +416,150 @@ service cloud.firestore {
         && data.content is string && data.content.size() <= 4000
         && isValidId(data.senderId)
         && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
-        && data.senderRoleTitle is string && data.senderRoleTitle.size() >= 1 && data.senderRoleTitle.size() <= 60
-        && data.senderAvatarColor == 'purple'
-        && data.senderVerified is bool
-        && data.attachments is list && data.attachments.size() <= 6
-        && (data.attachments.size() == 0 || data.attachments[0] is map)
+        && (!('senderRoleTitle' in data) || (data.senderRoleTitle is string && data.senderRoleTitle.size() <= 60))
+        && (!('senderAvatarColor' in data) || isValidMemberColor(data.senderAvatarColor))
+        && (!('senderVerified' in data) || data.senderVerified is bool)
+        && (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 10 && (data.attachments.size() == 0 || data.attachments[0] is map)))
         && (!('replyTo' in data) || data.replyTo is map)
         && (!('callLog' in data) || data.callLog is map)
         && (!('chart' in data) || data.chart is map)
         && (!('payment' in data) || data.payment is map)
         && (!('location' in data) || data.location is map)
         && (!('liveLink' in data) || data.liveLink is map)
+        && (!('poll' in data) || isValidPollMap(data.poll))
+        && (!('botStyle' in data) || isValidBotStyleMap(data.botStyle))
+        && (!('botProposal' in data) || isValidBotProposalMap(data.botProposal))
+        && (!('alienEvent' in data) || isValidAlienEventMap(data.alienEvent))
         && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 24))
         && (!('pinned' in data) || data.pinned is bool)
-        && (!('pinnedAtMs' in data) || (data.pinnedAtMs is int && data.pinnedAtMs >= 0))
+        && (!('pinnedAtMs' in data) || ((data.pinnedAtMs is int || data.pinnedAtMs is float) && data.pinnedAtMs >= 0))
         && (!('pinnedBy' in data) || (data.pinnedBy is string && data.pinnedBy.size() <= 128))
         && (!('pinnedByName' in data) || (data.pinnedByName is string && data.pinnedByName.size() <= 60))
-        && data.editedAtMs is int && data.editedAtMs >= 0
+        && (!('editedAtMs' in data) || ((data.editedAtMs is int || data.editedAtMs is float) && data.editedAtMs >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidGameVsMap(g) {
+      return g is map
+        && g.keys().hasAll([
+          'matchId', 'challengerId', 'challengerName', 'opponentId', 'opponentName',
+          'challengerScore', 'opponentScore', 'status', 'startedAtMs', 'updatedAtMs'
+        ])
+        && g.keys().hasOnly([
+          'matchId', 'challengerId', 'challengerName', 'opponentId', 'opponentName',
+          'challengerScore', 'opponentScore', 'challengerCoinsDelta', 'opponentCoinsDelta',
+          'challengerFinished', 'opponentFinished', 'status', 'winnerId', 'winnerName',
+          'startedAtMs', 'updatedAtMs'
+        ])
+        && isValidId(g.matchId)
+        && isValidId(g.challengerId)
+        && g.challengerName is string && g.challengerName.size() >= 1 && g.challengerName.size() <= 60
+        && isValidId(g.opponentId)
+        && g.opponentName is string && g.opponentName.size() >= 1 && g.opponentName.size() <= 60
+        && (g.challengerScore is int || g.challengerScore is float) && g.challengerScore >= 0 && g.challengerScore <= 100000000
+        && (g.opponentScore is int || g.opponentScore is float) && g.opponentScore >= 0 && g.opponentScore <= 100000000
+        && (!('challengerCoinsDelta' in g) || ((g.challengerCoinsDelta is int || g.challengerCoinsDelta is float) && g.challengerCoinsDelta >= 0))
+        && (!('opponentCoinsDelta' in g) || ((g.opponentCoinsDelta is int || g.opponentCoinsDelta is float) && g.opponentCoinsDelta >= 0))
+        && (!('challengerFinished' in g) || g.challengerFinished is bool)
+        && (!('opponentFinished' in g) || g.opponentFinished is bool)
+        && g.status in ['active', 'finished']
+        && (!('winnerId' in g) || (g.winnerId is string && g.winnerId.size() <= 128))
+        && (!('winnerName' in g) || (g.winnerName is string && g.winnerName.size() <= 60))
+        && (g.startedAtMs is int || g.startedAtMs is float) && g.startedAtMs >= 0
+        && (g.updatedAtMs is int || g.updatedAtMs is float) && g.updatedAtMs >= 0;
+    }
+
+    function isValidEphemeralMap(e) {
+      return e is map
+        && e.keys().hasAll(['mode', 'ttlSec'])
+        && e.keys().hasOnly(['mode', 'ttlSec', 'viewedByPeerAtMs', 'expiresAtMs', 'openedByPeer', 'videoDurationSec'])
+        && e.mode in ['message', 'picture', 'video']
+        && (e.ttlSec is int || e.ttlSec is float) && e.ttlSec >= 1 && e.ttlSec <= 3600
+        && (!('viewedByPeerAtMs' in e) || ((e.viewedByPeerAtMs is int || e.viewedByPeerAtMs is float) && e.viewedByPeerAtMs >= 0))
+        && (!('expiresAtMs' in e) || ((e.expiresAtMs is int || e.expiresAtMs is float) && e.expiresAtMs >= 0))
+        && (!('openedByPeer' in e) || e.openedByPeer is bool)
+        && (!('videoDurationSec' in e) || ((e.videoDurationSec is int || e.videoDurationSec is float) && e.videoDurationSec >= 1 && e.videoDurationSec <= 3600));
+    }
+
+    function isValidDirectMessage(data) {
+      return data.keys().hasAll([
+          'id', 'role', 'content', 'senderId', 'senderName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'role', 'content', 'senderId', 'senderName',
+          'senderRoleTitle', 'senderAvatarColor', 'senderVerified',
+          'attachments', 'replyTo', 'callLog', 'location', 'liveLink', 'poll', 'gameVs', 'ephemeral',
+          'reactions', 'pinned', 'pinnedAtMs', 'pinnedBy', 'pinnedByName',
+          'editedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.role in ['user', 'assistant']
+        && data.content is string && data.content.size() <= 4000
+        && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && (!('senderRoleTitle' in data) || (data.senderRoleTitle is string && data.senderRoleTitle.size() <= 60))
+        && (!('senderAvatarColor' in data) || isValidMemberColor(data.senderAvatarColor))
+        && (!('senderVerified' in data) || data.senderVerified is bool)
+        && (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 10 && (data.attachments.size() == 0 || data.attachments[0] is map)))
+        && (!('replyTo' in data) || data.replyTo is map)
+        && (!('callLog' in data) || data.callLog is map)
+        && (!('location' in data) || data.location is map)
+        && (!('liveLink' in data) || data.liveLink is map)
+        && (!('poll' in data) || isValidPollMap(data.poll))
+        && (!('gameVs' in data) || isValidGameVsMap(data.gameVs))
+        && (!('ephemeral' in data) || isValidEphemeralMap(data.ephemeral))
+        && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 24))
+        && (!('pinned' in data) || data.pinned is bool)
+        && (!('pinnedAtMs' in data) || ((data.pinnedAtMs is int || data.pinnedAtMs is float) && data.pinnedAtMs >= 0))
+        && (!('pinnedBy' in data) || (data.pinnedBy is string && data.pinnedBy.size() <= 128))
+        && (!('pinnedByName' in data) || (data.pinnedByName is string && data.pinnedByName.size() <= 60))
+        && (!('editedAtMs' in data) || ((data.editedAtMs is int || data.editedAtMs is float) && data.editedAtMs >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isThreadIdForCaller(threadId) {
+      return isValidId(threadId)
+        && (
+          threadId.matches('^' + request.auth.uid + '__[a-zA-Z0-9_\\-]+$') ||
+          threadId.matches('^[a-zA-Z0-9_\\-]+__' + request.auth.uid + '$')
+        );
+    }
+
+    function otherDmParticipant(participants) {
+      return participants[0] == request.auth.uid ? participants[1] : participants[0];
+    }
+
+    function isValidDirectChatThread(data) {
+      return data.keys().hasAll([
+          'id', 'participants', 'blockedBy', 'clearedBeforeBy', 'lastReadAtMsBy', 'themeBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'participants', 'blockedBy', 'clearedBeforeBy', 'lastReadAtMsBy', 'themeBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.participants is list && data.participants.size() == 2
+        && isValidId(data.participants[0]) && isValidId(data.participants[1])
+        && data.participants[0] < data.participants[1]
+        && data.id == data.participants[0] + '__' + data.participants[1]
+        && data.blockedBy is map && data.blockedBy.size() <= 2
+        && data.clearedBeforeBy is map && data.clearedBeforeBy.size() <= 2
+        && data.lastReadAtMsBy is map && data.lastReadAtMsBy.size() <= 2
+        && data.themeBy is map && data.themeBy.size() <= 2
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function dmThreadDoc(threadId) {
+      return get(/databases/$(database)/documents/directChats/$(threadId)).data;
+    }
+
+    function isDmThreadBlocked(threadId) {
+      let t = dmThreadDoc(threadId);
+      return t.blockedBy.get(t.participants[0], false) == true
+        || t.blockedBy.get(t.participants[1], false) == true;
     }
 
     function isValidNameRequest(data) {
@@ -353,6 +624,115 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAlienThemeKey(key) {
+      return key in [
+        'nebula_monday',
+        'discovery_tuesday',
+        'scifi_wednesday',
+        'orbit_thursday',
+        'stargazer_friday',
+        'alien_saturday',
+        'cosmic_sunday'
+      ];
+    }
+
+    function isValidAlienState(data) {
+      return data.keys().hasAll([
+          'activeThemeKey', 'weekKey', 'lastAutoDateKey',
+          'lastAutoPollAtMs', 'lastAutoIcebreakerAtMs', 'icebreakerCursor',
+          'updatedById', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'activeThemeKey', 'weekKey', 'lastAutoDateKey',
+          'lastAutoPollAtMs', 'lastAutoIcebreakerAtMs', 'icebreakerCursor',
+          'updatedById', 'updatedAt'
+        ])
+        && isValidAlienThemeKey(data.activeThemeKey)
+        && data.weekKey is string && data.weekKey.size() >= 4 && data.weekKey.size() <= 20
+        && data.lastAutoDateKey is string && data.lastAutoDateKey.size() >= 8 && data.lastAutoDateKey.size() <= 16
+        && (data.lastAutoPollAtMs is int || data.lastAutoPollAtMs is float) && data.lastAutoPollAtMs >= 0
+        && (data.lastAutoIcebreakerAtMs is int || data.lastAutoIcebreakerAtMs is float) && data.lastAutoIcebreakerAtMs >= 0
+        && data.icebreakerCursor is int && data.icebreakerCursor >= 0 && data.icebreakerCursor <= 1000000
+        && isValidId(data.updatedById)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlienPoll(data) {
+      return data.keys().hasAll([
+          'id', 'kind', 'question', 'description', 'topicTag', 'themeKey',
+          'options', 'allowMultiple', 'closed', 'autoGenerated',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'kind', 'question', 'description', 'topicTag', 'themeKey',
+          'options', 'allowMultiple', 'closed', 'autoGenerated',
+          'createdBy', 'createdByName', 'closedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.kind in ['poll', 'survey', 'weekly_activity', 'this_or_that']
+        && data.question is string && data.question.size() >= 3 && data.question.size() <= 240
+        && data.description is string && data.description.size() <= 400
+        && data.topicTag is string && data.topicTag.size() >= 1 && data.topicTag.size() <= 60
+        && (data.themeKey == '' || isValidAlienThemeKey(data.themeKey))
+        && data.options is list && data.options.size() >= 2 && data.options.size() <= 8
+        && data.options[0] is map
+        && data.options[1] is map
+        && (!('options' in data) || data.options.size() <= 8)
+        && data.allowMultiple is bool
+        && data.closed is bool
+        && data.autoGenerated is bool
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 60
+        && (!('closedAtMs' in data) || ((data.closedAtMs is int || data.closedAtMs is float) && data.closedAtMs >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlienCardData(c) {
+      return c is map
+        && c.size() <= 9
+        && c.keys().hasOnly([
+          'badgeLabel', 'promptText', 'vibeWords', 'craving',
+          'hotTake', 'talent', 'optionA', 'optionB', 'answerReveal'
+        ])
+        && (!('badgeLabel' in c) || (c.badgeLabel is string && c.badgeLabel.size() <= 60))
+        && (!('promptText' in c) || (c.promptText is string && c.promptText.size() <= 240))
+        && (!('vibeWords' in c) || (c.vibeWords is string && c.vibeWords.size() <= 140))
+        && (!('craving' in c) || (c.craving is string && c.craving.size() <= 140))
+        && (!('hotTake' in c) || (c.hotTake is string && c.hotTake.size() <= 180))
+        && (!('talent' in c) || (c.talent is string && c.talent.size() <= 140))
+        && (!('optionA' in c) || (c.optionA is string && c.optionA.size() <= 120))
+        && (!('optionB' in c) || (c.optionB is string && c.optionB.size() <= 120))
+        && (!('answerReveal' in c) || (c.answerReveal is string && c.answerReveal.size() <= 180));
+    }
+
+    function isValidAlienMessage(data) {
+      return data.keys().hasAll([
+          'id', 'topic', 'role', 'senderId', 'senderName',
+          'senderRoleTitle', 'senderVerified', 'content',
+          'promptKind', 'themeKey', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'topic', 'role', 'senderId', 'senderName',
+          'senderRoleTitle', 'senderVerified', 'content',
+          'promptKind', 'themeKey', 'cardData', 'reactions', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.topic in ['cosmic_lounge', 'icebreakers', 'weekly_theme', 'late_night_theories', 'mini_games']
+        && data.role in ['user', 'alien']
+        && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && data.senderRoleTitle is string && data.senderRoleTitle.size() <= 60
+        && data.senderVerified is bool
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 2000
+        && data.promptKind in ['chat', 'icebreaker', 'trivia', 'would_you_rather', 'weekly_challenge', 'welcome', 'about_me', 'truth_or_dare', 'confession']
+        && (data.themeKey == '' || isValidAlienThemeKey(data.themeKey))
+        && (!('cardData' in data) || isValidAlienCardData(data.cardData))
+        && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 24))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -389,6 +769,36 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'codeHash', 'updatedBy', 'updatedAt'])
         && existsAfter(/databases/$(database)/documents/communityCodes/$(incoming().codeHash));
+      allow delete: if false;
+    }
+
+    match /community/chatState {
+      allow get: if isActiveMember();
+      allow list: if false;
+      allow create, update: if isFounder()
+        && isValidCommunityChatState(incoming())
+        && incoming().lockedById == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /community/botConfig {
+      allow get: if isActiveMember();
+      allow list: if false;
+      allow create, update: if isFounder()
+        && isValidBotConfig(incoming())
+        && incoming().updatedById == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /community/alienState {
+      allow get: if isActiveMember();
+      allow list: if false;
+      allow create, update: if isActiveMember()
+        && isValidAlienState(incoming())
+        && incoming().updatedById == request.auth.uid
+        && incoming().updatedAt == request.time;
       allow delete: if false;
     }
 
@@ -440,6 +850,13 @@ service cloud.firestore {
         && (!('paymentConfigured' in incoming()) || incoming().paymentConfigured == false)
         && (!('paymentVerified' in incoming()) || incoming().paymentVerified == false)
         && (!('paymentIntegrityHash' in incoming()) || incoming().paymentIntegrityHash == '')
+        && (!('subscriptionVerified' in incoming()) || incoming().subscriptionVerified == false)
+        && (!('subscriptionId' in incoming()) || incoming().subscriptionId == '')
+        && (!('subscriptionStatus' in incoming()) || incoming().subscriptionStatus == 'none')
+        && (!('subscriptionNextChargeAtMs' in incoming()) || incoming().subscriptionNextChargeAtMs == 0)
+        && (!('subscriptionLastChargedAtMs' in incoming()) || incoming().subscriptionLastChargedAtMs == 0)
+        && (!('gameBadgeId' in incoming()) || incoming().gameBadgeId == '')
+        && (!('gameCoins' in incoming()) || incoming().gameCoins == 0)
         && incoming().joinedAt == request.time
         && incoming().updatedAt == request.time
         && (
@@ -486,29 +903,52 @@ service cloud.firestore {
           )
         );
 
-      allow update: if isActiveMember()
+      allow update: if (
+          (memberId == request.auth.uid && isSignedInAndVerified() && !isBannedUser()) ||
+          isActiveMember()
+        )
         && isValidId(memberId)
-        && isValidMemberProfile(incoming())
-        && incoming().id == existing().id
-        && incoming().isFounder == existing().isFounder
-        && incoming().inviteCodeHash == existing().inviteCodeHash
-        && incoming().joinedAt == existing().joinedAt
+        && (
+          (!('id' in existing()) && !('id' in incoming())) ||
+          ('id' in incoming() && incoming().id == memberId && (!('id' in existing()) || incoming().id == existing().id))
+        )
+        && incoming().get('isFounder', false) == existing().get('isFounder', false)
+        && (!('inviteCodeHash' in existing()) || ('inviteCodeHash' in incoming() && incoming().inviteCodeHash == existing().inviteCodeHash))
+        && (!('joinedAt' in existing()) || ('joinedAt' in incoming() && incoming().joinedAt == existing().joinedAt))
+        && 'updatedAt' in incoming()
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Self bio, avatar, and 1-time approved name edit
+          // Action 1: Self bio, avatar, and 1-time approved name edit (or Founder direct profile edit)
           (
             memberId == request.auth.uid
+            && 'fullName' in incoming()
+            && incoming().fullName is string && incoming().fullName.size() >= 2 && incoming().fullName.size() <= 50
+            && 'bio' in incoming()
+            && incoming().bio is string && incoming().bio.size() <= 120
+            && (!('avatarUrl' in incoming().diff(existing()).affectedKeys()) || ('avatarUrl' in incoming() && isValidAvatarUrl(incoming().avatarUrl)))
+            && (!('nameChangeApproved' in incoming()) || incoming().nameChangeApproved is bool)
+            && (!('nameChangePending' in incoming()) || incoming().nameChangePending is bool)
             && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'bio', 'avatarUrl', 'nameChangeApproved', 'nameChangePending', 'updatedAt'])
             && (
-              (incoming().fullName == existing().fullName && incoming().nameChangeApproved == existing().nameChangeApproved && incoming().nameChangePending == existing().nameChangePending) ||
-              (existing().nameChangeApproved == true && incoming().nameChangeApproved == false && incoming().nameChangePending == false)
+              existing().get('isFounder', false) == true ||
+              (
+                (!('fullName' in existing()) || incoming().fullName == existing().fullName)
+                && incoming().get('nameChangeApproved', false) == (existing().get('nameChangeApproved', false) == true)
+                && incoming().get('nameChangePending', false) == (existing().get('nameChangePending', false) == true)
+              ) ||
+              (
+                existing().get('nameChangeApproved', false) == true
+                && incoming().get('nameChangeApproved', false) == false
+                && incoming().get('nameChangePending', false) == false
+              )
             )
           )
           ||
           // Action 2: Self submits name change request
           (
             memberId == request.auth.uid
-            && existing().nameChangeApproved == false
+            && existing().get('nameChangeApproved', false) != true
+            && 'nameChangePending' in incoming()
             && incoming().nameChangePending == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['nameChangePending', 'updatedAt'])
           )
@@ -516,15 +956,21 @@ service cloud.firestore {
           // Action 3: Self audio-call automatic mute for non-founder members caught by audio guard
           (
             memberId == request.auth.uid
-            && existing().isFounder == false
-            && incoming().isMuted == true
-            && incoming().mutedBySystem == true
+            && existing().get('isFounder', false) == false
+            && 'isMuted' in incoming() && incoming().isMuted == true
+            && 'mutedUntil' in incoming() && (incoming().mutedUntil is int || incoming().mutedUntil is float) && incoming().mutedUntil >= 0
+            && 'muteIsTimed' in incoming() && incoming().muteIsTimed is bool
+            && 'muteLabel' in incoming() && incoming().muteLabel is string && incoming().muteLabel.size() <= 80
+            && 'muteReason' in incoming() && incoming().muteReason is string && incoming().muteReason.size() <= 160
+            && 'mutedBySystem' in incoming() && incoming().mutedBySystem == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem', 'updatedAt'])
           )
           ||
           // Action 4: Founder resolves name-change request (including Founder's own pending request)
           (
             isFounder()
+            && 'nameChangePending' in incoming() && incoming().nameChangePending is bool
+            && 'nameChangeApproved' in incoming() && incoming().nameChangeApproved is bool
             && incoming().diff(existing()).affectedKeys().hasOnly(['nameChangePending', 'nameChangeApproved', 'updatedAt'])
           )
           ||
@@ -532,47 +978,137 @@ service cloud.firestore {
           (
             isActiveVerifiedMember()
             && memberId != request.auth.uid
-            && existing().isFounder == false
+            && existing().get('isFounder', false) == false
             && (
-              incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'updatedAt']) ||
-              incoming().diff(existing()).affectedKeys().hasOnly(['isAdmin', 'verified', 'roleTitle', 'updatedAt']) ||
-              incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem', 'updatedAt'])
+              (
+                'verified' in incoming() && incoming().verified is bool
+                && incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'updatedAt'])
+              ) ||
+              (
+                'isAdmin' in incoming() && incoming().isAdmin is bool
+                && 'verified' in incoming() && incoming().verified is bool
+                && 'roleTitle' in incoming() && incoming().roleTitle in ['Community Admin', 'Member']
+                && ((incoming().isAdmin == true && incoming().verified == true && incoming().roleTitle == 'Community Admin') || (incoming().isAdmin == false && incoming().roleTitle == 'Member'))
+                && incoming().diff(existing()).affectedKeys().hasOnly(['isAdmin', 'verified', 'roleTitle', 'updatedAt'])
+              ) ||
+              (
+                'isMuted' in incoming() && incoming().isMuted is bool
+                && 'mutedUntil' in incoming() && (incoming().mutedUntil is int || incoming().mutedUntil is float) && incoming().mutedUntil >= 0
+                && 'muteIsTimed' in incoming() && incoming().muteIsTimed is bool
+                && 'muteLabel' in incoming() && incoming().muteLabel is string && incoming().muteLabel.size() <= 80
+                && 'muteReason' in incoming() && incoming().muteReason is string && incoming().muteReason.size() <= 160
+                && 'mutedBySystem' in incoming() && incoming().mutedBySystem is bool
+                && incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'mutedUntil', 'muteIsTimed', 'muteLabel', 'muteReason', 'mutedBySystem', 'updatedAt'])
+              )
             )
           )
           ||
-          // Action 6: Self availability status update
+          // Action 6: Self availability status & custom status update (including Note color & font style)
           (
             memberId == request.auth.uid
-            && 'availabilityStatus' in incoming()
-            && isValidAvailabilityStatus(incoming().availabilityStatus)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['availabilityStatus', 'updatedAt'])
+            && 'availabilityStatus' in incoming() && isValidAvailabilityStatus(incoming().availabilityStatus)
+            && (!('customStatus' in incoming()) || (incoming().customStatus is string && incoming().customStatus.size() <= 80))
+            && (!('customStatusUpdatedAtMs' in incoming()) || ((incoming().customStatusUpdatedAtMs is int || incoming().customStatusUpdatedAtMs is float) && incoming().customStatusUpdatedAtMs >= 0))
+            && (!('customStatusColor' in incoming()) || (incoming().customStatusColor is string && incoming().customStatusColor.size() <= 160))
+            && (!('customStatusFont' in incoming()) || (incoming().customStatusFont is string && incoming().customStatusFont.size() <= 32))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availabilityStatus', 'customStatus', 'customStatusUpdatedAtMs', 'customStatusColor', 'customStatusFont', 'updatedAt'])
           )
           ||
           // Action 7: Self monotonic read receipt timestamp update
           (
             memberId == request.auth.uid
             && 'lastReadAtMs' in incoming()
-            && incoming().lastReadAtMs is int
+            && (incoming().lastReadAtMs is int || incoming().lastReadAtMs is float)
             && incoming().lastReadAtMs >= 0
-            && (!('lastReadAtMs' in existing()) || incoming().lastReadAtMs >= existing().lastReadAtMs)
+            && (!('lastReadAtMs' in existing()) || (!(existing().lastReadAtMs is int || existing().lastReadAtMs is float) || incoming().lastReadAtMs >= existing().lastReadAtMs))
             && incoming().diff(existing()).affectedKeys().hasOnly(['lastReadAtMs', 'updatedAt'])
           )
           ||
           // Action 8: Self paymentConfigured / verification flags update
           (
             memberId == request.auth.uid
-            && 'paymentConfigured' in incoming()
-            && incoming().paymentConfigured is bool
+            && 'paymentConfigured' in incoming() && incoming().paymentConfigured is bool
+            && 'paymentVerified' in incoming() && incoming().paymentVerified is bool
+            && 'paymentIntegrityHash' in incoming() && incoming().paymentIntegrityHash is string && (incoming().paymentIntegrityHash == '' || isValidCodeHash(incoming().paymentIntegrityHash))
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'paymentConfigured', 'paymentVerified', 'paymentIntegrityHash', 'updatedAt'
             ])
+          )
+          ||
+          // Action 9: Self ₹99/month paid Verify Badge autopay activation, mid-cycle cancellation retention, and auto-expiry revocation
+          (
+            memberId == request.auth.uid
+            && 'verified' in incoming()
+            && incoming().verified is bool
+            && 'subscriptionVerified' in incoming()
+            && incoming().subscriptionVerified is bool
+            && 'subscriptionId' in incoming()
+            && incoming().subscriptionId is string && incoming().subscriptionId.size() <= 80 && (incoming().subscriptionId == '' || incoming().subscriptionId.matches('^BB_SUB_[a-zA-Z0-9_-]{4,70}$'))
+            && 'subscriptionStatus' in incoming()
+            && incoming().subscriptionStatus in ['none', 'INITIALIZED', 'ACTIVE', 'ON_HOLD', 'PAST_DUE', 'PAUSED', 'CANCELLED', 'EXPIRED', 'FAILED']
+            && 'subscriptionNextChargeAtMs' in incoming()
+            && (incoming().subscriptionNextChargeAtMs is int || incoming().subscriptionNextChargeAtMs is float) && incoming().subscriptionNextChargeAtMs >= 0
+            && 'subscriptionLastChargedAtMs' in incoming()
+            && (incoming().subscriptionLastChargedAtMs is int || incoming().subscriptionLastChargedAtMs is float) && incoming().subscriptionLastChargedAtMs >= 0
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'verified', 'subscriptionVerified', 'subscriptionId',
+              'subscriptionStatus', 'subscriptionNextChargeAtMs', 'subscriptionLastChargedAtMs', 'updatedAt'
+            ])
+            && (
+              (
+                incoming().subscriptionVerified == true
+                && incoming().subscriptionStatus == 'ACTIVE'
+                && incoming().verified == true
+                && incoming().subscriptionId.matches('^BB_SUB_[a-zA-Z0-9_-]{4,70}$')
+                && incoming().subscriptionLastChargedAtMs > 0
+                && incoming().subscriptionNextChargeAtMs > request.time.toMillis()
+                && incoming().subscriptionNextChargeAtMs <= request.time.toMillis() + 2937600000
+              )
+              ||
+              (
+                incoming().subscriptionVerified == true
+                && incoming().subscriptionStatus == 'CANCELLED'
+                && incoming().verified == true
+                && existing().get('subscriptionVerified', false) == true
+                && 'subscriptionId' in existing()
+                && incoming().subscriptionId == existing().subscriptionId
+                && (!('subscriptionNextChargeAtMs' in existing()) || existing().subscriptionNextChargeAtMs == 0 ? incoming().subscriptionNextChargeAtMs <= request.time.toMillis() + 2937600000 : incoming().subscriptionNextChargeAtMs == existing().subscriptionNextChargeAtMs)
+                && incoming().subscriptionNextChargeAtMs > request.time.toMillis()
+                && incoming().subscriptionLastChargedAtMs > 0
+                && (!('subscriptionLastChargedAtMs' in existing()) || existing().subscriptionLastChargedAtMs == 0 || incoming().subscriptionLastChargedAtMs == existing().subscriptionLastChargedAtMs)
+              )
+              ||
+              (
+                incoming().subscriptionVerified == false
+                && incoming().subscriptionStatus in ['none', 'INITIALIZED', 'ON_HOLD', 'PAST_DUE', 'PAUSED', 'EXPIRED', 'FAILED', 'CANCELLED']
+                && incoming().subscriptionNextChargeAtMs == 0
+                && incoming().verified == (existing().get('isFounder', false) || existing().get('isAdmin', false))
+              )
+            )
+          )
+          ||
+          // Action 10: Self 14M28 Neon World equipped badge and/or earned coins sync
+          (
+            memberId == request.auth.uid
+            && (!('gameBadgeId' in incoming().diff(existing()).affectedKeys()) || isValidGameBadgeId(incoming().gameBadgeId))
+            && (!('gameCoins' in incoming().diff(existing()).affectedKeys()) || ((incoming().gameCoins is int || incoming().gameCoins is float) && incoming().gameCoins >= 0 && incoming().gameCoins <= 100000000))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['gameBadgeId', 'gameCoins', 'updatedAt'])
+          )
+          ||
+          // Action 11: Self last-seen timestamp update
+          (
+            memberId == request.auth.uid
+            && 'lastSeenAtMs' in incoming()
+            && (incoming().lastSeenAtMs is int || incoming().lastSeenAtMs is float)
+            && incoming().lastSeenAtMs >= 0
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenAtMs', 'updatedAt'])
           )
         );
 
       allow delete: if isActiveVerifiedMember()
         && isValidId(memberId)
         && memberId != request.auth.uid
-        && existing().isFounder == false;
+        && existing().get('isFounder', false) == false;
 
       match /private/{docId} {
         allow get: if isSignedInAndVerified()
@@ -622,9 +1158,20 @@ service cloud.firestore {
               docId == 'info'
               && isValidMemberPrivateInfo(incoming())
               && incoming().uid == existing().uid
-              && incoming().createdAt == existing().createdAt
               && incoming().updatedAt == request.time
-              && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
+              && (
+                (
+                  incoming().createdAt == existing().createdAt
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
+                )
+                ||
+                (
+                  !exists(/databases/$(database)/documents/members/$(memberId))
+                  && existsAfter(/databases/$(database)/documents/members/$(memberId))
+                  && incoming().createdAt == request.time
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'createdAt', 'updatedAt'])
+                )
+              )
             )
             ||
             (
@@ -636,7 +1183,7 @@ service cloud.firestore {
               && incoming().updatedAt == request.time
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'accountHolderName', 'upiId', 'bankName',
-                'accountLast4', 'ifscCode', 'preferredApp', 'otherUpiApp', 'updatedAt'
+                'accountLast4', 'ifscCode', 'preferredApp', 'otherUpiApp', 'pinHash', 'updatedAt'
               ])
             )
             ||
@@ -684,7 +1231,7 @@ service cloud.firestore {
             (incoming().type == 'payment_received' && memberId != request.auth.uid) ||
             (incoming().type == 'abuse_warning' && (memberId == request.auth.uid || (isActiveVerifiedMember() && !isFounderUid(memberId)))) ||
             (incoming().type in ['name_approved', 'name_rejected'] && isFounder()) ||
-            (incoming().type == 'account_update' && isActiveVerifiedMember() && !isFounderUid(memberId))
+            (incoming().type == 'account_update' && (memberId == request.auth.uid || (isActiveVerifiedMember() && !isFounderUid(memberId))))
           );
         allow update: if isSignedInAndVerified()
           && isValidId(memberId)
@@ -722,6 +1269,7 @@ service cloud.firestore {
         );
       allow create: if isActiveMember()
         && !isCallerMutedNow()
+        && !isCommunityChatLockedNow()
         && isValidId(paymentId)
         && isValidCommunityPayment(incoming())
         && incoming().id == paymentId
@@ -739,58 +1287,135 @@ service cloud.firestore {
         && isValidId(messageId)
         && isValidMessage(incoming())
         && incoming().id == messageId
-        && incoming().editedAtMs == 0
+        && (!('editedAtMs' in incoming()) || incoming().editedAtMs == 0)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
           (
             incoming().role == 'user'
-            && !isCallerMutedNow()
+            && (!isCallerMutedNow() || isFounder())
+            && (!isCommunityChatLockedNow() || isFounder())
             && incoming().senderId == request.auth.uid
-            && incoming().senderVerified == memberDoc().verified
+            && (!('senderVerified' in incoming()) || incoming().senderVerified == memberDoc().verified)
+            && (!('poll' in incoming()) || (incoming().poll.createdBy == request.auth.uid && incoming().poll.closed == false))
+            && !('botStyle' in incoming())
+            && !('botProposal' in incoming())
+            && !('alienEvent' in incoming())
           )
           ||
           (
             incoming().role == 'assistant'
+            && !('poll' in incoming())
+            && (!('botProposal' in incoming()) || (incoming().senderId == '__mrbot__' && incoming().botProposal.status == 'pending'))
             && (
               (incoming().senderId == '__system__' && ('callLog' in incoming() || isFounder())) ||
               (incoming().senderId == '__guard__') ||
-              (incoming().senderId == '__mrbot__' && isActiveVerifiedMember())
+              (incoming().senderId == '__mrbot__' && isActiveVerifiedMember()) ||
+              (incoming().senderId == '__alien__' && incoming().senderName == 'Cadet Zorp-07' && incoming().senderVerified == true && !('botProposal' in incoming()))
             )
           )
         );
 
-      allow update: if isActiveMember()
+      allow update: if isSignedInAndVerified()
         && isValidId(messageId)
         && isValidMessage(incoming())
         && incoming().id == existing().id
         && incoming().role == existing().role
         && incoming().senderId == existing().senderId
-        && incoming().senderName == existing().senderName
-        && incoming().senderRoleTitle == existing().senderRoleTitle
-        && incoming().senderAvatarColor == existing().senderAvatarColor
-        && incoming().senderVerified == existing().senderVerified
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           (
             existing().role == 'user'
-            && existing().senderId == request.auth.uid
-            && !isCallerMutedNow()
+            && (existing().senderId == request.auth.uid || isFounder())
             && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'editedAtMs', 'updatedAt'])
           )
           ||
           (
-            incoming().content == existing().content
-            && incoming().editedAtMs == existing().editedAtMs
+            isActiveMember()
+            && (!('content' in existing()) || incoming().content == existing().content)
+            && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
             && incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
           )
           ||
           (
             isAdmin()
-            && incoming().content == existing().content
-            && incoming().editedAtMs == existing().editedAtMs
+            && (!('content' in existing()) || incoming().content == existing().content)
+            && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
             && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'pinnedAtMs', 'pinnedBy', 'pinnedByName', 'updatedAt'])
+          )
+          ||
+          (
+            existing().role == 'user'
+            && (existing().senderId == request.auth.uid || isFounder())
+            && ('payment' in existing())
+            && existing().payment is map
+            && existing().payment.status == 'pending'
+            && ('payment' in incoming())
+            && incoming().payment is map
+            && incoming().payment.size() <= 16
+            && incoming().payment.keys().hasAll(['amount', 'currency', 'status'])
+            && incoming().payment.status in ['completed', 'failed', 'user_dropped']
+            && incoming().payment.amount == existing().payment.amount
+            && incoming().payment.currency == existing().payment.currency
+            && (!('recipientId' in existing().payment) || incoming().payment.recipientId == existing().payment.recipientId)
+            && (!('recipientName' in existing().payment) || incoming().payment.recipientName == existing().payment.recipientName)
+            && (!('isAllMembers' in existing().payment) || incoming().payment.isAllMembers == existing().payment.isAllMembers)
+            && (!('recipientCount' in existing().payment) || incoming().payment.recipientCount == existing().payment.recipientCount)
+            && (!('amountPerMember' in existing().payment) || incoming().payment.amountPerMember == existing().payment.amountPerMember)
+            && (!('cashfreeOrderId' in existing().payment) || incoming().payment.cashfreeOrderId == existing().payment.cashfreeOrderId)
+            && (!('content' in existing()) || incoming().content == existing().content)
+            && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['payment', 'updatedAt'])
+          )
+          ||
+          (
+            ('poll' in existing()) && existing().poll is map
+            && ('poll' in incoming()) && incoming().poll is map
+            && (!('content' in existing()) || incoming().content == existing().content)
+            && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['poll', 'updatedAt'])
+            && (
+              // Case 1: Active community member voting while poll is open
+              (
+                isActiveMember()
+                && (!('closed' in existing().poll) || existing().poll.closed == false)
+                && (!('closed' in incoming().poll) || incoming().poll.closed == false)
+                && incoming().poll.options.size() == existing().poll.options.size()
+                && incoming().poll.question == existing().poll.question
+              )
+              ||
+              // Case 2: Creator, Founder, or Admin closing or reopening the poll
+              (
+                isFounder() || isAdmin() ||
+                (existing().senderId == request.auth.uid) ||
+                (('createdBy' in existing().poll) && existing().poll.createdBy == request.auth.uid)
+              )
+            )
+          )
+          ||
+          (
+            isFounder()
+            && existing().role == 'assistant'
+            && ('botProposal' in existing()) && existing().botProposal is map
+            && existing().botProposal.status == 'pending'
+            && ('botProposal' in incoming()) && incoming().botProposal is map
+            && incoming().botProposal.id == existing().botProposal.id
+            && incoming().botProposal.status in ['approved', 'rejected']
+            && (!('content' in existing()) || incoming().content == existing().content)
+            && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['botProposal', 'updatedAt'])
+          )
+          ||
+          (
+            isActiveVerifiedMember()
+            && existing().role == 'assistant'
+            && existing().senderId == '__mrbot__'
+            && !('callLog' in existing())
+            && ('chart' in incoming()) && incoming().chart is map
+            && (!('content' in existing()) || incoming().content == existing().content)
+            && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['chart', 'updatedAt'])
           )
         );
 
@@ -810,7 +1435,8 @@ service cloud.firestore {
             && (
               (('callLog' in existing() || existing().senderId == '__system__') && isFounder()) ||
               (!('callLog' in existing()) && existing().senderId == '__guard__' && isAdmin()) ||
-              (!('callLog' in existing()) && existing().senderId == '__mrbot__' && isActiveVerifiedMember())
+              (!('callLog' in existing()) && existing().senderId == '__mrbot__' && isActiveVerifiedMember()) ||
+              (!('callLog' in existing()) && existing().senderId == '__alien__' && isFounder())
             )
           )
         );
@@ -862,6 +1488,183 @@ service cloud.firestore {
       allow delete: if isFounder() && isValidId(uid);
     }
 
+    match /directChats/{threadId} {
+      allow get: if isActiveMember()
+        && isThreadIdForCaller(threadId)
+        && (resource == null || request.auth.uid in resource.data.participants);
+      allow list: if isActiveMember()
+        && request.auth.uid in resource.data.participants;
+      allow create: if isActiveMember()
+        && isThreadIdForCaller(threadId)
+        && isValidDirectChatThread(incoming())
+        && incoming().id == threadId
+        && request.auth.uid in incoming().participants
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().blockedBy.get(otherDmParticipant(incoming().participants), false) == false
+        && incoming().clearedBeforeBy.get(otherDmParticipant(incoming().participants), 0) == 0
+        && incoming().lastReadAtMsBy.get(otherDmParticipant(incoming().participants), 0) == 0
+        && incoming().themeBy.get(otherDmParticipant(incoming().participants), '') == '';
+      allow update: if isActiveMember()
+        && isThreadIdForCaller(threadId)
+        && request.auth.uid in existing().participants
+        && isValidDirectChatThread(incoming())
+        && incoming().id == existing().id
+        && incoming().participants == existing().participants
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['blockedBy', 'clearedBeforeBy', 'lastReadAtMsBy', 'themeBy', 'updatedAt'])
+        && (!('blockedBy' in incoming().diff(existing()).affectedKeys()) || (
+          incoming().blockedBy.get(otherDmParticipant(existing().participants), false) == existing().blockedBy.get(otherDmParticipant(existing().participants), false)
+        ))
+        && (!('clearedBeforeBy' in incoming().diff(existing()).affectedKeys()) || (
+          incoming().clearedBeforeBy.get(otherDmParticipant(existing().participants), 0) == existing().clearedBeforeBy.get(otherDmParticipant(existing().participants), 0)
+        ))
+        && (!('lastReadAtMsBy' in incoming().diff(existing()).affectedKeys()) || (
+          incoming().lastReadAtMsBy.get(otherDmParticipant(existing().participants), 0) == existing().lastReadAtMsBy.get(otherDmParticipant(existing().participants), 0)
+        ))
+        && (!('themeBy' in incoming().diff(existing()).affectedKeys()) || (
+          incoming().themeBy.get(otherDmParticipant(existing().participants), '') == existing().themeBy.get(otherDmParticipant(existing().participants), '')
+        ));
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isActiveMember()
+          && isThreadIdForCaller(threadId)
+          && isValidId(messageId)
+          && (!exists(/databases/$(database)/documents/directChats/$(threadId)) || request.auth.uid in dmThreadDoc(threadId).participants);
+        allow list: if isActiveMember()
+          && isThreadIdForCaller(threadId)
+          && exists(/databases/$(database)/documents/directChats/$(threadId))
+          && request.auth.uid in dmThreadDoc(threadId).participants;
+        allow create: if isActiveMember()
+          && isThreadIdForCaller(threadId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/directChats/$(threadId))
+          && request.auth.uid in dmThreadDoc(threadId).participants
+          && !isDmThreadBlocked(threadId)
+          && isValidDirectMessage(incoming())
+          && incoming().id == messageId
+          && (!('editedAtMs' in incoming()) || incoming().editedAtMs == 0)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (
+              incoming().role == 'user'
+              && incoming().senderId == request.auth.uid
+              && (!('poll' in incoming()) || (incoming().poll.createdBy == request.auth.uid && incoming().poll.closed == false))
+              && (!('gameVs' in incoming()) || incoming().gameVs.challengerId == request.auth.uid)
+              && (!('ephemeral' in incoming()) || (
+                (!('viewedByPeerAtMs' in incoming().ephemeral) || incoming().ephemeral.viewedByPeerAtMs == 0)
+                && (!('expiresAtMs' in incoming().ephemeral) || incoming().ephemeral.expiresAtMs == 0)
+                && (!('openedByPeer' in incoming().ephemeral) || incoming().ephemeral.openedByPeer == false)
+              ))
+            )
+            ||
+            (
+              incoming().role == 'assistant'
+              && incoming().senderId == '__system__'
+              && 'callLog' in incoming()
+              && !('ephemeral' in incoming())
+            )
+          );
+        allow update: if isActiveMember()
+          && isThreadIdForCaller(threadId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/directChats/$(threadId))
+          && request.auth.uid in dmThreadDoc(threadId).participants
+          && isValidDirectMessage(incoming())
+          && incoming().id == existing().id
+          && incoming().role == existing().role
+          && incoming().senderId == existing().senderId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              existing().role == 'user'
+              && existing().senderId == request.auth.uid
+              && !('ephemeral' in existing())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'editedAtMs', 'updatedAt'])
+            )
+            ||
+            (
+              (!('content' in existing()) || incoming().content == existing().content)
+              && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
+            )
+            ||
+            (
+              (!('content' in existing()) || incoming().content == existing().content)
+              && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'pinnedAtMs', 'pinnedBy', 'pinnedByName', 'updatedAt'])
+            )
+            ||
+            (
+              ('poll' in existing()) && existing().poll is map
+              && ('poll' in incoming()) && incoming().poll is map
+              && (!('content' in existing()) || incoming().content == existing().content)
+              && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['poll', 'updatedAt'])
+              && (
+                (
+                  (!('closed' in existing().poll) || existing().poll.closed == false)
+                  && (!('closed' in incoming().poll) || incoming().poll.closed == false)
+                  && incoming().poll.options.size() == existing().poll.options.size()
+                  && incoming().poll.question == existing().poll.question
+                )
+                ||
+                (
+                  existing().senderId == request.auth.uid
+                  || (('createdBy' in existing().poll) && existing().poll.createdBy == request.auth.uid)
+                )
+              )
+            )
+            ||
+            (
+              ('gameVs' in existing()) && existing().gameVs is map
+              && ('gameVs' in incoming()) && incoming().gameVs is map
+              && incoming().gameVs.matchId == existing().gameVs.matchId
+              && incoming().gameVs.challengerId == existing().gameVs.challengerId
+              && incoming().gameVs.opponentId == existing().gameVs.opponentId
+              && (!('content' in existing()) || incoming().content == existing().content)
+              && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['gameVs', 'updatedAt'])
+            )
+            ||
+            (
+              existing().role == 'user'
+              && ('ephemeral' in existing()) && existing().ephemeral is map
+              && ('ephemeral' in incoming()) && incoming().ephemeral is map
+              && request.auth.uid != existing().senderId
+              && incoming().ephemeral.mode == existing().ephemeral.mode
+              && incoming().ephemeral.ttlSec == existing().ephemeral.ttlSec
+              && (!('videoDurationSec' in existing().ephemeral) || incoming().ephemeral.videoDurationSec == existing().ephemeral.videoDurationSec)
+              && (!('content' in existing()) || incoming().content == existing().content)
+              && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['ephemeral', 'updatedAt'])
+            )
+          );
+        allow delete: if isActiveMember()
+          && isThreadIdForCaller(threadId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/directChats/$(threadId))
+          && request.auth.uid in dmThreadDoc(threadId).participants
+          && (
+            (existing().role == 'user' && existing().senderId == request.auth.uid) ||
+            (
+              existing().role == 'user'
+              && ('ephemeral' in existing()) && existing().ephemeral is map
+              && (
+                (('viewedByPeerAtMs' in existing().ephemeral) && existing().ephemeral.viewedByPeerAtMs > 0) ||
+                (('expiresAtMs' in existing().ephemeral) && existing().ephemeral.expiresAtMs > 0) ||
+                (('openedByPeer' in existing().ephemeral) && existing().ephemeral.openedByPeer == true)
+              )
+            ) ||
+            (existing().role == 'assistant' && existing().senderId == '__system__')
+          );
+      }
+    }
+
     match /unbanRequests/{requestId} {
       allow get: if isSignedInAndVerified()
         && isValidId(requestId)
@@ -894,6 +1697,98 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedAtMs', 'updatedAt']);
       allow delete: if isFounder() && isValidId(requestId);
+    }
+
+    match /alienPolls/{pollId} {
+      allow get: if isActiveMember() && isValidId(pollId);
+      allow list: if isActiveMember();
+      allow create: if isActiveMember()
+        && isValidId(pollId)
+        && isValidAlienPoll(incoming())
+        && incoming().id == pollId
+        && incoming().closed == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().autoGenerated == false
+            && incoming().createdBy == request.auth.uid
+          )
+          ||
+          (
+            incoming().autoGenerated == true
+            && incoming().createdBy == '__alien__'
+            && incoming().createdByName == 'Cadet Zorp-07'
+          )
+        );
+      allow update: if isActiveMember()
+        && isValidId(pollId)
+        && isValidAlienPoll(incoming())
+        && incoming().id == existing().id
+        && incoming().kind == existing().kind
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().closed == false
+            && incoming().closed == false
+            && incoming().question == existing().question
+            && incoming().options.size() == existing().options.size()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['options', 'updatedAt'])
+          )
+          ||
+          (
+            (existing().createdBy == request.auth.uid || isFounder() || isAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['closed', 'closedAtMs', 'updatedAt'])
+          )
+        );
+      allow delete: if isActiveMember()
+        && isValidId(pollId)
+        && (existing().createdBy == request.auth.uid || isFounder() || isAdmin());
+    }
+
+    match /alienMessages/{messageId} {
+      allow get: if isActiveMember() && isValidId(messageId);
+      allow list: if isActiveMember();
+      allow create: if isActiveMember()
+        && isValidId(messageId)
+        && isValidAlienMessage(incoming())
+        && incoming().id == messageId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().role == 'user'
+            && (!isCallerMutedNow() || isFounder())
+            && (!isCommunityChatLockedNow() || isFounder())
+            && incoming().senderId == request.auth.uid
+            && incoming().senderVerified == memberDoc().verified
+          )
+          ||
+          (
+            incoming().role == 'alien'
+            && incoming().senderId == '__alien__'
+            && incoming().senderName == 'Cadet Zorp-07'
+            && incoming().senderVerified == true
+          )
+        );
+      allow update: if isActiveMember()
+        && isValidId(messageId)
+        && isValidAlienMessage(incoming())
+        && incoming().id == existing().id
+        && incoming().topic == existing().topic
+        && incoming().role == existing().role
+        && incoming().senderId == existing().senderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']);
+      allow delete: if isActiveMember()
+        && isValidId(messageId)
+        && (
+          (existing().role == 'user' && (existing().senderId == request.auth.uid || isFounder() || isAdmin())) ||
+          (existing().role == 'alien' && (isFounder() || isAdmin()))
+        );
     }
   }
 }

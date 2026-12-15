@@ -863,6 +863,9 @@ export function useVoiceCall({
                   }
                 })();
               };
+              reader.onerror = () => {
+                // Ignore transient recorded audio slice read failures
+              };
               reader.readAsDataURL(blob);
             }
           }

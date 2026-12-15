@@ -22,6 +22,7 @@ import { getAvatarColorClass, getFirstLetter } from '../data/communityProfiles';
 import { NameChangeRequest, UnbanRequest } from '../types/chat';
 import { BeepBoopIcon } from './BeepBoopIcon';
 import { VerifiedBadge } from './VerifiedBadge';
+import { PoweredByEcoFooter } from './PoweredByEcoFooter';
 
 interface CommunityRulesPageProps {
   isFounder?: boolean;
@@ -43,12 +44,18 @@ interface CommunityRulesPageProps {
 
 type RuleCategory = 'all' | 'safety' | 'identity' | 'voice' | 'requests';
 
+interface RuleClause {
+  heading: string;
+  body: string;
+}
+
 interface CommunityRuleItem {
   number: string;
   category: Exclude<RuleCategory, 'all' | 'requests'>;
   categoryLabel: string;
   title: string;
   summary: string;
+  clauses: RuleClause[];
   enforcement: string;
   icon: React.ComponentType<{ className?: string }>;
 }
@@ -60,8 +67,18 @@ const COMMUNITY_RULES: CommunityRuleItem[] = [
     categoryLabel: 'Safety & Moderation',
     title: 'Zero Tolerance for Abusive Language',
     summary:
-      'Every text message and edit is screened in real time across global languages, scripts, and Romanized transliterations. Profanity, slurs, or harassment are deleted automatically before disrupting the group.',
-    enforcement: 'Automatic server removal & notice',
+      'Respectful communication keeps every BeepBoop conversation safe and welcoming. Every text message, reply, and edit is actively screened across global languages, native scripts, and Romanized transliterations so hostile language cannot disrupt the community.',
+    clauses: [
+      {
+        heading: 'Real-Time Message Screening',
+        body: 'Profanity, personal attacks, slurs, threats, and disguised abusive words are detected automatically when sending or editing a message and blocked or removed before other members see them.',
+      },
+      {
+        heading: 'Constructive Disagreement Only',
+        body: 'Debate ideas thoughtfully without targeting people. Repeated moderation alerts, spamming, or attempting to bypass language filters can trigger temporary mutes or Founder account review.',
+      },
+    ],
+    enforcement: 'Automatic server removal & moderation notice',
     icon: ShieldAlert,
   },
   {
@@ -70,7 +87,17 @@ const COMMUNITY_RULES: CommunityRuleItem[] = [
     categoryLabel: 'Access & Identity',
     title: 'Google Login & Founder-Managed Group Code',
     summary:
-      'Only verified profiles can view or copy the Group Code. New members enter this code once when joining, while returning Google accounts enter directly without needing a code again.',
+      'Access to BeepBoop is protected through verified Google authentication and a Founder-controlled invite code. This prevents anonymous spam accounts and ensures only invited members enter the room.',
+    clauses: [
+      {
+        heading: 'Verified-Only Code Visibility',
+        body: 'The live Group Code in the sidebar remains blurred and hidden for unverified accounts. Only the Community Founder and verified profiles can reveal, copy, and share the invite code responsibly.',
+      },
+      {
+        heading: 'One-Time Entry Code Verification',
+        body: 'New members enter the Community Code once during onboarding. Returning Google accounts sign right back into chat automatically unless removed or banned by moderation.',
+      },
+    ],
     enforcement: 'Verified-only code access & Google Auth',
     icon: KeyRound,
   },
@@ -80,18 +107,38 @@ const COMMUNITY_RULES: CommunityRuleItem[] = [
     categoryLabel: 'Voice & Live Calls',
     title: 'Clear Audio & Respectful Voice Etiquette',
     summary:
-      'Keep Noise Guard active in busy environments, mute your microphone when stepping away, and avoid talking over multiple members during live multi-device audio calls.',
-    enforcement: 'Echo cancellation & live mute controls',
+      'Live multi-device voice rooms rely on clear audio and mutual courtesy so everyone on the call can hear and speak comfortably without background static or overlapping voices.',
+    clauses: [
+      {
+        heading: 'Noise Guard & Mic Discipline',
+        body: 'Keep Noise Guard active in noisy surroundings, wear headphones where possible to prevent speaker feedback, and tap Mute whenever stepping away or listening silently.',
+      },
+      {
+        heading: 'Voice Moderation & Courtesy',
+        body: 'Abusive language or intentional loud disruption during live voice calls is monitored continuously and may result in an automatic timed mute across both chat and calls.',
+      },
+    ],
+    enforcement: 'Echo cancellation, Noise Guard & live mute controls',
     icon: Mic,
   },
   {
     number: '04',
     category: 'identity',
-    categoryLabel: 'Access & Identity',
+    categoryLabel: 'Identity & Roles',
     title: 'Locked Names & Verified Roles',
     summary:
-      'Profile names remain locked after setup and require Founder approval before a one-time edit. Official BeepBoop notices and the Community Founder carry verified badges.',
-    enforcement: 'Founder-approved name changes',
+      'Consistent member identities build trust across long-running threads, payments, and shared media. Display names remain locked after initial setup so members always know who they are speaking with.',
+    clauses: [
+      {
+        heading: 'Founder-Approved Name Edits',
+        body: 'You may update your bio, profile photo, and rotating Note anytime from Edit Profile or the sidebar. Changing your display name requires submitting a request for one-time Founder unlock.',
+      },
+      {
+        heading: 'Verified Badges & Clear Roles',
+        body: 'The Community Founder, promoted Admins, and approved members carry distinct badges so leadership announcements and official BeepBoop notices are always unmistakable.',
+      },
+    ],
+    enforcement: 'Founder-approved name changes & verified role badges',
     icon: BadgeCheck,
   },
   {
@@ -100,7 +147,17 @@ const COMMUNITY_RULES: CommunityRuleItem[] = [
     categoryLabel: 'Privacy & Media',
     title: 'Responsible Media & Document Sharing',
     summary:
-      'Share images, videos, voice notes, and text documents constructively. Never upload private passwords, credentials, malicious scripts, or personal information without consent.',
+      'BeepBoop supports photos, short videos, voice recordings, text files, live locations, and direct payments. Keep shared attachments purposeful and protect everyone’s privacy inside the room.',
+    clauses: [
+      {
+        heading: 'No Private Credentials or Sensitive Data',
+        body: 'Never post passwords, private API tokens, financial PINs, phishing links, or another member’s personal contact details or private screenshots without their explicit permission.',
+      },
+      {
+        heading: 'Safe File Formats & Size Discipline',
+        body: 'Only supported image, video, audio, and safe document formats within upload limits are accepted so every shared item previews reliably without harming member devices.',
+      },
+    ],
     enforcement: 'Validated attachment types & size limits',
     icon: FileCheck2,
   },
@@ -110,8 +167,18 @@ const COMMUNITY_RULES: CommunityRuleItem[] = [
     categoryLabel: 'Community Culture',
     title: 'Constructive Replies & Thread Clarity',
     summary:
-      'Swipe left on your own message or swipe right on someone else’s message to reply directly in context so active group conversations stay organized and easy to follow.',
-    enforcement: 'Contextual replies & unread @ tracking',
+      'Good group conversations stay easy to follow even when multiple topics move at once. Use built-in thread, reaction, and pin workflows so important answers never get buried.',
+    clauses: [
+      {
+        heading: 'Direct Swipe-to-Reply Context',
+        body: 'Swipe left on your own message or swipe right on another member’s message to link your answer directly to the original thought and track replies without confusion.',
+      },
+      {
+        heading: 'Considerate Notifications & Read Etiquette',
+        body: 'Use @mentions only when someone’s attention is genuinely needed, respect DND or Idle members during quiet hours, and keep pinned announcements focused on group-wide updates.',
+      },
+    ],
+    enforcement: 'Contextual replies, pins & unread @ tracking',
     icon: ShieldCheck,
   },
 ];
@@ -204,7 +271,7 @@ export const CommunityRulesPage: React.FC<CommunityRulesPageProps> = ({
 
   return (
     <div className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-8 py-6 sm:py-10 bg-[#EDE5FC]/70 dark:bg-[#190F30]/65 backdrop-blur-sm">
-      <div className="w-full max-w-5xl mx-auto space-y-8">
+      <div className="w-full max-w-4xl mx-auto space-y-7">
         {/* Top Action Navigation */}
         <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-purple-400/25 dark:border-purple-300/15">
           <button
@@ -231,51 +298,33 @@ export const CommunityRulesPage: React.FC<CommunityRulesPageProps> = ({
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-          className="grid grid-cols-1 lg:grid-cols-[1fr_auto] items-end gap-6 pb-2"
+          className="space-y-2.5"
         >
-          <div className="space-y-3 max-w-2xl">
-            <div className="flex items-center gap-2 text-xs font-semibold text-purple-800 dark:text-purple-200">
-              <span>BeepBoop Charter</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{COMMUNITY_RULES.length} Core Standards</span>
-              <span aria-hidden="true">·</span>
-              <span>Active Across Chat &amp; Voice</span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[#210F3F] dark:text-white text-balance">
-                Community Rules &amp; Conduct
-              </h1>
-              <VerifiedBadge size={20} />
-            </div>
-
-            <p className="text-sm sm:text-[15px] leading-relaxed text-[#2F1659] dark:text-purple-100">
-              Clear standards designed to keep every text conversation, media share, and multi-device voice call welcoming, authentic, and free from abuse.
-            </p>
+          <div className="flex items-center gap-2 text-xs font-semibold text-purple-800 dark:text-purple-200">
+            <span>BeepBoop Charter</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{COMMUNITY_RULES.length} Rule Pages</span>
+            <span aria-hidden="true">·</span>
+            <span>Active Across Chat &amp; Voice</span>
           </div>
 
-          <div className="hidden lg:flex items-center gap-3 px-4 py-3 rounded-2xl border border-purple-400/35 dark:border-purple-300/20 bg-[#EAE2FB]/90 dark:bg-[#291A48]/90 backdrop-blur-md shadow-xs">
-            <BeepBoopIcon
-              size={38}
-              variant="emblem"
-              className="text-purple-700 dark:text-purple-200"
-            />
-            <div className="leading-tight">
-              <div className="text-xs font-semibold text-[#210F3F] dark:text-white">
-                Protected Room
-              </div>
-              <div className="text-[11px] font-medium text-purple-800 dark:text-purple-200">
-                Code-gated &amp; moderated
-              </div>
-            </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[#210F3F] dark:text-white text-balance">
+              Community Rules &amp; Conduct
+            </h1>
+            <VerifiedBadge size={20} />
           </div>
+
+          <p className="text-sm sm:text-[15px] leading-relaxed text-[#2F1659] dark:text-purple-100 max-w-2xl">
+            Clear notebook standards designed to keep every text conversation, media share, and multi-device voice call welcoming, authentic, and free from abuse.
+          </p>
         </motion.section>
 
-        {/* Interactive Category Filter Segmented Bar */}
+        {/* Boxless Clean Text Filter Tabs */}
         <div
           role="tablist"
           aria-label="Filter community guidelines"
-          className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-purple-400/25 dark:border-purple-300/15 bg-[#E3D8F9] dark:bg-[#251742] w-fit"
+          className="flex flex-wrap items-center gap-x-6 gap-y-2.5 pb-1 border-b border-purple-400/20 dark:border-purple-300/12"
         >
           {filterTabs.map((tab) => {
             const active = activeCategory === tab.id;
@@ -286,22 +335,18 @@ export const CommunityRulesPage: React.FC<CommunityRulesPageProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setActiveCategory(tab.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`relative inline-flex items-center gap-1.5 py-1.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-transparent ${
                   active
-                    ? 'bg-purple-700 text-white dark:bg-purple-500 shadow-xs'
-                    : 'text-[#442874] dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white'
+                    ? 'text-[#210F3F] dark:text-white'
+                    : 'text-[#442874]/70 dark:text-purple-200/70 hover:text-[#210F3F] dark:hover:text-white'
                 }`}
               >
-                <span>{tab.label}</span>
+                <span className={active ? 'notebook-highlighter' : undefined}>
+                  {tab.label}
+                </span>
                 {tab.id === 'requests' && pendingCount > 0 && (
-                  <span
-                    className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold tabular-nums flex items-center justify-center ${
-                      active
-                        ? 'bg-white text-purple-700'
-                        : 'bg-purple-700 text-white dark:bg-purple-400 dark:text-[#180E2E]'
-                    }`}
-                  >
-                    {pendingCount}
+                  <span className="text-[11px] font-bold tabular-nums text-purple-700 dark:text-purple-300">
+                    ({pendingCount})
                   </span>
                 )}
               </button>
@@ -309,7 +354,7 @@ export const CommunityRulesPage: React.FC<CommunityRulesPageProps> = ({
           })}
         </div>
 
-        {/* Founder Requests Panel OR Editorial Rules Grid */}
+        {/* Founder Requests Panel OR 6 Full Ruled Notebook Paper Pages */}
         {activeCategory === 'requests' && isFounder ? (
           <section className="space-y-8">
             {/* Unban Appeal Requests Section */}
@@ -417,11 +462,13 @@ export const CommunityRulesPage: React.FC<CommunityRulesPageProps> = ({
                                     aria-label={`View proof screenshot ${idx + 1} from ${req.applicantName}`}
                                     className="aspect-square rounded-xl overflow-hidden border border-purple-400/40 dark:border-purple-300/25 hover:opacity-90 transition-opacity cursor-pointer"
                                   >
-                                    <img
-                                      src={src}
-                                      alt={`Proof ${idx + 1}`}
-                                      className="w-full h-full object-cover"
-                                    />
+                                    {src ? (
+                                      <img
+                                        src={src}
+                                        alt={`Proof ${idx + 1}`}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : null}
                                   </button>
                                 ))}
                               </div>
@@ -605,45 +652,112 @@ export const CommunityRulesPage: React.FC<CommunityRulesPageProps> = ({
             </div>
           </section>
         ) : (
-          <section className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <section className="space-y-8">
             {visibleRules.map((rule, idx) => {
-              const Icon = rule.icon;
+              const WatermarkIcon = rule.icon;
               return (
                 <motion.article
                   key={rule.number}
-                  initial={{ opacity: 0, y: 10 }}
+                  initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{
-                    duration: 0.2,
-                    delay: idx * 0.03,
+                    duration: 0.22,
+                    delay: idx * 0.04,
                     ease: [0.16, 1, 0.3, 1],
                   }}
-                  className="rounded-2xl border border-purple-400/35 dark:border-purple-300/20 bg-[#EAE2FB]/92 dark:bg-[#291A48]/92 backdrop-blur-md shadow-xs p-6 flex flex-col justify-between gap-5"
+                  className="relative overflow-hidden rounded-xl border border-purple-300/60 dark:border-purple-400/25 bg-[#FBF9FF] dark:bg-[#21143B] shadow-[0_14px_38px_-14px_rgba(76,29,149,0.22)] dark:shadow-[0_16px_42px_-14px_rgba(0,0,0,0.6)]"
                 >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-2 text-xs font-semibold text-purple-800 dark:text-purple-200">
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span>{rule.categoryLabel}</span>
-                      </div>
-                      <span className="font-mono tabular-nums text-lg font-semibold text-purple-800/75 dark:text-purple-200/70">
-                        {rule.number}
+                  {/* Vertical Double Purple Margin Line */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0 bottom-0 left-9 sm:left-14 w-[5px] border-l-[1.5px] border-r-[1.5px] border-purple-500/55 dark:border-purple-400/45 z-20"
+                  />
+
+                  {/* Top Notebook Header Band (Above Horizontal Double Purple Line) */}
+                  <div className="relative flex items-center justify-end min-h-[54px] sm:min-h-[60px] px-4 sm:px-7 pt-2.5 pb-2 pl-12 sm:pl-20">
+                    {/* Top-Right Brand Stamp Box: ONLY Icon (without background) + BeepBoop Name */}
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-purple-500/45 dark:border-purple-300/35">
+                      <BeepBoopIcon size={17} variant="brand" />
+                      <span className="font-display text-sm sm:text-base font-semibold tracking-tight text-[#210F3F] dark:text-white leading-none">
+                        BeepBoop
                       </span>
                     </div>
-
-                    <h2 className="text-base sm:text-lg font-semibold tracking-tight text-[#210F3F] dark:text-white">
-                      {rule.title}
-                    </h2>
-
-                    <p className="text-xs sm:text-sm text-[#32195C] dark:text-purple-100/95 leading-relaxed">
-                      {rule.summary}
-                    </p>
                   </div>
 
-                  <div className="pt-3 border-t border-purple-400/25 dark:border-purple-300/15 flex items-center justify-between gap-2 text-[11px] text-purple-900/90 dark:text-purple-200/90">
-                    <span>Safeguard</span>
-                    <span className="font-semibold text-[#210F3F] dark:text-white text-right">
-                      {rule.enforcement}
+                  {/* Horizontal Double Purple Margin Line */}
+                  <div
+                    aria-hidden="true"
+                    className="w-full h-[5px] border-t-[1.5px] border-b-[1.5px] border-purple-500/65 dark:border-purple-400/55 relative z-10"
+                  />
+
+                  {/* Ruled Notebook Writing Sheet */}
+                  <div className="relative notebook-ruled-lines px-4 sm:px-8 pt-4 pb-12 pl-12 sm:pl-20 min-h-[340px]">
+                    {/* Centered Rule Category Watermark Icon */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none select-none absolute inset-0 flex items-center justify-center z-0"
+                    >
+                      <WatermarkIcon className="w-52 h-52 sm:w-64 sm:h-64 text-purple-700/8 dark:text-purple-300/10" />
+                    </div>
+
+                    <div className="relative z-10 space-y-5">
+                      {/* Centered Underlined Category Heading at Top of Sheet */}
+                      <div className="flex justify-center pt-0.5">
+                        <div className="inline-block text-center">
+                          <span className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#210F3F] dark:text-white">
+                            {rule.categoryLabel}
+                          </span>
+                          <div className="mt-0.5 h-[3px] border-t border-b border-purple-600/75 dark:border-purple-300/75" />
+                        </div>
+                      </div>
+
+                      {/* Rule Title with Highlighter Stroke + Overview */}
+                      <div className="space-y-2.5">
+                        <h2 className="text-[15px] sm:text-base font-semibold text-[#210F3F] dark:text-white leading-[32px]">
+                          <span className="notebook-highlighter">{rule.title}</span>
+                        </h2>
+
+                        <p className="text-[13px] sm:text-sm text-[#2B1554] dark:text-purple-100/95 leading-[32px]">
+                          {rule.summary}
+                        </p>
+                      </div>
+
+                      {/* Detailed Sub-Clauses with Margin Markers & Highlighted Subheadings */}
+                      <div className="space-y-4">
+                        {rule.clauses.map((clause, cIdx) => (
+                          <div key={cIdx} className="relative">
+                            {/* Left-Margin Star Marker just outside the vertical double margin */}
+                            <span
+                              aria-hidden="true"
+                              className="absolute -left-7 sm:-left-11 top-0.5 text-purple-700/80 dark:text-purple-300/80 font-mono text-xs font-bold select-none leading-[32px]"
+                            >
+                              *
+                            </span>
+
+                            <p className="text-[13px] sm:text-sm text-[#2B1554] dark:text-purple-100/95 leading-[32px]">
+                              <span className="font-semibold text-[#1B0B36] dark:text-white notebook-highlighter">
+                                {clause.heading}:
+                              </span>{' '}
+                              <span>{clause.body}</span>
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Safeguard Line Highlighted */}
+                      <div className="pt-1">
+                        <p className="text-xs sm:text-[13px] text-[#32195C] dark:text-purple-200 leading-[32px]">
+                          <span className="font-semibold notebook-highlighter text-[#210F3F] dark:text-white">
+                            Safeguard:
+                          </span>{' '}
+                          <span className="font-medium">{rule.enforcement}</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Bottom-Right Corner Rule / Page Number */}
+                    <span className="absolute bottom-3 right-5 sm:right-7 z-10 font-mono tabular-nums text-sm sm:text-base font-bold text-purple-800/80 dark:text-purple-200/80 select-none">
+                      {rule.number}
                     </span>
                   </div>
                 </motion.article>
@@ -666,6 +780,8 @@ export const CommunityRulesPage: React.FC<CommunityRulesPageProps> = ({
             <span>Return to Conversation</span>
           </button>
         </footer>
+
+        <PoweredByEcoFooter className="pt-2" />
       </div>
 
       {/* Fullscreen Lightbox Preview for Appeal Proof Screenshots */}
@@ -703,4 +819,3 @@ export const CommunityRulesPage: React.FC<CommunityRulesPageProps> = ({
     </div>
   );
 };
-

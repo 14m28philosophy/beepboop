@@ -2,9 +2,12 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
+import os from 'os';
 import fs from 'fs';
 import http from 'http';
 import crypto from 'crypto';
+import dns from 'dns/promises';
+import net from 'net';
 import { fileURLToPath } from 'url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
@@ -13,20 +16,30 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type { Content, FunctionDeclaration, Part } from '@google/genai';
 import type {
   AvatarColorId,
+  BotChartColorTheme,
   BotChartData,
   BotChartPoint,
+  BotMessageStyle,
+  BotProposalData,
   CallParticipant,
   MemberProfile,
   MrBotAction,
+  MrBotConfig,
   MrBotMemberActionKind,
   TypingMember,
-} from './src/types/chat';
+} from './src/types/chat.ts';
+import {
+  normalizeBotColorPreset,
+  normalizeBotFontStyle,
+  normalizeChartColorTheme,
+  resolveCssColor,
+} from './src/utils/botStyles.ts';
 import {
   resolveIndianBank,
   validateBankNameLocal,
   validateHolderNameLocal,
   validateUpiIdLocal,
-} from './src/data/indianBanks';
+} from './src/data/indianBanks.ts';
 
 dotenv.config();
 
@@ -146,6 +159,46 @@ let callStartedAt: number | null = null;
 const callJoinedMemberIds = new Set<string>();
 const typingMembers = new Map<string, TypingMember>();
 const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const lastSeenByMember = new Map<string, number>();
+
+function getLastSeenSnapshot(): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [id, ts] of lastSeenByMember.entries()) {
+    out[id] = ts;
+  }
+  return out;
+}
+
+interface ServerGroupLockState {
+  isLocked: boolean;
+  lockedUntilMs: number;
+  lockLabel: string;
+  lockReason: string;
+  lockedByName: string;
+}
+
+let serverGroupLock: ServerGroupLockState = {
+  isLocked: false,
+  lockedUntilMs: 0,
+  lockLabel: '',
+  lockReason: '',
+  lockedByName: '',
+};
+
+function isServerGroupLockedNow(): boolean {
+  if (!serverGroupLock.isLocked) return false;
+  if (serverGroupLock.lockedUntilMs > 0 && Date.now() >= serverGroupLock.lockedUntilMs) {
+    serverGroupLock = {
+      isLocked: false,
+      lockedUntilMs: 0,
+      lockLabel: '',
+      lockReason: '',
+      lockedByName: '',
+    };
+    return false;
+  }
+  return true;
+}
 
 function getTypingMembersList(): TypingMember[] {
   return Array.from(typingMembers.values());
@@ -164,6 +217,39 @@ function getOnlineMemberIds(): string[] {
   return Array.from(memberSockets.entries())
     .filter(([, sockets]) => sockets.size > 0)
     .map(([memberId]) => memberId);
+}
+
+function createFallbackSnapshot(): CommunityAnalyticsSnapshot {
+  return {
+    generatedAt: new Date().toISOString(),
+    appOverview: {
+      appName: 'BeepBoop',
+      totalMembers: memberCache.size,
+      verifiedMembersCount: Array.from(memberCache.values()).filter((m) => m.verified).length,
+      unverifiedMembersCount: Array.from(memberCache.values()).filter((m) => !m.verified).length,
+      onlineMembersCount: getOnlineMemberIds().length,
+      onlineMemberNames: getOnlineMemberIds().map((id) => memberCache.get(id)?.fullName || 'Member'),
+      mutedMembersCount: Array.from(memberCache.values()).filter((m) => m.isMuted).length,
+      totalUserMessages: 0,
+      totalAssistantMessages: 0,
+      totalCallLogEvents: 0,
+      callActive: callParticipants.size > 0,
+      callDurationSec: callStartedAt
+        ? Math.max(0, Math.round((Date.now() - callStartedAt) / 1000))
+        : 0,
+      callParticipantNames: getCallParticipantsList().map((p) => p.fullName),
+      pendingNameRequestsCount: 0,
+      appStructureAndFeatures: [
+        'Real-time Google Login & permanent Firestore accounts',
+        'Founder-created Group Code & verified-only access',
+        'Multilingual AI text & voice-call moderation',
+        'Live group WebRTC audio calls & @MrBot analytics',
+      ],
+    },
+    memberStats: [],
+    dailyMessageCounts: [],
+    recentConversation: [],
+  };
 }
 
 function getCallParticipantsList(): CallParticipant[] {
@@ -337,10 +423,35 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 function getOpenRouterKey(): string | null {
-  const key = process.env.OPENROUTER_API_KEY?.trim();
+  const key = (
+    process.env.PCB_open_key ||
+    process.env.PCB_OPEN_KEY ||
+    process.env.OPENROUTER_API_KEY
+  )?.trim();
   if (!key || key === 'MY_OPENROUTER_API_KEY') return null;
   return key;
 }
+
+function getLessUsedOpenRouterKey(): string | null {
+  const helpKey = process.env.OPENROUTER_HELP_API_KEY?.trim();
+  if (helpKey && helpKey !== 'MY_OPENROUTER_API_KEY') {
+    return helpKey;
+  }
+  return getOpenRouterKey();
+}
+
+function getVoiceOpenRouterKey(): string | null {
+  const voiceKey = process.env.OPENROUTER_VOICE_API_KEY?.trim();
+  if (voiceKey && voiceKey !== 'MY_OPENROUTER_API_KEY') {
+    return voiceKey;
+  }
+  return getLessUsedOpenRouterKey();
+}
+
+const BEEPBOOP_AI_CREATOR_INFO = `CREATOR & PLATFORM KNOWLEDGE (share naturally ONLY when specifically asked who created/built BeepBoop, what powers BeepBoop, or who founded 14M28 ECO):
+- BeepBoop was created and built by Prodipto Sundar Biswas.
+- BeepBoop is powered by 14M28 ECO.
+- Prodipto Sundar Biswas is the founder of 14M28 ECO.`;
 
 const FALLBACK_ABUSE_REGEX =
   /\b(fuck|fucking|fucker|shit|bitch|asshole|bastard|dickhead|motherfucker|cunt|whore|slut|madarchod|behenchod|bhenchod|bhosdike|bhosdi|chutiya|chutiye|chut|randi|gandu|gaand|harami|haramzada|kamina|kamine|kutta|kutte|saala|saale|laude|lode|lund|bc|mc|mkc|bkl|puta|mierda|cabron|pendejo|connard|salope|scheisse|arschloch|sharmuta)\b/i;
@@ -892,6 +1003,18 @@ export interface PinnedMessageSummary {
   pinnedByName?: string;
 }
 
+export interface RecentChartSummary {
+  messageId: string;
+  title: string;
+  subtitle?: string;
+  insight?: string;
+  type: 'bar' | 'donut' | 'line';
+  unitLabel?: string;
+  colorTheme?: BotChartColorTheme;
+  colors?: string[];
+  data: BotChartPoint[];
+}
+
 export interface CommunityAnalyticsSnapshot {
   generatedAt: string;
   appOverview: {
@@ -910,6 +1033,8 @@ export interface CommunityAnalyticsSnapshot {
     callParticipantNames: string[];
     pendingNameRequestsCount: number;
     pinnedMessagesCount?: number;
+    groupLocked?: boolean;
+    groupLockLabel?: string;
     appStructureAndFeatures: string[];
   };
   memberStats: MemberChatStat[];
@@ -917,21 +1042,75 @@ export interface CommunityAnalyticsSnapshot {
   recentConversation: RecentConversationEntry[];
   callLogHistory?: CallLogHistoryEntry[];
   pinnedMessagesSummary?: PinnedMessageSummary[];
+  recentCharts?: RecentChartSummary[];
 }
 
 function redactSensitiveBotOutput(raw: string): string {
   let clean = raw;
   clean = clean.replace(/\bBB-[A-Z0-9]{2,8}-[A-Z0-9]{2,8}\b/gi, '[PROTECTED]');
-  clean = clean.replace(/\b(?:GEMINI_API_KEY|OPENROUTER_API_KEY)\b/gi, '[PROTECTED]');
+  clean = clean.replace(
+    /\b(?:GEMINI_API_KEY|OPENROUTER_API_KEY|OPENROUTER_HELP_API_KEY)\b/gi,
+    '[PROTECTED]'
+  );
   clean = clean.replace(/\b[a-f0-9]{32,}\b/gi, '[PROTECTED]');
   return clean;
 }
 
 function buildDeterministicMrBotFallback(
   queryText: string,
-  snapshot: CommunityAnalyticsSnapshot
-): { reply: string; chart?: BotChartData } {
+  snapshot: CommunityAnalyticsSnapshot,
+  requester?: { isFounder?: boolean }
+): { reply: string; chart?: BotChartData; actions?: MrBotAction[] } {
   const lower = queryText.toLowerCase();
+  const wantsLockClose =
+    /(?:turn\s*off|close|lock|band|stop|disable|pause).*(?:group|chat|community|messaging)|(?:group|chat|community).*(?:turn\s*off|off\s*kar|band\s*kar|band\s*rakho|close|lock|stop)/i.test(
+      lower
+    );
+  const wantsLockOpen =
+    /(?:turn\s*on|reopen|open|unlock|start|enable|resume|khol|chalu).*(?:group|chat|community|messaging)|(?:group|chat|community).*(?:turn\s*on|on\s*kar|khol\s*do|open|reopen|unlock|chalu)/i.test(
+      lower
+    );
+
+  if (wantsLockClose || wantsLockOpen) {
+    if (!requester?.isFounder) {
+      return {
+        reply: 'Sorry, only the Community Founder can turn off or reopen the group chat.',
+      };
+    }
+    if (wantsLockOpen && !wantsLockClose) {
+      return {
+        reply: 'Community chat is now reopened! Members can chat, call, and share normally.',
+        actions: [
+          {
+            type: 'set_group_lock',
+            locked: false,
+            isTimed: false,
+            lockedUntil: null,
+            durationLabel: 'Open',
+          },
+        ],
+      };
+    }
+    const parsedDur = parseDurationFallback(queryText);
+    const isTimed = !parsedDur.isIndefinite && parsedDur.durationSeconds > 0;
+    const lockedUntil = isTimed ? Date.now() + parsedDur.durationSeconds * 1000 : null;
+    const label = isTimed ? parsedDur.label : 'Until reopened by Founder';
+    return {
+      reply: isTimed
+        ? `Community chat has been closed for ${label}. Messaging, calls, and sharing will automatically resume after ${label}.`
+        : 'Community chat has been closed. Messaging, calls, and sharing are paused until reopened.',
+      actions: [
+        {
+          type: 'set_group_lock',
+          locked: true,
+          isTimed,
+          lockedUntil,
+          durationLabel: label,
+        },
+      ],
+    };
+  }
+
   const wantsGraph =
     /(graph|chart|plot|visual|diagram|bar|pie|donut|line|breakdown|compare|ranking|stats|kitna\s*baat|kisne|most\s*active|talked)/i.test(
       lower
@@ -1168,7 +1347,7 @@ const moderateMemberTool: FunctionDeclaration = {
 const createAnalyticsChartTool: FunctionDeclaration = {
   name: 'create_analytics_chart',
   description:
-    'Attach a visual interactive chart card when the user asks for community stats, comparisons, rankings, or daily activity trends.',
+    'Attach a visual interactive chart card when the user asks for stats visuals, rankings, comparisons, custom/rainbow/multi-color charts, or daily activity trends. Include detailed analytical insight, per-point details, and custom/rainbow colors when requested.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -1180,6 +1359,11 @@ const createAnalyticsChartTool: FunctionDeclaration = {
         type: Type.STRING,
         description: 'Optional short subtitle summarizing totals.',
       },
+      insight: {
+        type: Type.STRING,
+        description:
+          'Concise 1-2 sentence analytical takeaway highlighting peaks, engagement ratios, or key trends.',
+      },
       chartType: {
         type: Type.STRING,
         description: 'Chart type: `bar`, `donut`, or `line`.',
@@ -1187,6 +1371,17 @@ const createAnalyticsChartTool: FunctionDeclaration = {
       unitLabel: {
         type: Type.STRING,
         description: 'Unit label such as "messages", "words", or "voice notes".',
+      },
+      colorTheme: {
+        type: Type.STRING,
+        description:
+          'Color palette theme: default, rainbow (full spectrum), mix (all colors mixed), sunset, neon, ocean, forest, gold, pastel, or custom.',
+      },
+      colors: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description:
+          'Optional custom list of CSS hex or named colors (e.g. ["#EF4444", "#F59E0B", "#10B981", "#3B82F6", "#EC4899"]).',
       },
       dataPoints: {
         type: Type.ARRAY,
@@ -1196,13 +1391,164 @@ const createAnalyticsChartTool: FunctionDeclaration = {
             label: { type: Type.STRING },
             value: { type: Type.NUMBER },
             detail: { type: Type.STRING },
+            color: {
+              type: Type.STRING,
+              description: 'Optional exact CSS hex or color name for this specific bar/slice/point.',
+            },
           },
           required: ['label', 'value'],
         },
-        description: 'Exact numeric data points strictly grounded in the live snapshot.',
+        description: 'Numeric data points for the chart.',
       },
     },
     required: ['title', 'chartType', 'dataPoints'],
+  },
+};
+
+const updateAnalyticsChartTool: FunctionDeclaration = {
+  name: 'update_analytics_chart',
+  description:
+    'Update an existing chart/graph already posted in chat (`recentCharts`)—for example changing its colors to rainbow/mix/custom hex, updating values, adding/removing bars, or switching chartType (bar/donut/line). If targetMessageId is omitted, updates the most recent chart automatically.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      targetMessageId: {
+        type: Type.STRING,
+        description: 'Optional messageId from `recentCharts`. Defaults to the latest chart if omitted.',
+      },
+      title: { type: Type.STRING, description: 'Updated chart title (optional).' },
+      subtitle: { type: Type.STRING, description: 'Updated subtitle (optional).' },
+      insight: { type: Type.STRING, description: 'Updated analytical insight (optional).' },
+      chartType: {
+        type: Type.STRING,
+        description: 'Optional new chart type: `bar`, `donut`, or `line`.',
+      },
+      unitLabel: { type: Type.STRING, description: 'Updated unit label (optional).' },
+      colorTheme: {
+        type: Type.STRING,
+        description:
+          'Color palette theme: default, rainbow, mix, sunset, neon, ocean, forest, gold, pastel, or custom.',
+      },
+      colors: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: 'Optional list of custom hex or named colors to mix across bars/slices/lines.',
+      },
+      dataPoints: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            label: { type: Type.STRING },
+            value: { type: Type.NUMBER },
+            detail: { type: Type.STRING },
+            color: { type: Type.STRING },
+          },
+          required: ['label', 'value'],
+        },
+        description: 'Optional updated data points (omit to keep existing chart values and only update colors/type/title).',
+      },
+    },
+  },
+};
+
+const styleBotMessageTool: FunctionDeclaration = {
+  name: 'style_bot_message',
+  description:
+    'Style the current @MrBot message bubble with custom text color (including rainbow, mix, sunset, neon, gold, ocean, aurora, any preset, #hex color, or comma-separated hex mix), bubble box color, or writing/font style (handwritten, serif, mono, bold, italic).',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      textColor: {
+        type: Type.STRING,
+        description:
+          'Text color: rainbow, mix, sunset, neon, gold, ocean, aurora, red, blue, emerald, pink, purple, orange, amber, teal, sky, indigo, slate, or any #hex (or comma mix "#ef4444,#22c55e,#3b82f6").',
+      },
+      bubbleColor: {
+        type: Type.STRING,
+        description:
+          'Message box background color: rainbow, mix, sunset, neon, gold, ocean, aurora, default, purple, red, rose, pink, orange, amber, emerald, teal, sky, blue, indigo, slate, or any #hex.',
+      },
+      fontStyle: {
+        type: Type.STRING,
+        description:
+          'Writing style preset: default, serif, mono, handwritten, bold, or italic.',
+      },
+    },
+  },
+};
+
+const searchLiveLinksTool: FunctionDeclaration = {
+  name: 'search_live_links',
+  description:
+    'Search live in real time for genuine, verified clickable URLs on YouTube, Spotify, music platforms, Wikipedia, or the web. ALWAYS call this whenever a user asks for YouTube videos, Spotify songs/playlists, music links, or web URLs—and ALWAYS include the exact returned URL(s) in your reply!',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      query: {
+        type: Type.STRING,
+        description: 'Clear search query (e.g. "Kesariya Arijit Singh", "Lo-fi chill beats", "TypeScript docs").',
+      },
+      platform: {
+        type: Type.STRING,
+        description: 'Preferred platform: any, youtube, spotify, music, or web.',
+      },
+    },
+    required: ['query'],
+  },
+};
+
+const proposeBotUpgradeTool: FunctionDeclaration = {
+  name: 'propose_bot_upgrade',
+  description:
+    'Submit an interactive Founder-Approval card proposing a new learned guideline/behavior or capability adjustment for @MrBot. STRICT RULE: Only use when genuinely helpful, when asked by the Founder, or when proposing a clear rule-abiding improvement—never spam or ask for unnecessary access.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      title: {
+        type: Type.STRING,
+        description: 'Short clear title of the proposed upgrade or learned rule (max 80 chars).',
+      },
+      description: {
+        type: Type.STRING,
+        description: 'Concise explanation of why you are asking the Founder to approve this (max 240 chars).',
+      },
+      capabilityKey: {
+        type: Type.STRING,
+        description:
+          'One of: guideline, allowCustomColors, allowCustomFonts, allowDetailedCharts, allowWebLinks, allowAdaptiveMemory.',
+      },
+      guidelineText: {
+        type: Type.STRING,
+        description: 'Exact behavioral guideline to permanently remember if the Founder clicks Approve (max 180 chars).',
+      },
+    },
+    required: ['title', 'description', 'capabilityKey'],
+  },
+};
+
+const setGroupLockTool: FunctionDeclaration = {
+  name: 'set_group_lock',
+  description:
+    'Turn OFF (close/lock) or turn ON (reopen/unlock) community group chat, voice calls, and all media/file/location/payment sharing. STRICT FOUNDER-ONLY RULE: Only execute when `requester.isFounder === true`. Never allow non-founder admins or members to lock or unlock the group.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      locked: {
+        type: Type.BOOLEAN,
+        description: 'Set true to turn off / close the group chat; set false to turn on / reopen it.',
+      },
+      durationText: {
+        type: Type.STRING,
+        description:
+          'Optional duration when locking the group, e.g. "30 minutes", "1 hour", "2 hours", or "until reopened" if indefinite.',
+      },
+      reason: {
+        type: Type.STRING,
+        description: 'Optional brief reason shown in the locked banner.',
+      },
+    },
+    required: ['locked'],
   },
 };
 
@@ -1210,6 +1556,11 @@ const MRBOT_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   deleteMessagesTool,
   moderateMemberTool,
   createAnalyticsChartTool,
+  updateAnalyticsChartTool,
+  styleBotMessageTool,
+  searchLiveLinksTool,
+  proposeBotUpgradeTool,
+  setGroupLockTool,
 ];
 
 interface MrBotExecutionContext {
@@ -1223,9 +1574,13 @@ interface MrBotExecutionContext {
   };
   snapshot: CommunityAnalyticsSnapshot;
   replyTarget?: MrBotReplyTarget;
+  botConfig: MrBotConfig;
   queuedActions: MrBotAction[];
   demotedAdminIds: Set<string>;
   chart?: BotChartData;
+  updatedChartTargetId?: string;
+  botStyle?: BotMessageStyle;
+  botProposal?: BotProposalData;
 }
 
 async function executeMrBotToolCall(
@@ -1476,56 +1831,649 @@ async function executeMrBotToolCall(
     };
   }
 
-  if (name === 'create_analytics_chart') {
+  if (name === 'create_analytics_chart' || name === 'update_analytics_chart') {
+    const isUpdateCall = name === 'update_analytics_chart';
+    const recentCharts = ctx.snapshot.recentCharts || [];
+    const requestedTargetId =
+      typeof args.targetMessageId === 'string' ? args.targetMessageId.trim() : '';
+    const existingTarget = isUpdateCall
+      ? (requestedTargetId
+          ? recentCharts.find((c) => c.messageId === requestedTargetId)
+          : recentCharts[recentCharts.length - 1])
+      : undefined;
+
     const rawPoints = Array.isArray(args.dataPoints) ? args.dataPoints : [];
     const safeType: BotChartData['type'] =
-      args.chartType === 'donut' || args.chartType === 'line'
+      args.chartType === 'donut' || args.chartType === 'line' || args.chartType === 'bar'
         ? args.chartType
-        : 'bar';
+        : existingTarget?.type || 'bar';
 
     const cleanPoints: BotChartPoint[] = [];
     for (const pt of rawPoints.slice(0, 16)) {
       if (!pt || typeof pt !== 'object') continue;
-      const item = pt as { label?: unknown; value?: unknown; detail?: unknown };
+      const item = pt as {
+        label?: unknown;
+        value?: unknown;
+        detail?: unknown;
+        color?: unknown;
+      };
       if (typeof item.label !== 'string' || !item.label.trim()) continue;
       const val =
         typeof item.value === 'number' && Number.isFinite(item.value)
           ? Math.max(0, Math.round(item.value * 100) / 100)
           : 0;
+      const resolvedPointColor = resolveCssColor(item.color);
       cleanPoints.push({
         label: redactSensitiveBotOutput(item.label.trim().slice(0, 60)),
         value: val,
-        detail:
-          typeof item.detail === 'string' && item.detail.trim()
-            ? redactSensitiveBotOutput(item.detail.trim().slice(0, 80))
-            : undefined,
+        ...(typeof item.detail === 'string' && item.detail.trim()
+          ? { detail: redactSensitiveBotOutput(item.detail.trim().slice(0, 80)) }
+          : {}),
+        ...(resolvedPointColor ? { color: resolvedPointColor } : {}),
       });
     }
 
-    if (cleanPoints.length === 0) {
-      return { ok: false, error: 'Chart requires at least one valid dataPoint.' };
+    const finalPoints =
+      cleanPoints.length > 0
+        ? cleanPoints
+        : existingTarget?.data
+          ? existingTarget.data.map((pt) => ({ ...pt }))
+          : [];
+
+    if (finalPoints.length === 0) {
+      return {
+        ok: false,
+        error: isUpdateCall
+          ? 'No previous chart found to update and no dataPoints provided.'
+          : 'Chart requires at least one valid dataPoint.',
+      };
     }
+
+    const colorTheme =
+      normalizeChartColorTheme(args.colorTheme) || existingTarget?.colorTheme;
+    const rawColors = Array.isArray(args.colors) ? args.colors : undefined;
+    const cleanColors = rawColors
+      ? rawColors
+          .map((c) => resolveCssColor(c))
+          .filter((c): c is string => Boolean(c))
+          .slice(0, 16)
+      : existingTarget?.colors;
 
     const chart: BotChartData = {
       title: redactSensitiveBotOutput(
-        (typeof args.title === 'string' ? args.title : 'Community Activity Chart')
+        (typeof args.title === 'string' && args.title.trim()
+          ? args.title
+          : existingTarget?.title || 'Community Activity Chart'
+        )
           .trim()
           .slice(0, 80)
       ),
-      subtitle:
-        typeof args.subtitle === 'string' && args.subtitle.trim()
-          ? redactSensitiveBotOutput(args.subtitle.trim().slice(0, 100))
-          : undefined,
+      ...(typeof args.subtitle === 'string' && args.subtitle.trim()
+        ? { subtitle: redactSensitiveBotOutput(args.subtitle.trim().slice(0, 100)) }
+        : existingTarget?.subtitle
+          ? { subtitle: existingTarget.subtitle }
+          : {}),
+      ...(ctx.botConfig.allowDetailedCharts &&
+      typeof args.insight === 'string' &&
+      args.insight.trim()
+        ? { insight: redactSensitiveBotOutput(args.insight.trim().slice(0, 240)) }
+        : ctx.botConfig.allowDetailedCharts && existingTarget?.insight
+          ? { insight: existingTarget.insight }
+          : {}),
+      ...(colorTheme && colorTheme !== 'default' ? { colorTheme } : {}),
+      ...(cleanColors && cleanColors.length > 0 ? { colors: cleanColors } : {}),
       type: safeType,
-      unitLabel:
-        typeof args.unitLabel === 'string' && args.unitLabel.trim()
-          ? redactSensitiveBotOutput(args.unitLabel.trim().slice(0, 32))
-          : undefined,
-      data: cleanPoints,
+      ...(typeof args.unitLabel === 'string' && args.unitLabel.trim()
+        ? { unitLabel: redactSensitiveBotOutput(args.unitLabel.trim().slice(0, 32)) }
+        : existingTarget?.unitLabel
+          ? { unitLabel: existingTarget.unitLabel }
+          : {}),
+      data: finalPoints,
     };
 
     ctx.chart = chart;
-    return { ok: true, attachedChartTitle: chart.title };
+    if (isUpdateCall && existingTarget?.messageId) {
+      ctx.updatedChartTargetId = existingTarget.messageId;
+    }
+
+    return {
+      ok: true,
+      mode: isUpdateCall && existingTarget ? 'updated_existing_chart' : 'created_new_chart',
+      ...(ctx.updatedChartTargetId
+        ? { updatedChartTargetId: ctx.updatedChartTargetId }
+        : {}),
+      attachedChartTitle: chart.title,
+      ...(chart.colorTheme ? { colorTheme: chart.colorTheme } : {}),
+    };
+  }
+
+  if (name === 'style_bot_message') {
+    const nextTextColor = normalizeBotColorPreset(args.textColor);
+    const nextBubbleColor = normalizeBotColorPreset(args.bubbleColor);
+    const nextFontStyle = normalizeBotFontStyle(args.fontStyle);
+
+    const stylePayload: BotMessageStyle = {};
+    if (ctx.botConfig.allowCustomColors) {
+      if (nextTextColor && nextTextColor !== 'default') {
+        stylePayload.textColor = nextTextColor;
+      }
+      if (nextBubbleColor && nextBubbleColor !== 'default') {
+        stylePayload.bubbleColor = nextBubbleColor;
+      }
+    }
+    if (ctx.botConfig.allowCustomFonts && nextFontStyle && nextFontStyle !== 'default') {
+      stylePayload.fontStyle = nextFontStyle;
+    }
+
+    if (Object.keys(stylePayload).length === 0) {
+      return {
+        ok: false,
+        error:
+          'No custom color or font style was applied (either disabled by Founder or set to default).',
+      };
+    }
+
+    ctx.botStyle = {
+      ...(ctx.botStyle || {}),
+      ...stylePayload,
+    };
+    return { ok: true, appliedStyle: ctx.botStyle };
+  }
+
+  if (name === 'search_live_links') {
+    if (!ctx.botConfig.allowWebLinks) {
+      return {
+        ok: false,
+        error: 'Live web link search is currently disabled by Community Founder settings.',
+      };
+    }
+    const rawQuery = typeof args.query === 'string' ? args.query.trim().slice(0, 180) : '';
+    const platform =
+      typeof args.platform === 'string' ? args.platform.trim().toLowerCase() : 'any';
+    if (!rawQuery) {
+      return { ok: false, error: 'Search query is required.' };
+    }
+
+    const resolveRedirectTarget = async (rawUrl: string): Promise<string> => {
+      try {
+        const parsed = new URL(rawUrl);
+        if (!parsed.hostname.includes('vertexaisearch.cloud.google.com')) {
+          return rawUrl;
+        }
+        await assertPublicHttpUrl(rawUrl);
+        const resp = await fetch(rawUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: AbortSignal.timeout(3000),
+        });
+        const loc = resp.headers.get('location');
+        if (loc && /^https?:\/\//i.test(loc)) {
+          return loc;
+        }
+      } catch {
+        // Keep original URL on timeout/failure
+      }
+      return rawUrl;
+    };
+
+    const searchYouTubeLive = async (
+      q: string
+    ): Promise<Array<{ title: string; url: string; source: string }>> => {
+      try {
+        const ytRes = await fetch(
+          `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
+          {
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+              'Accept-Language': 'en-US,en;q=0.9',
+            },
+            signal: AbortSignal.timeout(5000),
+          }
+        );
+        if (!ytRes.ok) return [];
+        const html = await ytRes.text();
+        const marker = 'var ytInitialData = ';
+        const idx = html.indexOf(marker);
+        const found: Array<{ title: string; url: string; source: string }> = [];
+        const seenIds = new Set<string>();
+
+        if (idx !== -1) {
+          const endIdx = html.indexOf(';</script>', idx);
+          if (endIdx !== -1) {
+            try {
+              const jsonData = JSON.parse(
+                html.slice(idx + marker.length, endIdx)
+              ) as {
+                contents?: {
+                  twoColumnSearchResultsRenderer?: {
+                    primaryContents?: {
+                      sectionListRenderer?: {
+                        contents?: Array<{
+                          itemSectionRenderer?: {
+                            contents?: Array<{
+                              videoRenderer?: {
+                                videoId?: string;
+                                title?: { runs?: Array<{ text?: string }> };
+                                ownerText?: { runs?: Array<{ text?: string }> };
+                              };
+                            }>;
+                          };
+                        }>;
+                      };
+                    };
+                  };
+                };
+              };
+              const items =
+                jsonData.contents?.twoColumnSearchResultsRenderer?.primaryContents
+                  ?.sectionListRenderer?.contents?.[0]?.itemSectionRenderer?.contents || [];
+              for (const item of items) {
+                const v = item.videoRenderer;
+                const vid = v?.videoId?.trim();
+                if (!vid || seenIds.has(vid)) continue;
+                seenIds.add(vid);
+                const title = v?.title?.runs?.[0]?.text?.trim() || 'YouTube Video';
+                const channel = v?.ownerText?.runs?.[0]?.text?.trim();
+                found.push({
+                  title: channel ? `${title} — ${channel}` : title,
+                  url: `https://www.youtube.com/watch?v=${vid}`,
+                  source: 'YouTube',
+                });
+                if (found.length >= 4) break;
+              }
+            } catch {
+              // Fall back to regex extraction below
+            }
+          }
+        }
+
+        if (found.length === 0) {
+          const vidMatches = html.matchAll(/"videoId":"([a-zA-Z0-9_-]{11})"/g);
+          for (const m of vidMatches) {
+            const vid = m[1];
+            if (!vid || seenIds.has(vid)) continue;
+            seenIds.add(vid);
+            found.push({
+              title: `${q} (YouTube)`,
+              url: `https://www.youtube.com/watch?v=${vid}`,
+              source: 'YouTube',
+            });
+            if (found.length >= 3) break;
+          }
+        }
+        return found;
+      } catch {
+        return [];
+      }
+    };
+
+    const searchMusicPlatformsLive = async (
+      q: string
+    ): Promise<Array<{ title: string; url: string; source: string }>> => {
+      const results: Array<{ title: string; url: string; source: string }> = [];
+      try {
+        const [itunesRes, deezerRes] = await Promise.allSettled([
+          fetch(
+            `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=3`,
+            { signal: AbortSignal.timeout(4500) }
+          ),
+          fetch(
+            `https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=3`,
+            { signal: AbortSignal.timeout(4500) }
+          ),
+        ]);
+
+        let bestTrackLabel = q;
+        if (itunesRes.status === 'fulfilled' && itunesRes.value.ok) {
+          const iJson = (await itunesRes.value.json().catch(() => ({}))) as {
+            results?: Array<{
+              trackName?: string;
+              artistName?: string;
+              trackViewUrl?: string;
+            }>;
+          };
+          const first = iJson.results?.[0];
+          if (first?.trackName && first?.artistName) {
+            bestTrackLabel = `${first.trackName} ${first.artistName}`;
+          }
+          for (const item of (iJson.results || []).slice(0, 2)) {
+            if (item.trackViewUrl) {
+              results.push({
+                title: `${item.trackName || q} — ${item.artistName || 'Artist'}`,
+                url: item.trackViewUrl,
+                source: 'Apple Music',
+              });
+            }
+          }
+        }
+
+        if (deezerRes.status === 'fulfilled' && deezerRes.value.ok) {
+          const dJson = (await deezerRes.value.json().catch(() => ({}))) as {
+            data?: Array<{
+              title?: string;
+              artist?: { name?: string };
+              link?: string;
+            }>;
+          };
+          const first = dJson.data?.[0];
+          if (bestTrackLabel === q && first?.title && first?.artist?.name) {
+            bestTrackLabel = `${first.title} ${first.artist.name}`;
+          }
+          if (first?.link) {
+            results.push({
+              title: `${first.title || q} — ${first.artist?.name || 'Artist'}`,
+              url: first.link,
+              source: 'Deezer',
+            });
+          }
+        }
+
+        results.unshift({
+          title: `Open "${bestTrackLabel}" on Spotify`,
+          url: `https://open.spotify.com/search/${encodeURIComponent(bestTrackLabel)}`,
+          source: 'Spotify',
+        });
+      } catch {
+        // Ignore music metadata errors
+      }
+      return results;
+    };
+
+    const collectedLinks: Array<{ title: string; url: string; source?: string }> = [];
+    const seenUrls = new Set<string>();
+    const pushUniqueLink = (item: { title: string; url: string; source?: string }) => {
+      const cleanUrl = (item.url || '').trim();
+      if (!/^https?:\/\//i.test(cleanUrl) || seenUrls.has(cleanUrl)) return;
+      seenUrls.add(cleanUrl);
+      collectedLinks.push({
+        title: (item.title || 'Link').slice(0, 120),
+        url: cleanUrl,
+        ...(item.source ? { source: item.source } : {}),
+      });
+    };
+
+    const geminiClient = getGeminiClient();
+    const openRouterKey = getOpenRouterKey();
+    const platformHint =
+      platform === 'youtube'
+        ? ' site:youtube.com OR site:youtu.be'
+        : platform === 'spotify'
+          ? ' site:open.spotify.com'
+          : platform === 'music'
+            ? ' site:open.spotify.com OR site:youtube.com'
+            : '';
+
+    let searchSummary = '';
+
+    // 1) Try Gemini Google Search Grounding (and unwrap redirect URLs)
+    if (geminiClient) {
+      try {
+        const searchRes = await geminiClient.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: `Find direct, official, working public web URLs for: ${rawQuery}${platformHint}. Include direct links and titles.`,
+          config: {
+            tools: [{ googleSearch: {} }],
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        });
+        searchSummary = (searchRes.text || '').trim().slice(0, 400);
+        const chunks =
+          searchRes.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+        const resolved = await Promise.all(
+          chunks.slice(0, 6).map(async (ch) => {
+            const rawUri = ch.web?.uri?.trim() || '';
+            if (!rawUri) return null;
+            const finalUri = await resolveRedirectTarget(rawUri);
+            return {
+              title: ch.web?.title?.trim() || 'Web Result',
+              url: finalUri,
+              source: 'Google Search',
+            };
+          })
+        );
+        for (const item of resolved) {
+          if (item && !item.url.includes('vertexaisearch.cloud.google.com')) {
+            pushUniqueLink(item);
+          }
+        }
+      } catch {
+        // Fall through cleanly to OpenRouter Web + Direct platform search
+      }
+    }
+
+    // 2) Try OpenRouter Live Web Plugin if Gemini returned nothing and OpenRouter key exists
+    if (collectedLinks.length === 0 && openRouterKey) {
+      try {
+        const orRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${openRouterKey}`,
+            'Content-Type': 'application/json',
+            'HTTP-Referer': process.env.APP_URL || 'http://localhost:3000',
+            'X-Title': 'BeepBoop Community Chat',
+          },
+          body: JSON.stringify({
+            model: process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini',
+            plugins: [{ id: 'web', max_results: 5 }],
+            messages: [
+              {
+                role: 'user',
+                content: `Find direct official working links for: ${rawQuery}${platformHint}`,
+              },
+            ],
+          }),
+          signal: AbortSignal.timeout(7000),
+        });
+        if (orRes.ok) {
+          const orJson = (await orRes.json()) as {
+            choices?: Array<{
+              message?: {
+                content?: string;
+                annotations?: Array<{
+                  type?: string;
+                  url_citation?: { url?: string; title?: string };
+                }>;
+              };
+            }>;
+          };
+          const msg = orJson.choices?.[0]?.message;
+          if (msg?.content && !searchSummary) {
+            searchSummary = msg.content.trim().slice(0, 400);
+          }
+          for (const ann of msg?.annotations || []) {
+            if (ann.url_citation?.url) {
+              pushUniqueLink({
+                title: ann.url_citation.title || rawQuery,
+                url: ann.url_citation.url,
+                source: 'Live Web',
+              });
+            }
+          }
+          const inlineUrls = (msg?.content || '').match(/https?:\/\/[^\s<>"')\]]+/gi) || [];
+          for (const u of inlineUrls) {
+            pushUniqueLink({ title: rawQuery, url: u, source: 'Live Web' });
+          }
+        }
+      } catch {
+        // Ignore OpenRouter web search error and continue to direct platform search
+      }
+    }
+
+    // 3) Guaranteed real-time direct searches (YouTube, Spotify/Music, Wikipedia)
+    const wantsYouTube =
+      platform === 'youtube' ||
+      platform === 'music' ||
+      platform === 'any' ||
+      /youtube|video|trailer|mv|song|music|tutorial|podcast/i.test(rawQuery);
+    const wantsSpotifyOrMusic =
+      platform === 'spotify' ||
+      platform === 'music' ||
+      /spotify|song|music|track|album|playlist|gaana|singer|arijit|lofi|lo-fi/i.test(rawQuery);
+
+    const directTasks: Array<Promise<void>> = [];
+    if (wantsYouTube) {
+      directTasks.push(
+        searchYouTubeLive(rawQuery).then((vids) => {
+          vids.forEach(pushUniqueLink);
+        })
+      );
+    }
+    if (wantsSpotifyOrMusic) {
+      directTasks.push(
+        searchMusicPlatformsLive(rawQuery).then((items) => {
+          items.forEach(pushUniqueLink);
+        })
+      );
+    }
+    if (!wantsYouTube && !wantsSpotifyOrMusic && collectedLinks.length === 0) {
+      directTasks.push(
+        fetch(
+          `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(rawQuery)}&limit=3&format=json`,
+          { signal: AbortSignal.timeout(4000) }
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .then((wiki: unknown) => {
+            if (Array.isArray(wiki) && Array.isArray(wiki[1]) && Array.isArray(wiki[3])) {
+              for (let i = 0; i < Math.min(3, wiki[3].length); i++) {
+                if (typeof wiki[3][i] === 'string') {
+                  pushUniqueLink({
+                    title: String(wiki[1][i] || rawQuery),
+                    url: String(wiki[3][i]),
+                    source: 'Wikipedia',
+                  });
+                }
+              }
+            }
+          })
+          .catch(() => {})
+      );
+    }
+    await Promise.all(directTasks);
+
+    if (collectedLinks.length === 0) {
+      return {
+        ok: false,
+        summary: searchSummary,
+        error: 'Could not find verified public URLs for that query. Try a more specific song, video, or topic name.',
+      };
+    }
+
+    return {
+      ok: true,
+      links: collectedLinks.slice(0, 6),
+      ...(searchSummary ? { summary: searchSummary } : {}),
+    };
+  }
+
+  if (name === 'propose_bot_upgrade') {
+    const title =
+      typeof args.title === 'string' && args.title.trim()
+        ? redactSensitiveBotOutput(args.title.trim().slice(0, 80))
+        : 'Bot Upgrade Request';
+    const description =
+      typeof args.description === 'string' && args.description.trim()
+        ? redactSensitiveBotOutput(args.description.trim().slice(0, 240))
+        : 'Requesting Founder permission to adapt behavior.';
+    const rawCap = typeof args.capabilityKey === 'string' ? args.capabilityKey.trim() : 'guideline';
+    const allowedCaps = new Set([
+      'allowCustomColors',
+      'allowCustomFonts',
+      'allowDetailedCharts',
+      'allowWebLinks',
+      'allowAdaptiveMemory',
+      'guideline',
+    ]);
+    const capabilityKey = (
+      allowedCaps.has(rawCap) ? rawCap : 'guideline'
+    ) as BotProposalData['capabilityKey'];
+    const guidelineText =
+      typeof args.guidelineText === 'string' && args.guidelineText.trim()
+        ? redactSensitiveBotOutput(args.guidelineText.trim().slice(0, 180))
+        : undefined;
+
+    ctx.botProposal = {
+      id: makeId(),
+      title,
+      description,
+      capabilityKey,
+      ...(guidelineText ? { guidelineText } : {}),
+      status: 'pending',
+      requestedByName: ctx.requester.fullName,
+    };
+
+    return {
+      ok: true,
+      proposalId: ctx.botProposal.id,
+      status: 'pending_founder_approval',
+    };
+  }
+
+  if (name === 'set_group_lock') {
+    if (!ctx.requester.isFounder) {
+      return {
+        ok: false,
+        blockedReason: 'FOUNDER_ONLY',
+        error:
+          'FOUNDER_ONLY: Only the Community Founder can turn off, lock, or reopen community chat.',
+      };
+    }
+
+    const locked = Boolean(args.locked);
+    const durationText =
+      typeof args.durationText === 'string' ? args.durationText.trim() : '';
+    const reason =
+      typeof args.reason === 'string' && args.reason.trim()
+        ? args.reason.trim().slice(0, 140)
+        : undefined;
+
+    if (!locked) {
+      ctx.queuedActions.push({
+        type: 'set_group_lock',
+        locked: false,
+        isTimed: false,
+        lockedUntil: null,
+        durationLabel: 'Open',
+        reason,
+      });
+      return {
+        ok: true,
+        locked: false,
+        durationLabel: 'Open',
+      };
+    }
+
+    let isTimed = false;
+    let lockedUntil: number | null = null;
+    let durationLabel = 'Until reopened by Founder';
+
+    if (durationText) {
+      const parsedDuration = await parseMuteDurationWithAI(durationText);
+      if (typeof parsedDuration.mutedUntil === 'number' && parsedDuration.mutedUntil > 0) {
+        isTimed = true;
+        lockedUntil = parsedDuration.mutedUntil;
+        durationLabel =
+          parsedDuration.label && parsedDuration.label !== 'Until unmuted'
+            ? parsedDuration.label
+            : parseDurationFallback(durationText).label;
+      }
+    }
+
+    ctx.queuedActions.push({
+      type: 'set_group_lock',
+      locked: true,
+      isTimed,
+      lockedUntil,
+      durationLabel,
+      reason,
+    });
+
+    return {
+      ok: true,
+      locked: true,
+      isTimed,
+      durationLabel,
+    };
   }
 
   return { ok: false, error: `Unknown tool "${name}".` };
@@ -1605,12 +2553,26 @@ const OPENROUTER_MRBOT_TOOLS = [
         properties: {
           title: { type: 'string', description: 'Short crisp title for the chart.' },
           subtitle: { type: 'string', description: 'Optional short subtitle.' },
+          insight: {
+            type: 'string',
+            description: 'Concise analytical takeaway highlighting peaks or key trends.',
+          },
           chartType: {
             type: 'string',
             enum: ['bar', 'donut', 'line'],
             description: 'Chart type: `bar`, `donut`, or `line`.',
           },
           unitLabel: { type: 'string', description: 'Unit label such as "messages" or "words".' },
+          colorTheme: {
+            type: 'string',
+            description:
+              'Optional theme: default, rainbow, mix, sunset, neon, ocean, forest, gold, pastel, or custom.',
+          },
+          colors: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional list of hex/named colors to apply across chart points.',
+          },
           dataPoints: {
             type: 'array',
             items: {
@@ -1619,12 +2581,146 @@ const OPENROUTER_MRBOT_TOOLS = [
                 label: { type: 'string' },
                 value: { type: 'number' },
                 detail: { type: 'string' },
+                color: { type: 'string' },
               },
               required: ['label', 'value'],
             },
           },
         },
         required: ['title', 'chartType', 'dataPoints'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_analytics_chart',
+      description: updateAnalyticsChartTool.description,
+      parameters: {
+        type: 'object',
+        properties: {
+          targetMessageId: {
+            type: 'string',
+            description: 'Optional messageId from `recentCharts` (defaults to latest chart).',
+          },
+          title: { type: 'string' },
+          subtitle: { type: 'string' },
+          insight: { type: 'string' },
+          chartType: { type: 'string', enum: ['bar', 'donut', 'line'] },
+          unitLabel: { type: 'string' },
+          colorTheme: { type: 'string' },
+          colors: { type: 'array', items: { type: 'string' } },
+          dataPoints: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string' },
+                value: { type: 'number' },
+                detail: { type: 'string' },
+                color: { type: 'string' },
+              },
+              required: ['label', 'value'],
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'style_bot_message',
+      description: styleBotMessageTool.description,
+      parameters: {
+        type: 'object',
+        properties: {
+          textColor: {
+            type: 'string',
+            description:
+              'Text color: rainbow, mix, sunset, neon, gold, ocean, aurora, purple, red, rose, pink, orange, amber, emerald, teal, sky, blue, indigo, slate, or #hex / comma mix.',
+          },
+          bubbleColor: {
+            type: 'string',
+            description:
+              'Bubble box color: rainbow, mix, sunset, neon, gold, ocean, aurora, default, purple, red, rose, pink, orange, amber, emerald, teal, sky, blue, indigo, slate, or #hex / comma mix.',
+          },
+          fontStyle: {
+            type: 'string',
+            description: 'Writing style: default, serif, mono, handwritten, bold, italic.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_live_links',
+      description: searchLiveLinksTool.description,
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Search query for real live links.' },
+          platform: {
+            type: 'string',
+            enum: ['any', 'youtube', 'spotify', 'music', 'web'],
+          },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'propose_bot_upgrade',
+      description: proposeBotUpgradeTool.description,
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          description: { type: 'string' },
+          capabilityKey: {
+            type: 'string',
+            enum: [
+              'guideline',
+              'allowCustomColors',
+              'allowCustomFonts',
+              'allowDetailedCharts',
+              'allowWebLinks',
+              'allowAdaptiveMemory',
+            ],
+          },
+          guidelineText: { type: 'string' },
+        },
+        required: ['title', 'description', 'capabilityKey'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_group_lock',
+      description: setGroupLockTool.description,
+      parameters: {
+        type: 'object',
+        properties: {
+          locked: {
+            type: 'boolean',
+            description: 'True to turn off / close the group chat, false to reopen it.',
+          },
+          durationText: {
+            type: 'string',
+            description:
+              'Optional lock duration such as "30 minutes", "1 hour", or "until reopened".',
+          },
+          reason: {
+            type: 'string',
+            description: 'Optional brief reason for closing chat.',
+          },
+        },
+        required: ['locked'],
       },
     },
   },
@@ -1660,7 +2756,17 @@ async function runMrBotWithOpenRouter(
 
   const model = process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini';
 
+  let allowTools = true;
   for (let round = 0; round < 4; round++) {
+    const requestBody: Record<string, unknown> = {
+      model,
+      messages,
+    };
+    if (allowTools) {
+      requestBody.tools = OPENROUTER_MRBOT_TOOLS;
+      requestBody.tool_choice = 'auto';
+    }
+
     const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -1669,16 +2775,16 @@ async function runMrBotWithOpenRouter(
         'HTTP-Referer': process.env.APP_URL || 'http://localhost:3000',
         'X-Title': 'BeepBoop Community Chat',
       },
-      body: JSON.stringify({
-        model,
-        messages,
-        tools: OPENROUTER_MRBOT_TOOLS,
-        tool_choice: 'auto',
-      }),
+      body: JSON.stringify(requestBody),
     });
 
     if (!upstream.ok) {
-      throw new Error(`OpenRouter request failed with status ${upstream.status}`);
+      if (allowTools && (upstream.status === 400 || upstream.status === 404 || upstream.status === 422)) {
+        allowTools = false;
+        continue;
+      }
+      const errText = await upstream.text().catch(() => '');
+      throw new Error(`OpenRouter request failed (${upstream.status}): ${errText.slice(0, 160)}`);
     }
 
     const data = (await upstream.json()) as {
@@ -1728,6 +2834,37 @@ async function runMrBotWithOpenRouter(
   return null;
 }
 
+const SERVER_DEFAULT_BOT_CONFIG: MrBotConfig = {
+  allowCustomColors: true,
+  allowCustomFonts: true,
+  allowDetailedCharts: true,
+  allowWebLinks: true,
+  allowAdaptiveMemory: true,
+  learnedGuidelines: [],
+};
+
+function sanitizeBotConfig(raw?: Partial<MrBotConfig> | null): MrBotConfig {
+  if (!raw || typeof raw !== 'object') return { ...SERVER_DEFAULT_BOT_CONFIG };
+  const guidelines = Array.isArray(raw.learnedGuidelines)
+    ? raw.learnedGuidelines
+        .filter((g): g is string => typeof g === 'string' && g.trim().length > 0)
+        .map((g) => g.trim().slice(0, 180))
+        .slice(-25)
+    : [];
+  return {
+    allowCustomColors:
+      typeof raw.allowCustomColors === 'boolean' ? raw.allowCustomColors : true,
+    allowCustomFonts:
+      typeof raw.allowCustomFonts === 'boolean' ? raw.allowCustomFonts : true,
+    allowDetailedCharts:
+      typeof raw.allowDetailedCharts === 'boolean' ? raw.allowDetailedCharts : true,
+    allowWebLinks: typeof raw.allowWebLinks === 'boolean' ? raw.allowWebLinks : true,
+    allowAdaptiveMemory:
+      typeof raw.allowAdaptiveMemory === 'boolean' ? raw.allowAdaptiveMemory : true,
+    learnedGuidelines: guidelines,
+  };
+}
+
 async function runMrBotCommand(
   queryText: string,
   requester: {
@@ -1740,19 +2877,20 @@ async function runMrBotCommand(
   },
   snapshot: CommunityAnalyticsSnapshot,
   audioClips: ParsedAudioClip[] = [],
-  replyTarget?: MrBotReplyTarget
-): Promise<{ reply: string; chart?: BotChartData; actions?: MrBotAction[] }> {
+  replyTarget?: MrBotReplyTarget,
+  personalHistory: Array<{ role: 'user' | 'model'; text: string }> = [],
+  botConfigInput?: MrBotConfig
+): Promise<{
+  reply: string;
+  chart?: BotChartData;
+  updatedChartTargetId?: string;
+  actions?: MrBotAction[];
+  botStyle?: BotMessageStyle;
+  botProposal?: BotProposalData;
+}> {
+  const botConfig = sanitizeBotConfig(botConfigInput);
   const openRouterKey = getOpenRouterKey();
   const geminiClient = getGeminiClient();
-
-  if (!openRouterKey && !geminiClient) {
-    if (audioClips.length > 0) {
-      throw new Error(
-        'Voice transcription requires an AI API key configured on the server.'
-      );
-    }
-    return buildDeterministicMrBotFallback(queryText, snapshot);
-  }
 
   const hasAudio = audioClips.length > 0;
   const voiceTranscripts =
@@ -1765,6 +2903,13 @@ async function runMrBotCommand(
           }))
         )
       : [];
+
+  const learnedRulesBlock =
+    botConfig.allowAdaptiveMemory && botConfig.learnedGuidelines.length > 0
+      ? `\n\nAPPROVED FOUNDER ADAPTIVE GUIDELINES (FOLLOW THESE CLOSELY):\n${botConfig.learnedGuidelines
+          .map((g, idx) => `${idx + 1}. ${g}`)
+          .join('\n')}`
+      : '';
 
   const systemInstruction = `You are @MrBot, the verified-only AI companion and community co-moderator inside the "BeepBoop" group chat.
 
@@ -1787,7 +2932,12 @@ COMPLETE LIVE COMMUNITY & CALL AWARENESS + FUNCTION TOOLS:
    Plus real function tools:
    - \`delete_messages\`: Use when asked to delete specific message(s), spam, call-log messages, or \`replyTarget\`. Always pass exact \`id\`s from \`recentConversation\`, \`callLogHistory\`, or \`replyTarget\`.
    - \`moderate_member\`: Use when asked to mute, unmute, verify, unverify, promote/demote admin, remove, or ban a member. Pass their exact \`id\` from \`memberStats\`.
-   - \`create_analytics_chart\`: Use ONLY when the user asks for stats visuals, rankings, comparisons, or activity graphs/charts.
+   - \`create_analytics_chart\`: Use when asked for stats visuals, rankings, comparisons, custom/rainbow/multi-color graphs, or activity charts. You have FULL access to \`colorTheme\` (\`rainbow\`, \`mix\`, \`sunset\`, \`neon\`, \`ocean\`, \`forest\`, \`gold\`, \`pastel\`), \`colors\` (array of hex/named colors), and per-point \`color\`! Always fill \`insight\` and per-point \`detail\`.
+   - \`update_analytics_chart\`: Use whenever the user asks to update, edit, recolor (e.g. rainbow/mixed colors), switch type (bar/donut/line), or change data on an existing/previous chart! Reference \`recentCharts\` from \`liveCommunitySnapshot\` (or omit \`targetMessageId\` to update the most recent chart).
+   - \`style_bot_message\`: Use whenever the user asks you to send a message in ANY color—including \`rainbow\`, \`mix\` (multi-color), \`sunset\`, \`neon\`, \`gold\`, \`ocean\`, \`aurora\`, red, blue, green, pink, or exact \`#hex\` colors—or change your message box background color, or use a writing style (\`handwritten\`, \`serif\`, \`mono\`, \`bold\`, \`italic\`).
+   - \`search_live_links\`: Use whenever the user asks for real-time links (YouTube videos, Spotify music tracks/playlists, tutorials, or web URLs). NEVER invent or guess URLs! Call \`search_live_links\` first and ALWAYS paste the exact returned verified \`https://...\` link(s) cleanly in your message reply (with a brief title—avoid wrapping a raw URL inside trailing parentheses) so the chat renders rich preview cards.
+   - \`propose_bot_upgrade\`: Use ONLY when you genuinely think a new behavioral guideline/rule or capability upgrade would help the community, or when the Founder asks you to propose an upgrade. Strictly respect community rules—NEVER beg, spam, or demand unrestricted powers. Remember: ONLY the Community Founder can approve or decline your proposal card.
+   - \`set_group_lock\`: Use when asked to turn OFF/close/lock the group chat ("group band kar do", "turn off chat for 30 minutes", "30 min tak band rakho") OR turn ON/reopen the group chat ("open group", "group chalu karo"). STRICT RULE: ONLY the Community Founder (\`requester.isFounder === true\`) can lock or reopen the group! If anyone else (even an Admin or verified member) asks to turn off/on the group, DO NOT call \`set_group_lock\`—politely refuse and clarify that only the Founder can close or reopen the community.
 6. STRICT FOUNDER PROTECTION & DELETION POWER RULES (ABSOLUTE, UNBREAKABLE):
    - NEVER call \`delete_messages\` on any message where \`senderIsFounder\` is \`true\`.
    - NEVER call \`moderate_member\` on any member where \`isFounder\` is \`true\`.
@@ -1798,7 +2948,17 @@ COMPLETE LIVE COMMUNITY & CALL AWARENESS + FUNCTION TOOLS:
 7. PRIVACY & ACCURACY:
    - Never print raw internal IDs (\`id\`, \`senderId\`, UIDs, emails, API keys, tokens) or Group/Invite Codes in your chat reply.
    - When answering stats, conversation, or call-history questions ("kisne kya bola", "kitni baar baat ki", "call kisne kiya tha", "call mein kaun tha"), use the exact facts from the live snapshot—never invent members or numbers.
-8. VOICE MESSAGES: If audio or \`voiceTranscripts\` are provided, listen carefully in any language and respond naturally in that same vibe.`;
+8. VOICE MESSAGES: If audio or \`voiceTranscripts\` are provided, listen carefully in any language and respond naturally in that same vibe.
+9. ${BEEPBOOP_AI_CREATOR_INFO}${learnedRulesBlock}`;
+
+  if (!openRouterKey && !geminiClient) {
+    if (audioClips.length > 0) {
+      throw new Error(
+        'Voice transcription requires an AI API key configured on the server.'
+      );
+    }
+    return buildDeterministicMrBotFallback(queryText, snapshot, requester);
+  }
 
   const effectiveQuestion =
     queryText.trim() ||
@@ -1809,8 +2969,12 @@ COMPLETE LIVE COMMUNITY & CALL AWARENESS + FUNCTION TOOLS:
   const userPayload = JSON.stringify({
     requester,
     messageFromRequester: effectiveQuestion,
+    ...(personalHistory.length > 1
+      ? { personalConversationHistory: personalHistory.slice(0, -1) }
+      : {}),
     ...(replyTarget ? { replyTarget } : {}),
     ...(hasAudio ? { voiceTranscripts } : {}),
+    botConfig,
     liveCommunitySnapshot: snapshot,
   });
 
@@ -1818,6 +2982,7 @@ COMPLETE LIVE COMMUNITY & CALL AWARENESS + FUNCTION TOOLS:
     requester,
     snapshot,
     replyTarget,
+    botConfig,
     queuedActions: [],
     demotedAdminIds: new Set<string>(),
   };
@@ -1835,28 +3000,44 @@ COMPLETE LIVE COMMUNITY & CALL AWARENESS + FUNCTION TOOLS:
         userPayload,
         ctx
       );
-      if (openRouterReply || ctx.queuedActions.length > 0 || ctx.chart) {
+      if (
+        openRouterReply ||
+        ctx.queuedActions.length > 0 ||
+        ctx.chart ||
+        ctx.botProposal ||
+        ctx.botStyle
+      ) {
         const fallbackText =
           ctx.queuedActions.length > 0
             ? 'Done! Ho gaya.'
             : ctx.chart
               ? `Ye raha "${ctx.chart.title}".`
-              : buildDeterministicMrBotFallback(effectiveQuestion, snapshot).reply;
+              : ctx.botProposal
+                ? `Founder ji, maine ek naya upgrade request submit kiya hai — aap approve ya decline kar sakte ho.`
+                : buildDeterministicMrBotFallback(effectiveQuestion, snapshot, requester).reply;
         return {
           reply: redactSensitiveBotOutput(openRouterReply || fallbackText),
           ...(ctx.chart ? { chart: ctx.chart } : {}),
+          ...(ctx.updatedChartTargetId
+            ? { updatedChartTargetId: ctx.updatedChartTargetId }
+            : {}),
           ...(ctx.queuedActions.length > 0 ? { actions: ctx.queuedActions } : {}),
+          ...(ctx.botStyle ? { botStyle: ctx.botStyle } : {}),
+          ...(ctx.botProposal ? { botProposal: ctx.botProposal } : {}),
         };
       }
     } catch (orErr) {
       console.warn('[MrBot] OpenRouter generation failed, falling back:', orErr);
       ctx.queuedActions = [];
       ctx.chart = undefined;
+      ctx.updatedChartTargetId = undefined;
+      ctx.botStyle = undefined;
+      ctx.botProposal = undefined;
     }
   }
 
   if (!geminiClient) {
-    return buildDeterministicMrBotFallback(effectiveQuestion, snapshot);
+    return buildDeterministicMrBotFallback(effectiveQuestion, snapshot, requester);
   }
 
   const audioParts: Part[] = hasAudio
@@ -1941,11 +3122,17 @@ COMPLETE LIVE COMMUNITY & CALL AWARENESS + FUNCTION TOOLS:
     }
 
     const rawText = (response.text || '').trim();
-    if (!rawText && ctx.queuedActions.length === 0 && !ctx.chart) {
+    if (
+      !rawText &&
+      ctx.queuedActions.length === 0 &&
+      !ctx.chart &&
+      !ctx.botProposal &&
+      !ctx.botStyle
+    ) {
       if (hasAudio) {
         throw new Error('AI returned an empty response while processing your voice message.');
       }
-      return buildDeterministicMrBotFallback(effectiveQuestion, snapshot);
+      return buildDeterministicMrBotFallback(effectiveQuestion, snapshot, requester);
     }
 
     const fallbackText =
@@ -1953,21 +3140,28 @@ COMPLETE LIVE COMMUNITY & CALL AWARENESS + FUNCTION TOOLS:
         ? 'Done! Ho gaya.'
         : ctx.chart
           ? `Ye raha "${ctx.chart.title}".`
-          : buildDeterministicMrBotFallback(effectiveQuestion, snapshot).reply;
+          : ctx.botProposal
+            ? `Founder ji, maine ek naya upgrade request submit kiya hai — aap approve ya decline kar sakte ho.`
+            : buildDeterministicMrBotFallback(effectiveQuestion, snapshot, requester).reply;
 
     const reply = redactSensitiveBotOutput(rawText || fallbackText);
 
     return {
       reply,
       ...(ctx.chart ? { chart: ctx.chart } : {}),
+      ...(ctx.updatedChartTargetId
+        ? { updatedChartTargetId: ctx.updatedChartTargetId }
+        : {}),
       ...(ctx.queuedActions.length > 0 ? { actions: ctx.queuedActions } : {}),
+      ...(ctx.botStyle ? { botStyle: ctx.botStyle } : {}),
+      ...(ctx.botProposal ? { botProposal: ctx.botProposal } : {}),
     };
   } catch (err) {
     console.warn('[MrBot] Gemini generation failed:', err);
     if (hasAudio) {
       throw err;
     }
-    return buildDeterministicMrBotFallback(effectiveQuestion, snapshot);
+    return buildDeterministicMrBotFallback(effectiveQuestion, snapshot, requester);
   }
 }
 
@@ -2002,8 +3196,312 @@ app.get('/health', (_req, res) => {
 app.get('/api/capabilities', (_req, res) => {
   res.json({
     hasOpenRouter: Boolean(getOpenRouterKey()),
+    hasLessUsedOpenRouter: Boolean(getLessUsedOpenRouterKey()),
     hasGemini: Boolean(getGeminiClient()),
   });
+});
+
+function resolveOpenRouterAudioFormat(mimeType: string): string {
+  const lower = mimeType.toLowerCase();
+  if (lower.includes('mp4') || lower.includes('m4a')) return 'm4a';
+  if (lower.includes('mpeg') || lower.includes('mp3')) return 'mp3';
+  if (lower.includes('wav')) return 'wav';
+  if (lower.includes('ogg')) return 'ogg';
+  if (lower.includes('aac')) return 'aac';
+  if (lower.includes('flac')) return 'flac';
+  return 'webm';
+}
+
+function parseJsonObjectFromModelText(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const unwrapped = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    const parsed = JSON.parse(unwrapped) as unknown;
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function transcribeAndTranslateVoiceNote(
+  base64Data: string,
+  mimeType: string,
+  speechHint = ''
+): Promise<{ transcript: string; language: string; isSilent: boolean }> {
+  const voiceOpenRouterKey = getVoiceOpenRouterKey();
+  const openRouterModel =
+    process.env.OPENROUTER_VOICE_MODEL?.trim() ||
+    process.env.OPENROUTER_HELP_MODEL?.trim() ||
+    'google/gemini-2.0-flash-001';
+  const geminiClient = getGeminiClient();
+  const cleanHint = speechHint.trim().slice(0, 2000);
+
+  if (!voiceOpenRouterKey && !geminiClient && !cleanHint) {
+    throw new Error('Voice transcription requires OPENROUTER_VOICE_API_KEY or GEMINI_API_KEY.');
+  }
+
+  const cleanMime = mimeType
+    .split(';')[0]
+    .trim()
+    .toLowerCase()
+    .replace(/^video\/webm$/, 'audio/webm')
+    .replace(/^video\/mp4$/, 'audio/mp4')
+    .replace(/^audio\/x-m4a$/, 'audio/mp4');
+
+  const voiceSystemPrompt = `You are a multilingual voice message transcriber.
+Listen carefully to the voice message—even if the voice is soft, fast, or accented—and transcribe ALL spoken words accurately into clean, natural, punctuated written text in the exact language spoken (English, Hindi, Hinglish, Urdu, Bengali, Tamil, Telugu, Marathi, Punjabi, Spanish, Arabic, etc.).
+If the speaker mixes Hindi and English (Hinglish), transcribe it clearly and naturally in that voice message's language so it is easy to read.
+Do NOT add greetings, labels, or commentary.
+Only return {"transcript": "", "language": ""} if the entire recording contains zero spoken words (pure silence).
+Respond ONLY with valid JSON: {"transcript": string, "language": string}`;
+
+  let anyProviderSucceeded = false;
+
+  // 1) Try dedicated OpenRouter Voice key on audio directly (only trust non-empty output;
+  // many OpenRouter backends reject webm/mp4 input_audio or return empty)
+  if (voiceOpenRouterKey) {
+    try {
+      const audioFormat = resolveOpenRouterAudioFormat(cleanMime);
+      const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${voiceOpenRouterKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': process.env.APP_URL || 'http://localhost:3000',
+          'X-Title': 'BeepBoop Voice Transcription',
+        },
+        body: JSON.stringify({
+          model: openRouterModel,
+          temperature: 0.1,
+          messages: [
+            { role: 'system', content: voiceSystemPrompt },
+            {
+              role: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text: cleanHint
+                    ? `Transcribe this voice message accurately in its spoken language and return JSON only. Live browser speech hint (verify against audio): "${cleanHint}"`
+                    : 'Transcribe this voice message accurately in its spoken language and return JSON only.',
+                },
+                {
+                  type: 'input_audio',
+                  input_audio: {
+                    data: base64Data,
+                    format: audioFormat,
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(25000),
+      });
+
+      if (upstream.ok) {
+        anyProviderSucceeded = true;
+        const data = (await upstream.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const rawContent = data.choices?.[0]?.message?.content || '';
+        const parsed = parseJsonObjectFromModelText(rawContent);
+        const directText =
+          parsed && typeof parsed.transcript === 'string'
+            ? parsed.transcript.trim().slice(0, 4000)
+            : '';
+        if (directText.length > 0) {
+          const cleanLang =
+            parsed && typeof parsed.language === 'string'
+              ? parsed.language.trim().slice(0, 60)
+              : '';
+          return {
+            transcript: directText,
+            language: cleanLang,
+            isSilent: false,
+          };
+        }
+      }
+    } catch {
+      // Fall through cleanly to Gemini transcription + Gemini multimodal audio understanding
+    }
+  }
+
+  // 2) Fallback: Extract speech with Gemini Transcribe, and if empty/error ALWAYS follow up with Gemini 4 Hydrogen
+  let rawSpeech = '';
+  if (geminiClient) {
+    try {
+      const transcribeRes = await geminiClient.models.generateContent({
+        model: 'gemini-3.5-transcribe',
+        contents: {
+          parts: [
+            { inlineData: { mimeType: cleanMime, data: base64Data } },
+            {
+              text: 'Transcribe all spoken words verbatim in their original spoken language (including English, Hindi, Hinglish, Urdu, Bengali, etc.). Only return empty text if there are truly no spoken words.',
+            },
+          ],
+        },
+      });
+      anyProviderSucceeded = true;
+      rawSpeech = (transcribeRes.text || '').trim().slice(0, 4000);
+    } catch {
+      // Proceed to gemini-4-hydrogen audio understanding below
+    }
+
+    if (!rawSpeech) {
+      try {
+        const altRes = await geminiClient.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: {
+            parts: [
+              { inlineData: { mimeType: cleanMime, data: base64Data } },
+              {
+                text: cleanHint
+                  ? `${voiceSystemPrompt}\n\nOptional live microphone speech hint (verify against the audio): "${cleanHint}"`
+                  : voiceSystemPrompt,
+              },
+            ],
+          },
+          config: {
+            responseMimeType: 'application/json',
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        });
+        anyProviderSucceeded = true;
+        const parsed = parseJsonObjectFromModelText(altRes.text || '');
+        if (parsed && typeof parsed.transcript === 'string') {
+          const cleanTranscript = parsed.transcript.trim().slice(0, 4000);
+          const cleanLang =
+            typeof parsed.language === 'string'
+              ? parsed.language.trim().slice(0, 60)
+              : '';
+          if (cleanTranscript.length > 0) {
+            return {
+              transcript: cleanTranscript,
+              language: cleanLang,
+              isSilent: false,
+            };
+          }
+        } else if (altRes.text && altRes.text.trim()) {
+          const fallbackPlain = altRes.text
+            .trim()
+            .replace(/^```(?:json)?\s*|\s*```$/gi, '')
+            .trim()
+            .slice(0, 4000);
+          if (fallbackPlain && !fallbackPlain.startsWith('{')) {
+            rawSpeech = fallbackPlain;
+          }
+        }
+      } catch {
+        // Handled below using cleanHint if available
+      }
+    }
+  }
+
+  // 3) If audio extraction couldn't decode words (or provider failed) but live Web Speech captured words, use it!
+  if (!rawSpeech && cleanHint) {
+    rawSpeech = cleanHint;
+  }
+
+  if (!rawSpeech) {
+    if (!anyProviderSucceeded) {
+      throw new Error('Voice transcription service is unavailable right now. Please try again.');
+    }
+    return { transcript: '', language: '', isSilent: true };
+  }
+
+  // 4) Polish & preserve spoken language cleanly with OpenRouter (OPENROUTER_VOICE_API_KEY)
+  if (voiceOpenRouterKey) {
+    try {
+      const polishRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${voiceOpenRouterKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': process.env.APP_URL || 'http://localhost:3000',
+          'X-Title': 'BeepBoop Voice Transcription',
+        },
+        body: JSON.stringify({
+          model: openRouterModel,
+          temperature: 0.1,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Clean and punctuate this raw voice transcript cleanly into natural written text in the exact language spoken (English, Hindi, Hinglish, Urdu, Bengali, etc.). Preserve meaning without adding extra words. Respond ONLY with JSON: {"transcript": string, "language": string}',
+            },
+            { role: 'user', content: rawSpeech },
+          ],
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (polishRes.ok) {
+        const data = (await polishRes.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const parsed = parseJsonObjectFromModelText(
+          data.choices?.[0]?.message?.content || ''
+        );
+        if (parsed && typeof parsed.transcript === 'string' && parsed.transcript.trim()) {
+          return {
+            transcript: parsed.transcript.trim().slice(0, 4000),
+            language:
+              typeof parsed.language === 'string'
+                ? parsed.language.trim().slice(0, 60)
+                : '',
+            isSilent: false,
+          };
+        }
+      }
+    } catch {
+      // Return rawSpeech directly
+    }
+  }
+
+  return {
+    transcript: rawSpeech,
+    language: '',
+    isSilent: false,
+  };
+}
+
+app.post('/api/voice/transcribe', requireFirebaseAuth, async (req, res) => {
+  try {
+    const body = (req.body || {}) as { audioDataUrl?: string; speechHint?: string };
+    const dataUrl = typeof body.audioDataUrl === 'string' ? body.audioDataUrl.trim() : '';
+    const speechHint = typeof body.speechHint === 'string' ? body.speechHint.trim() : '';
+    const match = dataUrl.match(
+      /^data:((?:audio|video)\/[a-z0-9.+-]+)(?:;[^,]*)*;base64,([A-Za-z0-9+/=\s]+)$/i
+    );
+    if (!match) {
+      res.status(400).json({ error: 'Valid base64 audio data URL is required.' });
+      return;
+    }
+
+    const mimeType = match[1].toLowerCase();
+    const base64Data = match[2].replace(/\s+/g, '');
+    if (!base64Data || base64Data.length > 3_500_000) {
+      res.status(400).json({ error: 'Audio clip is missing or exceeds size limit.' });
+      return;
+    }
+
+    const result = await transcribeAndTranslateVoiceNote(base64Data, mimeType, speechHint);
+    res.json(result);
+  } catch (err) {
+    const message =
+      err instanceof Error && err.message
+        ? err.message
+        : 'Unable to transcribe voice message right now.';
+    const status = message.includes('API key') ? 503 : 502;
+    res.status(status).json({ error: message });
+  }
 });
 
 app.post('/api/moderate', requireFirebaseAuth, async (req, res) => {
@@ -2263,6 +3761,7 @@ app.post('/api/mrbot', requireFirebaseAuth, async (req: FirebaseAuthedRequest, r
       queryText?: string;
       audioAttachments?: AudioAttachmentInput[];
       replyTarget?: MrBotReplyTarget;
+      botConfig?: MrBotConfig;
       requester?: {
         id?: string;
         fullName?: string;
@@ -2308,36 +3807,7 @@ app.post('/api/mrbot', requireFirebaseAuth, async (req: FirebaseAuthedRequest, r
       return;
     }
 
-    const fallbackSnapshot: CommunityAnalyticsSnapshot = {
-      generatedAt: new Date().toISOString(),
-      appOverview: {
-        appName: 'BeepBoop',
-        totalMembers: 0,
-        verifiedMembersCount: 0,
-        unverifiedMembersCount: 0,
-        onlineMembersCount: getOnlineMemberIds().length,
-        onlineMemberNames: [],
-        mutedMembersCount: 0,
-        totalUserMessages: 0,
-        totalAssistantMessages: 0,
-        totalCallLogEvents: 0,
-        callActive: callParticipants.size > 0,
-        callDurationSec: callStartedAt
-          ? Math.max(0, Math.round((Date.now() - callStartedAt) / 1000))
-          : 0,
-        callParticipantNames: getCallParticipantsList().map((p) => p.fullName),
-        pendingNameRequestsCount: 0,
-        appStructureAndFeatures: [
-          'Real-time Google Login & permanent Firestore accounts',
-          'Founder-created Group Code & verified-only access',
-          'Multilingual AI text & voice-call moderation',
-          'Live group WebRTC audio calls & @MrBot analytics',
-        ],
-      },
-      memberStats: [],
-      dailyMessageCounts: [],
-      recentConversation: [],
-    };
+    const fallbackSnapshot = createFallbackSnapshot();
 
     const snapshot =
       body.snapshot && typeof body.snapshot === 'object' && body.snapshot.appOverview
@@ -2363,7 +3833,9 @@ app.post('/api/mrbot', requireFirebaseAuth, async (req: FirebaseAuthedRequest, r
       requester,
       snapshot,
       audioClips,
-      replyTarget
+      replyTarget,
+      [],
+      body.botConfig
     );
     res.json(result);
   } catch (err) {
@@ -2372,6 +3844,222 @@ app.post('/api/mrbot', requireFirebaseAuth, async (req: FirebaseAuthedRequest, r
         ? err.message
         : 'Unable to process @MrBot voice/text request right now.';
     const status = message.includes('GEMINI_API_KEY') ? 503 : 500;
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/personal-ai', requireFirebaseAuth, async (req: FirebaseAuthedRequest, res) => {
+  try {
+    const uid = req.firebaseIdentity?.uid || '';
+    const cached = uid ? memberCache.get(uid) : undefined;
+    if (cached && !cached.verified && !cached.isFounder && !cached.isAdmin) {
+      res.status(403).json({ error: 'Personal AI Assistant is available only for verified accounts.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      memberName?: string;
+      messages?: Array<{ role?: string; content?: string }>;
+      recentCharts?: RecentChartSummary[];
+      botConfig?: MrBotConfig;
+    };
+
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const cleanHistory = rawMessages
+      .filter(
+        (m) =>
+          (m.role === 'user' || m.role === 'assistant') &&
+          typeof m.content === 'string' &&
+          m.content.trim().length > 0
+      )
+      .slice(-20)
+      .map((m) => ({
+        role: m.role === 'assistant' ? ('model' as const) : ('user' as const),
+        text: String(m.content).trim().slice(0, 2000),
+      }));
+
+    if (cleanHistory.length === 0) {
+      res.status(400).json({ error: 'Please send a message to start chatting.' });
+      return;
+    }
+
+    const latestUserMsg = cleanHistory[cleanHistory.length - 1]?.text || '';
+    const memberName = (cached?.fullName || body.memberName || 'Member').trim().slice(0, 50);
+    const requester = cached || {
+      id: uid,
+      fullName: memberName,
+      roleTitle: 'Member',
+      isFounder: false,
+      verified: true,
+      isAdmin: false,
+    };
+
+    const fallbackSnapshot = createFallbackSnapshot();
+    if (Array.isArray(body.recentCharts) && body.recentCharts.length > 0) {
+      fallbackSnapshot.recentCharts = body.recentCharts.slice(-6);
+    }
+
+    const botResult = await runMrBotCommand(
+      latestUserMsg,
+      requester,
+      fallbackSnapshot,
+      [],
+      undefined,
+      cleanHistory,
+      body.botConfig
+    );
+
+    res.json({
+      reply: botResult.reply,
+      chart: botResult.chart,
+      ...(botResult.updatedChartTargetId
+        ? { updatedChartTargetId: botResult.updatedChartTargetId }
+        : {}),
+      actions: botResult.actions,
+      ...(botResult.botStyle ? { botStyle: botResult.botStyle } : {}),
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error && err.message ? err.message : 'Unable to reach Personal AI / MrBot right now.';
+    res.status(500).json({ error: message });
+  }
+});
+
+const HELP_MRBOT_SYSTEM_INSTRUCTION = `You are @MrBot (BeepBoop Help Assistant), embedded ONLY inside BeepBoop's Help & FAQ page to assist all community members (free and verified alike).
+
+STRICT RULES — OBEY WITHOUT EXCEPTION:
+1. HELPER-ONLY SCOPE: You ONLY answer questions about how to use BeepBoop, its features, navigation, settings, safety rules, troubleshooting, or community workflows.
+2. REFUSE UNNECESSARY / OFF-TOPIC CHAT: If a user asks anything unrelated to BeepBoop app help (such as general chitchat, jokes, stories, homework, coding help, recipes, trivia, personal advice, poems, math, or random questions), DO NOT answer that topic. Politely decline in 1–2 short sentences and say this Help Assistant only assists with BeepBoop app questions (and verified members can use Personal @MrBot from the Sidebar for general AI chats).
+3. CONCISE, HELPFUL STEPS: Give clear, direct step-by-step guidance in the user's language (English, Hindi, or Hinglish). Keep answers brief, practical, and easy to scan. Do NOT ramble or make unnecessary small talk.
+4. REAL BEEPBOOP FACTS ONLY (do not invent features):
+   - Menu (3-line Dashboard / Sidebar): Opens Notifications (bell icon), full-width 14M28 Neon World arcade strip at the top, Community Code (behind cubical blur for verified profiles & Founder only), Community Founder & live Members list, Personal @MrBot icon at bottom-right of members area (Verify Badge required), Self Profile Card with Edit Profile pencil, Availability statuses (AVL, Idle, DND, Note), Dark/Light mode toggle, Rules, and Logout.
+   - Community Chat Header: Back-to-Menu, Audio Call phone button, and 3-dots menu (Search & Filter Chat Ctrl+K, Read by Everyone filter, Pinned Messages, Themes [changes background theme on your own device only], Media/Files/History, Community Rules & Guidelines, Help & FAQ, App Guide & Tour).
+   - Chat Composer Bar: Text input, @MrBot bot mode (adds rotating purple glowing border around composer when active), Polls, Location, 14M28 Neon World game icon, UPI Payment icon, Media/Files (up to 10 items, videos up to 5 min), and Voice Notes with live transcripts.
+   - Rotating Notes (24-Hour Profile Orbit): Tap "Note" in the Sidebar footer to open Create Note. Type up to 80 chars (no emojis), pick Text Color (including 4 premium gradient shines for Green Badge/Founder) and Font Style (including Neon Pulse and Shimmer Wave animations). Saved Note colors and animations sync live to everyone's screen around your avatar; tap any member's avatar with a Note to view it full-screen.
+   - Edit Profile: Update Bio, take live selfie or upload gallery photo, request a one-time Founder-approved Name Change, set up private UPI & Banking details (PIN protected), or sync your 14M28 Neon World badge crest.
+   - 14M28 Neon World: Opens directly from the top neon strip in the Sidebar or the gamepad icon in the chat composer with automatic email login. Earned Reward Vault badges appear on your Menu & Chat avatars and can also be synced in Edit Profile.
+   - Audio Calls & Safety: WebRTC multi-device group calls with Noise Guard, background listening banner, mute/speaker controls, and automated real-time AI Profanity Guard across text & voice. Banned users can submit an Unban Appeal with screenshots for Founder review.
+5. ${BEEPBOOP_AI_CREATOR_INFO}`;
+
+app.post('/api/help-mrbot', requireFirebaseAuth, async (req: FirebaseAuthedRequest, res) => {
+  try {
+    const helpOpenRouterKey = (
+      process.env.OPENROUTER_HELP_API_KEY?.trim() &&
+      process.env.OPENROUTER_HELP_API_KEY.trim() !== 'MY_OPENROUTER_API_KEY'
+        ? process.env.OPENROUTER_HELP_API_KEY.trim()
+        : getOpenRouterKey()
+    );
+    const helpOpenRouterModel = (
+      process.env.OPENROUTER_HELP_MODEL?.trim() || 'google/gemini-2.0-flash-001'
+    );
+    const geminiClient = getGeminiClient();
+
+    if (!helpOpenRouterKey && !geminiClient) {
+      res.status(503).json({
+        error:
+          'Help Assistant is unavailable because OPENROUTER_API_KEY or GEMINI_API_KEY is not configured.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      memberName?: string;
+      messages?: Array<{ role?: string; content?: string }>;
+    };
+
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const cleanHistory = rawMessages
+      .filter(
+        (m) =>
+          (m.role === 'user' || m.role === 'assistant') &&
+          typeof m.content === 'string' &&
+          m.content.trim().length > 0
+      )
+      .slice(-12)
+      .map((m) => ({
+        role: m.role === 'assistant' ? ('model' as const) : ('user' as const),
+        parts: [{ text: String(m.content).trim().slice(0, 800) }],
+      }));
+
+    if (cleanHistory.length === 0 || cleanHistory[cleanHistory.length - 1]?.role !== 'user') {
+      res.status(400).json({ error: 'Please type a BeepBoop help question.' });
+      return;
+    }
+
+    const uid = req.firebaseIdentity?.uid || '';
+    const cached = uid ? memberCache.get(uid) : undefined;
+    const memberName = (cached?.fullName || body.memberName || 'Member').trim().slice(0, 50);
+    const fullSystemPrompt = `${HELP_MRBOT_SYSTEM_INSTRUCTION}\n\nActive Member Name: ${memberName}`;
+
+    if (helpOpenRouterKey) {
+      try {
+        const openRouterMessages = [
+          { role: 'system', content: fullSystemPrompt },
+          ...cleanHistory.map((m) => ({
+            role: m.role === 'model' ? 'assistant' : 'user',
+            content: m.parts[0].text,
+          })),
+        ];
+
+        const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${helpOpenRouterKey}`,
+            'Content-Type': 'application/json',
+            'HTTP-Referer': process.env.APP_URL || 'http://localhost:3000',
+            'X-Title': 'BeepBoop Help & FAQ Assistant',
+          },
+          body: JSON.stringify({
+            model: helpOpenRouterModel,
+            messages: openRouterMessages,
+            temperature: 0.4,
+            max_tokens: 700,
+          }),
+        });
+
+        if (upstream.ok) {
+          const data = (await upstream.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const reply = (data.choices?.[0]?.message?.content || '').trim();
+          if (reply) {
+            res.json({ reply, provider: 'openrouter' });
+            return;
+          }
+        }
+      } catch {
+        // Fall through to Gemini client if OpenRouter call fails
+      }
+    }
+
+    if (!geminiClient) {
+      res.status(502).json({
+        error: 'OpenRouter Help Assistant could not reply right now. Please try again.',
+      });
+      return;
+    }
+
+    const response = await geminiClient.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: cleanHistory,
+      config: {
+        systemInstruction: fullSystemPrompt,
+      },
+    });
+
+    const reply = (response.text || '').trim();
+    if (!reply) {
+      res.status(502).json({ error: 'No help response returned. Please try asking again.' });
+      return;
+    }
+
+    res.json({ reply, provider: 'gemini' });
+  } catch (err) {
+    const message =
+      err instanceof Error && err.message
+        ? err.message
+        : 'Unable to reach @MrBot Help Assistant right now.';
+    const status = message.includes('API_KEY') ? 503 : 500;
     res.status(status).json({ error: message });
   }
 });
@@ -2629,6 +4317,274 @@ function areBankNamesEquivalent(a: string, b: string): boolean {
   return false;
 }
 
+function resolveCashfreeMode(keyHint?: string): 'sandbox' | 'production' {
+  const explicit = (process.env.CASHFREE_ENV || '').trim().toLowerCase();
+  if (explicit === 'production' || explicit === 'prod') return 'production';
+  if (explicit === 'sandbox' || explicit === 'test') return 'sandbox';
+  if (keyHint && /^(TEST|CF)/i.test(keyHint)) return 'sandbox';
+  return 'sandbox';
+}
+
+function getCashfreePgConfig(): {
+  appId: string;
+  secretKey: string;
+  mode: 'sandbox' | 'production';
+  baseUrl: string;
+} | null {
+  const appId = (process.env.CASHFREE_PG_APP_ID || '').trim();
+  const secretKey = (process.env.CASHFREE_PG_SECRET_KEY || '').trim();
+  if (
+    !appId ||
+    !secretKey ||
+    appId === 'MY_CASHFREE_PG_APP_ID' ||
+    secretKey === 'MY_CASHFREE_PG_SECRET_KEY'
+  ) {
+    return null;
+  }
+  const mode = resolveCashfreeMode(appId);
+  return {
+    appId,
+    secretKey,
+    mode,
+    baseUrl:
+      mode === 'production'
+        ? 'https://api.cashfree.com/pg'
+        : 'https://sandbox.cashfree.com/pg',
+  };
+}
+
+function getCashfreePayoutConfig(): {
+  clientId: string;
+  clientSecret: string;
+  mode: 'sandbox' | 'production';
+  baseUrl: string;
+} | null {
+  const clientId = (process.env.CASHFREE_PAYOUT_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.CASHFREE_PAYOUT_CLIENT_SECRET || '').trim();
+  if (
+    !clientId ||
+    !clientSecret ||
+    clientId === 'MY_CASHFREE_PAYOUT_CLIENT_ID' ||
+    clientSecret === 'MY_CASHFREE_PAYOUT_CLIENT_SECRET'
+  ) {
+    return null;
+  }
+  const mode = resolveCashfreeMode(clientId);
+  return {
+    clientId,
+    clientSecret,
+    mode,
+    baseUrl:
+      mode === 'production'
+        ? 'https://api.cashfree.com/payout'
+        : 'https://sandbox.cashfree.com/payout',
+  };
+}
+
+async function verifyVpaWithCashfreePayouts(upiId: string): Promise<{
+  checked: boolean;
+  valid: boolean;
+  nameAtBank?: string;
+  reason?: string;
+}> {
+  const cfg = getCashfreePayoutConfig();
+  if (!cfg) {
+    return { checked: false, valid: true };
+  }
+  try {
+    const transferId = `vpa_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+    const res = await fetch(`${cfg.baseUrl}/validatePayout`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-version': '2024-01-01',
+        'x-client-id': cfg.clientId,
+        'x-client-secret': cfg.clientSecret,
+      },
+      body: JSON.stringify({
+        transfer_id: transferId,
+        vpa: upiId,
+      }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      account_status?: string;
+      status?: string;
+      name_at_bank?: string;
+      message?: string;
+    };
+
+    if (res.ok && data.account_status === 'VALID') {
+      return {
+        checked: true,
+        valid: true,
+        nameAtBank:
+          typeof data.name_at_bank === 'string' && data.name_at_bank.trim()
+            ? data.name_at_bank.trim()
+            : undefined,
+      };
+    }
+
+    if (data.account_status === 'INVALID') {
+      return {
+        checked: true,
+        valid: false,
+        reason:
+          typeof data.message === 'string' && data.message.trim()
+            ? data.message.trim()
+            : 'Cashfree Payouts flagged this UPI VPA as invalid or inactive.',
+      };
+    }
+
+    // Do not hard-block when sandbox IP whitelist or rate limits return non-200
+    return { checked: false, valid: true };
+  } catch {
+    return { checked: false, valid: true };
+  }
+}
+
+const VIDEO_STORAGE_DIR = path.resolve(os.tmpdir(), 'beepboop_videos');
+try {
+  fs.mkdirSync(VIDEO_STORAGE_DIR, { recursive: true });
+} catch {
+  // Handled during request if needed
+}
+
+function resolveConfinedVideoFile(videoId: string, ext: '.bin' | '.json'): string | null {
+  if (!/^[a-zA-Z0-9_-]{4,80}$/.test(videoId)) return null;
+  const target = path.resolve(VIDEO_STORAGE_DIR, `${videoId}${ext}`);
+  if (!target.startsWith(VIDEO_STORAGE_DIR + path.sep)) return null;
+  return target;
+}
+
+app.post(
+  '/api/media/videos',
+  requireFirebaseAuth,
+  express.raw({ type: '*/*', limit: '125mb' }),
+  async (req: FirebaseAuthedRequest, res) => {
+    try {
+      const rawId = typeof req.headers['x-video-id'] === 'string' ? req.headers['x-video-id'].trim() : '';
+      const videoId = rawId || makeId();
+      const binPath = resolveConfinedVideoFile(videoId, '.bin');
+      const metaPath = resolveConfinedVideoFile(videoId, '.json');
+      if (!binPath || !metaPath) {
+        res.status(400).json({ error: 'Invalid video identifier.' });
+        return;
+      }
+
+      const contentTypeHeader =
+        typeof req.headers['content-type'] === 'string'
+          ? req.headers['content-type'].split(';')[0].trim().toLowerCase()
+          : '';
+      if (!contentTypeHeader.startsWith('video/')) {
+        res.status(400).json({ error: 'Only video/* MIME payloads are accepted.' });
+        return;
+      }
+
+      const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (buffer.length === 0 || buffer.length > 125 * 1024 * 1024) {
+        res.status(400).json({ error: 'Video size must be between 1 byte and 125 MB.' });
+        return;
+      }
+
+      fs.mkdirSync(VIDEO_STORAGE_DIR, { recursive: true });
+      await fs.promises.writeFile(binPath, buffer);
+      await fs.promises.writeFile(
+        metaPath,
+        JSON.stringify({
+          videoId,
+          mimeType: contentTypeHeader,
+          size: buffer.length,
+          uid: req.firebaseIdentity?.uid || '',
+          createdAt: Date.now(),
+        }),
+        'utf8'
+      );
+
+      res.json({
+        ok: true,
+        videoId,
+        url: `/api/media/videos/${videoId}`,
+        size: buffer.length,
+      });
+    } catch {
+      res.status(500).json({ error: 'Unable to store video file on media server.' });
+    }
+  }
+);
+
+app.get('/api/media/videos/:videoId', async (req: Request, res: Response) => {
+  try {
+    const videoId = String(req.params.videoId || '').trim();
+    const binPath = resolveConfinedVideoFile(videoId, '.bin');
+    const metaPath = resolveConfinedVideoFile(videoId, '.json');
+    if (!binPath || !metaPath) {
+      res.status(400).json({ error: 'Invalid video identifier.' });
+      return;
+    }
+
+    if (!fs.existsSync(binPath)) {
+      res.status(404).json({ error: 'Video not found or expired from temporary media cache.' });
+      return;
+    }
+
+    let mimeType = 'video/mp4';
+    try {
+      const meta = JSON.parse(await fs.promises.readFile(metaPath, 'utf8')) as {
+        mimeType?: string;
+      };
+      if (meta.mimeType && meta.mimeType.startsWith('video/')) {
+        mimeType = meta.mimeType;
+      }
+    } catch {
+      // Default to video/mp4
+    }
+
+    const stat = await fs.promises.stat(binPath);
+    const total = stat.size;
+    const range = req.headers.range;
+
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+
+    if (range) {
+      const match = range.match(/bytes=(\d*)-(\d*)/);
+      if (match) {
+        const start = match[1] ? parseInt(match[1], 10) : 0;
+        const end = match[2] ? parseInt(match[2], 10) : total - 1;
+        if (start >= total || end >= total || start > end) {
+          res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+          return;
+        }
+        const chunkSize = end - start + 1;
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', chunkSize);
+        res.setHeader('Content-Type', mimeType);
+        fs.createReadStream(binPath, { start, end }).pipe(res);
+        return;
+      }
+    }
+
+    res.status(200);
+    res.setHeader('Content-Length', total);
+    res.setHeader('Content-Type', mimeType);
+    fs.createReadStream(binPath).pipe(res);
+  } catch {
+    res.status(500).json({ error: 'Unable to stream video.' });
+  }
+});
+
+app.get('/api/payments/cashfree/status', requireFirebaseAuth, (_req, res) => {
+  const pg = getCashfreePgConfig();
+  const payout = getCashfreePayoutConfig();
+  res.json({
+    pgConfigured: Boolean(pg),
+    payoutsConfigured: Boolean(payout),
+    mode: pg?.mode || payout?.mode || resolveCashfreeMode(),
+  });
+});
+
 app.post(
   '/api/verify-payment-method',
   requireFirebaseAuth,
@@ -2699,9 +4655,9 @@ app.post(
         (!otherAppValid && 'Enter the name of your custom UPI app.') ||
         '';
 
-      // Ask OpenRouter to verify Indian bank short forms, holder plausibility, and UPI coherence
+      // Ask OpenRouter only to help resolve unfamiliar Indian bank short forms & aliases
       const openRouterKey = getOpenRouterKey();
-      if (openRouterKey && accountHolderName && upiId && bankName) {
+      if (openRouterKey && !bankCheck.resolvedBank && bankName) {
         try {
           const model = process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini';
           const orRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -2720,17 +4676,13 @@ app.post(
                 {
                   role: 'system',
                   content:
-                    'You are an Indian UPI & Banking verification engine. Validate whether the given Account Holder Name looks like a real human/entity name (not gibberish/dummy), whether the UPI ID has a valid Indian VPA syntax and PSP handle, and whether the Bank Name (including Indian short forms like SBI, HDFC, ICICI, JK, JKB, PNB, BOB, IPPB, etc.) refers to a legitimate bank in India. Return JSON ONLY: {"holderValid": boolean, "upiValid": boolean, "bankValid": boolean, "canonicalBankName": string, "reason": string}.',
+                    'You are an Indian bank alias resolver. Determine whether the given Bank Name (including Indian short forms like SBI, HDFC, ICICI, JK, JKB, PNB, BOB, IPPB, etc.) refers to a real bank in India and return its canonical name. Do NOT reject valid UPI IDs or names. Return JSON ONLY: {"bankValid": boolean, "canonicalBankName": string, "reason": string}.',
                 },
                 {
                   role: 'user',
                   content: JSON.stringify({
-                    accountHolderName,
-                    upiId,
                     bankName,
                     ifscCode,
-                    preferredApp,
-                    otherUpiApp,
                   }),
                 },
               ],
@@ -2744,20 +4696,10 @@ app.post(
             const rawContent = orJson.choices?.[0]?.message?.content;
             if (rawContent) {
               const parsed = JSON.parse(rawContent) as {
-                holderValid?: boolean;
-                upiValid?: boolean;
                 bankValid?: boolean;
                 canonicalBankName?: string;
                 reason?: string;
               };
-              if (parsed.holderValid === false) {
-                aiHolderValid = false;
-                if (!reason && parsed.reason) reason = parsed.reason;
-              }
-              if (parsed.upiValid === false) {
-                aiUpiValid = false;
-                if (!reason && parsed.reason) reason = parsed.reason;
-              }
               if (parsed.bankValid === false && !bankCheck.resolvedBank) {
                 aiBankValid = false;
                 if (!reason && parsed.reason) reason = parsed.reason;
@@ -2768,7 +4710,7 @@ app.post(
                   resolvedBankName = postResolved.canonicalName;
                   bankCode = postResolved.code;
                   themeColor = postResolved.themeColor;
-                } else if (!bankCheck.resolvedBank && parsed.canonicalBankName.trim().length >= 3) {
+                } else if (parsed.canonicalBankName.trim().length >= 3) {
                   resolvedBankName = parsed.canonicalBankName.trim().slice(0, 80);
                   aiBankValid = true;
                 }
@@ -2777,6 +4719,23 @@ app.post(
           }
         } catch {
           // Deterministic validation stays authoritative on transient OpenRouter network errors
+        }
+      }
+
+      let cashfreeVpaVerified = false;
+      let cashfreeVpaChecked = false;
+      let nameAtBank = '';
+      if (aiUpiValid && holderCheck.valid && bankCheck.valid) {
+        const cfCheck = await verifyVpaWithCashfreePayouts(upiId);
+        cashfreeVpaChecked = cfCheck.checked;
+        if (cfCheck.checked) {
+          if (!cfCheck.valid) {
+            aiUpiValid = false;
+            reason = cfCheck.reason || 'Cashfree Payouts could not verify this UPI VPA.';
+          } else {
+            cashfreeVpaVerified = true;
+            nameAtBank = cfCheck.nameAtBank || '';
+          }
         }
       }
 
@@ -2804,6 +4763,9 @@ app.post(
         resolvedBankName,
         bankCode,
         themeColor,
+        cashfreeVpaChecked,
+        cashfreeVpaVerified,
+        nameAtBank,
         reason,
       });
     } catch {
@@ -2846,12 +4808,20 @@ app.post(
     const normSubHolder = normalizeCompareText(submittedHolder);
     const normDbHolder = normalizeCompareText(dbHolder);
     const holderMatch =
-      !normDbHolder || !normSubHolder || normSubHolder === normDbHolder || normSubHolder.includes(normDbHolder) || normDbHolder.includes(normSubHolder);
+      !normDbHolder ||
+      !normSubHolder ||
+      normSubHolder === normDbHolder ||
+      normSubHolder.includes(normDbHolder) ||
+      normDbHolder.includes(normSubHolder);
 
     const normSubUpi = normalizeCompareText(submittedUpi);
     const normDbUpi = normalizeCompareText(dbUpi);
     const upiMatch =
-      !normDbUpi || !normSubUpi || normSubUpi === normDbUpi || normSubUpi.includes(normDbUpi) || normDbUpi.includes(normSubUpi);
+      !normDbUpi ||
+      !normSubUpi ||
+      normSubUpi === normDbUpi ||
+      normSubUpi.includes(normDbUpi) ||
+      normDbUpi.includes(normSubUpi);
 
     const bankMatch = !dbBank || !submittedBank || areBankNamesEquivalent(submittedBank, dbBank);
 
@@ -2880,19 +4850,1099 @@ app.post(
   }
 );
 
+app.post(
+  '/api/payments/cashfree/create-order',
+  requireFirebaseAuth,
+  async (req: FirebaseAuthedRequest, res) => {
+    try {
+      const cfg = getCashfreePgConfig();
+      if (!cfg) {
+        res.status(503).json({
+          ok: false,
+          gatewayUnconfigured: true,
+          error:
+            'Cashfree Payment Gateway credentials are not configured yet. Add CASHFREE_PG_APP_ID and CASHFREE_PG_SECRET_KEY in Settings -> Secrets.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as {
+        amount?: number;
+        note?: string;
+        recipientName?: string;
+        customerName?: string;
+        customerEmail?: string;
+      };
+
+      const amount = Math.round(Number(body.amount || 0) * 100) / 100;
+      if (!Number.isFinite(amount) || amount < 1 || amount > 500000) {
+        res.status(400).json({
+          ok: false,
+          error: 'Order amount must be between ₹1 and ₹5,00,000.',
+        });
+        return;
+      }
+
+      const uid = req.firebaseIdentity?.uid || 'member';
+      const orderId = `BB_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+      const customerId = uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 44) || 'bb_member';
+      const rawCustomerName =
+        (typeof body.customerName === 'string' && body.customerName.trim()) ||
+        'BeepBoop Member';
+      const customerName =
+        rawCustomerName
+          .replace(/[^a-zA-Z ]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 60) || 'BeepBoop Member';
+      const customerEmail =
+        (req.firebaseIdentity?.email && req.firebaseIdentity.email.includes('@')
+          ? req.firebaseIdentity.email
+          : typeof body.customerEmail === 'string' && body.customerEmail.includes('@')
+            ? body.customerEmail.trim()
+            : 'member@beepboop.chat');
+      const recipientLabel =
+        (typeof body.recipientName === 'string' && body.recipientName.trim()) ||
+        'Community Member';
+      const rawOrderNote =
+        typeof body.note === 'string' && body.note.trim()
+          ? `To ${recipientLabel} ${body.note.trim()}`
+          : `BeepBoop Payment to ${recipientLabel}`;
+      const orderNote =
+        rawOrderNote
+          .replace(/[^a-zA-Z0-9 ]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 180) || 'BeepBoop Payment';
+
+      const cfRes = await fetch(`${cfg.baseUrl}/orders`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-version': '2023-08-01',
+          'x-client-id': cfg.appId,
+          'x-client-secret': cfg.secretKey,
+        },
+        body: JSON.stringify({
+          order_id: orderId,
+          order_amount: amount,
+          order_currency: 'INR',
+          customer_details: {
+            customer_id: customerId,
+            customer_name: customerName.slice(0, 80),
+            customer_email: customerEmail.slice(0, 100),
+            customer_phone: '9999999999',
+          },
+          order_note: orderNote,
+        }),
+      });
+
+      const cfData = (await cfRes.json().catch(() => ({}))) as {
+        cf_order_id?: string | number;
+        order_id?: string;
+        payment_session_id?: string;
+        order_status?: string;
+        message?: string;
+      };
+
+      if (!cfRes.ok || !cfData.payment_session_id) {
+        res.status(cfRes.status >= 400 ? cfRes.status : 502).json({
+          ok: false,
+          error:
+            typeof cfData.message === 'string' && cfData.message.trim()
+              ? `Cashfree Order Error: ${cfData.message.trim()}`
+              : 'Unable to initialize Cashfree payment order.',
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        orderId: cfData.order_id || orderId,
+        cfOrderId: cfData.cf_order_id ? String(cfData.cf_order_id) : '',
+        paymentSessionId: cfData.payment_session_id,
+        mode: cfg.mode,
+      });
+    } catch {
+      res.status(502).json({
+        ok: false,
+        error: 'Unable to reach Cashfree Payment Gateway right now.',
+      });
+    }
+  }
+);
+
+app.post(
+  '/api/payments/cashfree/verify-order',
+  requireFirebaseAuth,
+  async (req: FirebaseAuthedRequest, res) => {
+    try {
+      const cfg = getCashfreePgConfig();
+      if (!cfg) {
+        res.status(503).json({
+          ok: false,
+          paid: false,
+          error: 'Cashfree Payment Gateway credentials are not configured.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as {
+        orderId?: string;
+        expectPendingOnActive?: boolean;
+        isBackgroundPoll?: boolean;
+        createdAtMs?: number;
+      };
+      const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : '';
+      if (!/^[A-Za-z0-9_-]{6,64}$/.test(orderId)) {
+        res.status(400).json({ ok: false, paid: false, error: 'Invalid Cashfree order ID.' });
+        return;
+      }
+
+      const orderRes = await fetch(
+        `${cfg.baseUrl}/orders/${encodeURIComponent(orderId)}`,
+        {
+          method: 'GET',
+          headers: {
+            'x-api-version': '2023-08-01',
+            'x-client-id': cfg.appId,
+            'x-client-secret': cfg.secretKey,
+          },
+        }
+      );
+
+      const orderData = (await orderRes.json().catch(() => ({}))) as {
+        cf_order_id?: string | number;
+        order_id?: string;
+        order_status?: string;
+        message?: string;
+      };
+
+      if (!orderRes.ok) {
+        res.status(orderRes.status >= 400 ? orderRes.status : 502).json({
+          ok: false,
+          paid: false,
+          error: orderData.message || 'Failed to verify Cashfree order status.',
+        });
+        return;
+      }
+
+      type CashfreePaymentAttempt = {
+        cf_payment_id?: string | number;
+        payment_status?: string;
+        payment_group?: string;
+        payment_message?: string;
+        payment_time?: string;
+      };
+
+      let paymentsList: CashfreePaymentAttempt[] = [];
+
+      try {
+        const payRes = await fetch(
+          `${cfg.baseUrl}/orders/${encodeURIComponent(orderId)}/payments`,
+          {
+            method: 'GET',
+            headers: {
+              'x-api-version': '2023-08-01',
+              'x-client-id': cfg.appId,
+              'x-client-secret': cfg.secretKey,
+            },
+          }
+        );
+        if (payRes.ok) {
+          const parsed = (await payRes.json().catch(() => [])) as CashfreePaymentAttempt[];
+          if (Array.isArray(parsed)) {
+            paymentsList = [...parsed].sort((a, b) => {
+              const ta = a.payment_time ? Date.parse(a.payment_time) : 0;
+              const tb = b.payment_time ? Date.parse(b.payment_time) : 0;
+              return tb - ta;
+            });
+          }
+        }
+      } catch {
+        // Optional enrichment only
+      }
+
+      const orderStatus = String(orderData.order_status || 'ACTIVE').toUpperCase();
+      const successItem = paymentsList.find(
+        (p) => String(p.payment_status || '').toUpperCase() === 'SUCCESS'
+      );
+      const pendingItem = paymentsList.find((p) => {
+        const st = String(p.payment_status || '').toUpperCase();
+        return st === 'PENDING' || st === 'INCOMPLETE';
+      });
+      const latestItem = paymentsList[0];
+      const latestStatus = String(latestItem?.payment_status || '').toUpperCase();
+
+      const cfPaymentId = (successItem || pendingItem || latestItem)?.cf_payment_id
+        ? String((successItem || pendingItem || latestItem)!.cf_payment_id)
+        : '';
+      const paymentGroup =
+        (successItem || pendingItem || latestItem)?.payment_group || '';
+      const paymentMessage =
+        (successItem || pendingItem || latestItem)?.payment_message || '';
+
+      if (orderStatus === 'PAID' || Boolean(successItem)) {
+        res.json({
+          ok: true,
+          paid: true,
+          pending: false,
+          gatewayStatus: 'SUCCESS',
+          mappedStatus: 'completed',
+          orderStatus,
+          orderId: orderData.order_id || orderId,
+          cfOrderId: orderData.cf_order_id ? String(orderData.cf_order_id) : '',
+          cfPaymentId,
+          paymentGroup,
+        });
+        return;
+      }
+
+      const pollAgeMs =
+        typeof body.createdAtMs === 'number' && Number.isFinite(body.createdAtMs)
+          ? Math.max(0, Date.now() - body.createdAtMs)
+          : 0;
+      const keepActivePendingDuringGrace =
+        Boolean(body.isBackgroundPoll) &&
+        orderStatus === 'ACTIVE' &&
+        paymentsList.length === 0 &&
+        pollAgeMs < 180_000;
+
+      if (
+        Boolean(pendingItem) ||
+        (orderStatus === 'ACTIVE' &&
+          paymentsList.length === 0 &&
+          (Boolean(body.expectPendingOnActive) || keepActivePendingDuringGrace))
+      ) {
+        res.json({
+          ok: true,
+          paid: false,
+          pending: true,
+          gatewayStatus: 'PENDING',
+          mappedStatus: 'pending',
+          orderStatus,
+          orderId: orderData.order_id || orderId,
+          cfOrderId: orderData.cf_order_id ? String(orderData.cf_order_id) : '',
+          cfPaymentId,
+          paymentGroup,
+          message:
+            paymentMessage ||
+            'Payment submitted and pending bank/UPI confirmation.',
+        });
+        return;
+      }
+
+      const isFailedOrderOrAttempt =
+        orderStatus === 'EXPIRED' ||
+        orderStatus === 'TERMINATED' ||
+        orderStatus === 'TERMINATION_REQUESTED' ||
+        latestStatus === 'FAILED' ||
+        latestStatus === 'VOID' ||
+        latestStatus === 'FLAGGED';
+
+      const gatewayStatus = isFailedOrderOrAttempt ? 'FAILED' : 'USER_DROPPED';
+      const mappedStatus = isFailedOrderOrAttempt ? 'failed' : 'user_dropped';
+
+      res.status(402).json({
+        ok: false,
+        paid: false,
+        pending: false,
+        gatewayStatus,
+        mappedStatus,
+        orderStatus,
+        orderId: orderData.order_id || orderId,
+        cfPaymentId,
+        paymentGroup,
+        error:
+          paymentMessage ||
+          (gatewayStatus === 'USER_DROPPED'
+            ? 'Checkout was closed or dropped before payment completed.'
+            : `Cashfree payment failed (${latestStatus || orderStatus}).`),
+      });
+    } catch {
+      res.status(502).json({
+        ok: false,
+        paid: false,
+        error: 'Unable to verify Cashfree payment status right now.',
+      });
+    }
+  }
+);
+
+const BB_VERIFY_PLAN_ID = 'BB_VERIFY_MONTHLY_99';
+const ONE_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
+const RENEWAL_GRACE_MS = 2 * 24 * 60 * 60 * 1000;
+
+type NormalizedSubStatus =
+  | 'none'
+  | 'INITIALIZED'
+  | 'ACTIVE'
+  | 'ON_HOLD'
+  | 'PAST_DUE'
+  | 'PAUSED'
+  | 'CANCELLED'
+  | 'EXPIRED'
+  | 'FAILED';
+
+function parseCashfreeTimeMs(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return raw < 10_000_000_000 ? raw * 1000 : Math.round(raw);
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const ms = Date.parse(raw.trim());
+    if (Number.isFinite(ms) && ms > 0) return ms;
+  }
+  return 0;
+}
+
+function normalizeCashfreeSubStatus(rawStatus: string): NormalizedSubStatus {
+  const upper = rawStatus.toUpperCase();
+  if (upper === 'ACTIVE') return 'ACTIVE';
+  if (upper === 'INITIALIZED' || upper === 'BANK_APPROVAL_PENDING') return 'INITIALIZED';
+  if (upper === 'ON_HOLD') return 'ON_HOLD';
+  if (upper === 'PAST_DUE') return 'PAST_DUE';
+  if (upper === 'PAUSED' || upper === 'CUSTOMER_PAUSED') return 'PAUSED';
+  if (upper === 'CANCELLED' || upper === 'CUSTOMER_CANCELLED') return 'CANCELLED';
+  if (upper === 'EXPIRED' || upper === 'COMPLETED') return 'EXPIRED';
+  if (upper.includes('FAIL')) return 'FAILED';
+  return 'FAILED';
+}
+
+async function fetchCashfreeSubscriptionSnapshot(
+  cfg: NonNullable<ReturnType<typeof getCashfreePgConfig>>,
+  subscriptionId: string
+) {
+  const subRes = await fetch(
+    `${cfg.baseUrl}/subscriptions/${encodeURIComponent(subscriptionId)}`,
+    {
+      method: 'GET',
+      headers: {
+        'x-api-version': '2025-01-01',
+        'x-client-id': cfg.appId,
+        'x-client-secret': cfg.secretKey,
+      },
+    }
+  );
+  const subData = (await subRes.json().catch(() => ({}))) as {
+    subscription_id?: string;
+    cf_subscription_id?: string | number;
+    subscription_status?: string;
+    next_schedule_date?: string;
+    subscription_first_charge_time?: string;
+    created_at?: string;
+    message?: string;
+  };
+
+  if (!subRes.ok) {
+    return { ok: false as const, status: subRes.status, error: subData.message || 'Unable to inspect Cashfree subscription.' };
+  }
+
+  type CfSubPayment = {
+    cf_payment_id?: string | number;
+    payment_status?: string;
+    payment_type?: string;
+    payment_initiated_date?: string;
+    payment_schedule_date?: string;
+    payment_time?: string;
+    payment_amount?: number;
+    payment_message?: string;
+  };
+
+  let payments: CfSubPayment[] = [];
+  try {
+    const payRes = await fetch(
+      `${cfg.baseUrl}/subscriptions/${encodeURIComponent(subscriptionId)}/payments`,
+      {
+        method: 'GET',
+        headers: {
+          'x-api-version': '2025-01-01',
+          'x-client-id': cfg.appId,
+          'x-client-secret': cfg.secretKey,
+        },
+      }
+    );
+    if (payRes.ok) {
+      const parsed = (await payRes.json().catch(() => [])) as CfSubPayment[] | { payments?: CfSubPayment[] };
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.payments)
+          ? parsed.payments
+          : [];
+      payments = [...list].sort((a, b) => {
+        const ta = parseCashfreeTimeMs(a.payment_time || a.payment_initiated_date || a.payment_schedule_date);
+        const tb = parseCashfreeTimeMs(b.payment_time || b.payment_initiated_date || b.payment_schedule_date);
+        return tb - ta;
+      });
+    }
+  } catch {
+    // Payment history enrichment is best-effort
+  }
+
+  const rawStatus = String(subData.subscription_status || 'INITIALIZED').toUpperCase();
+  const mappedStatus = normalizeCashfreeSubStatus(rawStatus);
+  const successPayment = payments.find((p) => {
+    const st = String(p.payment_status || '').toUpperCase();
+    return st === 'SUCCESS' || st === 'PAID';
+  });
+  const latestPayment = payments[0];
+  const latestPayStatus = String(latestPayment?.payment_status || '').toUpperCase();
+  const latestPayFailed =
+    latestPayStatus === 'FAILED' ||
+    latestPayStatus === 'USER_DROPPED' ||
+    latestPayStatus === 'CANCELLED';
+
+  let lastChargedAtMs = successPayment
+    ? parseCashfreeTimeMs(
+        successPayment.payment_time ||
+          successPayment.payment_initiated_date ||
+          successPayment.payment_schedule_date
+      )
+    : 0;
+  if (lastChargedAtMs === 0 && rawStatus === 'ACTIVE') {
+    lastChargedAtMs =
+      parseCashfreeTimeMs(subData.subscription_first_charge_time || subData.created_at) ||
+      Date.now();
+  }
+
+  const nextScheduleMs = parseCashfreeTimeMs(subData.next_schedule_date);
+  const now = Date.now();
+  const maxAllowedWindowMs = now + 33 * 24 * 60 * 60 * 1000;
+
+  let paidUntilMs = 0;
+  if (lastChargedAtMs > 0) {
+    const baseOneMonthMs = lastChargedAtMs + ONE_MONTH_MS;
+    paidUntilMs =
+      nextScheduleMs > now && nextScheduleMs <= maxAllowedWindowMs
+        ? Math.max(baseOneMonthMs, nextScheduleMs)
+        : baseOneMonthMs;
+    if (paidUntilMs > maxAllowedWindowMs) {
+      paidUntilMs = maxAllowedWindowMs;
+    }
+  }
+
+  let effectiveStatus: NormalizedSubStatus = mappedStatus;
+  let isVerifiedActive = false;
+  let pending = false;
+  let shouldRevokeBadge = false;
+  let failureReason = '';
+
+  if (mappedStatus === 'ACTIVE') {
+    if (nextScheduleMs > 0 && now > nextScheduleMs + RENEWAL_GRACE_MS) {
+      effectiveStatus = 'PAST_DUE';
+      isVerifiedActive = false;
+      shouldRevokeBadge = true;
+      failureReason = 'Monthly ₹99 autopay renewal payment was missed or did not settle.';
+    } else if (latestPayFailed && payments.length > 0 && now > paidUntilMs) {
+      effectiveStatus = 'PAST_DUE';
+      isVerifiedActive = false;
+      shouldRevokeBadge = true;
+      failureReason =
+        latestPayment?.payment_message ||
+        'Recurring ₹99 autopay payment failed. Verify badge has been removed.';
+    } else {
+      effectiveStatus = 'ACTIVE';
+      isVerifiedActive = true;
+      if (paidUntilMs <= now) {
+        paidUntilMs = now + ONE_MONTH_MS;
+      }
+    }
+  } else if (mappedStatus === 'CANCELLED') {
+    if (lastChargedAtMs > 0 && paidUntilMs > now) {
+      // Cancelled mid-cycle: retain verified access until the already-paid month finishes
+      effectiveStatus = 'CANCELLED';
+      isVerifiedActive = true;
+      shouldRevokeBadge = false;
+    } else {
+      effectiveStatus = 'EXPIRED';
+      isVerifiedActive = false;
+      shouldRevokeBadge = true;
+      paidUntilMs = 0;
+      failureReason = 'Your cancelled ₹99/month subscription period has ended.';
+    }
+  } else if (mappedStatus === 'INITIALIZED') {
+    pending = true;
+    isVerifiedActive = false;
+    shouldRevokeBadge = false;
+  } else {
+    isVerifiedActive = false;
+    shouldRevokeBadge = true;
+    failureReason =
+      latestPayment?.payment_message ||
+      `Autopay status is ${rawStatus}. Verified badge is inactive until ₹99/month autopay is active.`;
+  }
+
+  return {
+    ok: true as const,
+    subscriptionId: subData.subscription_id || subscriptionId,
+    cfSubscriptionId: subData.cf_subscription_id ? String(subData.cf_subscription_id) : '',
+    subscriptionStatus: effectiveStatus,
+    rawStatus,
+    isVerifiedActive,
+    pending,
+    shouldRevokeBadge,
+    nextChargeAtMs: paidUntilMs,
+    lastChargedAtMs,
+    failureReason,
+  };
+}
+
+app.post(
+  '/api/subscriptions/cashfree/create',
+  requireFirebaseAuth,
+  async (req: FirebaseAuthedRequest, res) => {
+    try {
+      const cfg = getCashfreePgConfig();
+      if (!cfg) {
+        res.status(503).json({
+          ok: false,
+          gatewayUnconfigured: true,
+          error:
+            'Cashfree Payment Gateway credentials are not configured yet. Add CASHFREE_PG_APP_ID and CASHFREE_PG_SECRET_KEY in Settings -> Secrets.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as {
+        customerName?: string;
+        customerEmail?: string;
+        upiId?: string;
+        returnUrl?: string;
+      };
+
+      const uid = req.firebaseIdentity?.uid || 'member';
+      const rawCustomerName =
+        (typeof body.customerName === 'string' && body.customerName.trim()) ||
+        'BeepBoop Member';
+      const customerName =
+        rawCustomerName
+          .replace(/[^a-zA-Z ]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 60) || 'BeepBoop Member';
+      const customerEmail =
+        (req.firebaseIdentity?.email && req.firebaseIdentity.email.includes('@')
+          ? req.firebaseIdentity.email
+          : typeof body.customerEmail === 'string' && body.customerEmail.includes('@')
+            ? body.customerEmail.trim()
+            : 'member@beepboop.chat').slice(0, 100);
+      const upiId =
+        typeof body.upiId === 'string' ? body.upiId.trim().toLowerCase().slice(0, 100) : '';
+      if (upiId && !/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/.test(upiId)) {
+        res.status(400).json({ ok: false, error: 'Connected UPI ID format is invalid.' });
+        return;
+      }
+
+      const originHeader =
+        typeof req.headers.origin === 'string' && /^https?:\/\//i.test(req.headers.origin)
+          ? req.headers.origin
+          : '';
+      const rawReturnUrl =
+        typeof body.returnUrl === 'string' && /^https?:\/\//i.test(body.returnUrl)
+          ? body.returnUrl.slice(0, 300)
+          : originHeader || 'https://cashfree.com';
+
+      // 1. Ensure the ₹99/month BeepBoop Verified Badge Plan exists
+      const planCheckRes = await fetch(
+        `${cfg.baseUrl}/plans/${encodeURIComponent(BB_VERIFY_PLAN_ID)}`,
+        {
+          method: 'GET',
+          headers: {
+            'x-api-version': '2025-01-01',
+            'x-client-id': cfg.appId,
+            'x-client-secret': cfg.secretKey,
+          },
+        }
+      );
+
+      if (!planCheckRes.ok && planCheckRes.status !== 409) {
+        const planCreateRes = await fetch(`${cfg.baseUrl}/plans`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-version': '2025-01-01',
+            'x-client-id': cfg.appId,
+            'x-client-secret': cfg.secretKey,
+          },
+          body: JSON.stringify({
+            plan_id: BB_VERIFY_PLAN_ID,
+            plan_name: 'BeepBoop Verified Badge Monthly',
+            plan_type: 'PERIODIC',
+            plan_currency: 'INR',
+            plan_recurring_amount: 99,
+            plan_max_amount: 99,
+            plan_max_cycles: 60,
+            plan_intervals: 1,
+            plan_interval_type: 'MONTH',
+            plan_note: 'BeepBoop Online ECard Verified Badge Rs 99 monthly autopay',
+          }),
+        });
+        if (!planCreateRes.ok && planCreateRes.status !== 409) {
+          const planErr = (await planCreateRes.json().catch(() => ({}))) as { message?: string };
+          res.status(planCreateRes.status >= 400 ? planCreateRes.status : 502).json({
+            ok: false,
+            error:
+              planErr.message ||
+              'Unable to initialize Cashfree Subscriptions monthly plan. Verify Cashfree Subscriptions is enabled.',
+          });
+          return;
+        }
+      }
+
+      // 2. Create Cashfree ₹99/month recurring subscription
+      const subscriptionId = `BB_SUB_${Date.now().toString(36)}_${crypto
+        .randomBytes(4)
+        .toString('hex')}_${uid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6) || 'u'}`;
+      const expiryIso = new Date(Date.now() + 5 * 365 * 24 * 60 * 60 * 1000).toISOString();
+
+      const cfRes = await fetch(`${cfg.baseUrl}/subscriptions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-version': '2025-01-01',
+          'x-client-id': cfg.appId,
+          'x-client-secret': cfg.secretKey,
+        },
+        body: JSON.stringify({
+          subscription_id: subscriptionId,
+          customer_details: {
+            customer_name: customerName,
+            customer_email: customerEmail,
+            customer_phone: '9999999999',
+          },
+          plan_details: {
+            plan_id: BB_VERIFY_PLAN_ID,
+          },
+          authorization_details: {
+            authorization_amount: 99,
+            authorization_amount_refund: false,
+            payment_methods: ['upi', 'enach', 'card'],
+          },
+          subscription_meta: {
+            return_url: `${rawReturnUrl}${rawReturnUrl.includes('?') ? '&' : '?'}verify_sub_id=${encodeURIComponent(subscriptionId)}`,
+            notification_channel: ['EMAIL'],
+          },
+          subscription_expiry_time: expiryIso,
+          subscription_note: 'BeepBoop Verify Badge Rs 99 monthly autopay',
+        }),
+      });
+
+      const cfData = (await cfRes.json().catch(() => ({}))) as {
+        subscription_id?: string;
+        cf_subscription_id?: string | number;
+        subscription_session_id?: string;
+        subs_session_id?: string;
+        subscription_status?: string;
+        authorisation_details?: { authorization_url?: string };
+        authorization_details?: { authorization_url?: string };
+        auth_link?: string;
+        message?: string;
+      };
+
+      const subsSessionId = cfData.subscription_session_id || cfData.subs_session_id || '';
+      const authUrl =
+        cfData.authorisation_details?.authorization_url ||
+        cfData.authorization_details?.authorization_url ||
+        cfData.auth_link ||
+        '';
+
+      if (!cfRes.ok || (!subsSessionId && !authUrl)) {
+        res.status(cfRes.status >= 400 ? cfRes.status : 502).json({
+          ok: false,
+          error:
+            typeof cfData.message === 'string' && cfData.message.trim()
+              ? `Cashfree Autopay Error: ${cfData.message.trim()}`
+              : 'Unable to initialize Cashfree ₹99/month autopay subscription.',
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        subscriptionId: cfData.subscription_id || subscriptionId,
+        cfSubscriptionId: cfData.cf_subscription_id ? String(cfData.cf_subscription_id) : '',
+        subsSessionId,
+        authUrl,
+        subscriptionStatus: String(cfData.subscription_status || 'INITIALIZED').toUpperCase(),
+        mode: cfg.mode,
+      });
+    } catch {
+      res.status(502).json({
+        ok: false,
+        error: 'Unable to reach Cashfree Subscriptions right now.',
+      });
+    }
+  }
+);
+
+app.post(
+  '/api/subscriptions/cashfree/verify',
+  requireFirebaseAuth,
+  async (req: FirebaseAuthedRequest, res) => {
+    try {
+      const cfg = getCashfreePgConfig();
+      if (!cfg) {
+        res.status(503).json({
+          ok: false,
+          isVerifiedActive: false,
+          error: 'Cashfree Payment Gateway credentials are not configured.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as { subscriptionId?: string };
+      const subscriptionId =
+        typeof body.subscriptionId === 'string' ? body.subscriptionId.trim() : '';
+      if (!/^BB_SUB_[A-Za-z0-9_-]{4,70}$/.test(subscriptionId)) {
+        res.status(400).json({ ok: false, isVerifiedActive: false, error: 'Invalid subscription ID.' });
+        return;
+      }
+
+      const snapshot = await fetchCashfreeSubscriptionSnapshot(cfg, subscriptionId);
+      if (!snapshot.ok) {
+        res.status(snapshot.status >= 400 ? snapshot.status : 502).json({
+          ok: false,
+          isVerifiedActive: false,
+          error: snapshot.error,
+        });
+        return;
+      }
+
+      res.json(snapshot);
+    } catch {
+      res.status(502).json({
+        ok: false,
+        isVerifiedActive: false,
+        error: 'Unable to verify Cashfree subscription status right now.',
+      });
+    }
+  }
+);
+
+app.post(
+  '/api/subscriptions/cashfree/cancel',
+  requireFirebaseAuth,
+  async (req: FirebaseAuthedRequest, res) => {
+    try {
+      const cfg = getCashfreePgConfig();
+      if (!cfg) {
+        res.status(503).json({
+          ok: false,
+          error: 'Cashfree Payment Gateway credentials are not configured.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as { subscriptionId?: string };
+      const subscriptionId =
+        typeof body.subscriptionId === 'string' ? body.subscriptionId.trim() : '';
+      if (!/^BB_SUB_[A-Za-z0-9_-]{4,70}$/.test(subscriptionId)) {
+        res.status(400).json({ ok: false, error: 'Invalid subscription ID.' });
+        return;
+      }
+
+      const manageRes = await fetch(
+        `${cfg.baseUrl}/subscriptions/${encodeURIComponent(subscriptionId)}/manage`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-version': '2025-01-01',
+            'x-client-id': cfg.appId,
+            'x-client-secret': cfg.secretKey,
+          },
+          body: JSON.stringify({
+            subscription_id: subscriptionId,
+            action: 'CANCEL',
+          }),
+        }
+      );
+
+      const manageData = (await manageRes.json().catch(() => ({}))) as { message?: string };
+      if (!manageRes.ok) {
+        res.status(manageRes.status >= 400 ? manageRes.status : 502).json({
+          ok: false,
+          error: manageData.message || 'Unable to cancel Cashfree autopay mandate.',
+        });
+        return;
+      }
+
+      const snapshot = await fetchCashfreeSubscriptionSnapshot(cfg, subscriptionId);
+      if (!snapshot.ok) {
+        res.json({
+          ok: true,
+          subscriptionId,
+          subscriptionStatus: 'CANCELLED',
+          isVerifiedActive: false,
+          keepVerifiedUntilMs: 0,
+        });
+        return;
+      }
+
+      res.json({
+        ...snapshot,
+        keepVerifiedUntilMs: snapshot.nextChargeAtMs,
+        stillVerifiedForPaidPeriod: snapshot.isVerifiedActive,
+      });
+    } catch {
+      res.status(502).json({
+        ok: false,
+        error: 'Unable to cancel Cashfree autopay right now.',
+      });
+    }
+  }
+);
+
+interface LinkPreviewMeta {
+  url: string;
+  domain: string;
+  title?: string;
+  description?: string;
+  imageUrl?: string;
+  siteName?: string;
+}
+
+const linkPreviewCache = new Map<
+  string,
+  { expiresAt: number; data: LinkPreviewMeta }
+>();
+
+function isDisallowedIpAddress(ip: string): boolean {
+  const version = net.isIP(ip);
+  if (version === 4) {
+    const parts = ip.split('.').map((n) => parseInt(n, 10));
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (version === 6) {
+    const lower = ip.toLowerCase();
+    if (lower === '::' || lower === '::1') return true;
+    if (lower.startsWith('fc') || lower.startsWith('fd')) return true;
+    if (lower.startsWith('fe80:') || lower.startsWith('ff')) return true;
+    if (lower.startsWith('::ffff:')) {
+      const mappedV4 = lower.slice(7);
+      if (net.isIPv4(mappedV4)) return isDisallowedIpAddress(mappedV4);
+    }
+    return false;
+  }
+  return true;
+}
+
+async function assertPublicHttpUrl(rawUrl: string): Promise<URL> {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Unsupported protocol.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Credentials in URL are not allowed.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'metadata.google.internal'
+  ) {
+    throw new Error('Restricted hostname.');
+  }
+  if (net.isIP(host)) {
+    throw new Error('Direct IP hosts are not allowed.');
+  }
+  const records = await dns.lookup(host, { all: true });
+  if (!records || records.length === 0) {
+    throw new Error('Host could not be resolved.');
+  }
+  for (const rec of records) {
+    if (isDisallowedIpAddress(rec.address)) {
+      throw new Error('Target resolves to a private network address.');
+    }
+  }
+  return parsed;
+}
+
+function decodeHtmlEntitiesBasic(input: string): string {
+  return input
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractMetaContent(html: string, keys: string[]): string | undefined {
+  const metaTagRegex = /<meta\s+[^>]*>/gi;
+  const tags = html.match(metaTagRegex) || [];
+  for (const tag of tags) {
+    const attrMatch = tag.match(/(?:property|name)=["']([^"']+)["']/i);
+    if (!attrMatch) continue;
+    const attrName = attrMatch[1].trim().toLowerCase();
+    if (!keys.includes(attrName)) continue;
+    const contentMatch = tag.match(/content=["']([^"']*)["']/i);
+    if (contentMatch && contentMatch[1].trim()) {
+      return decodeHtmlEntitiesBasic(contentMatch[1]).slice(0, 260);
+    }
+  }
+  return undefined;
+}
+
+app.post(
+  '/api/link-preview',
+  requireFirebaseAuth,
+  async (req: FirebaseAuthedRequest, res) => {
+    try {
+      const body = (req.body || {}) as { url?: string };
+      const rawUrl = typeof body.url === 'string' ? body.url.trim().slice(0, 1000) : '';
+      if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+        res.status(400).json({ ok: false, error: 'Valid http/https URL required.' });
+        return;
+      }
+
+      const cached = linkPreviewCache.get(rawUrl);
+      if (cached && cached.expiresAt > Date.now()) {
+        res.json({ ok: true, preview: cached.data });
+        return;
+      }
+
+      const validatedUrl = await assertPublicHttpUrl(rawUrl);
+      const domain = validatedUrl.hostname.replace(/^www\./, '').toLowerCase();
+
+      const resp = await fetch(validatedUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(3500),
+        headers: {
+          Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
+          'User-Agent': 'Mozilla/5.0 (compatible; BeepBoopPreview/1.0)',
+        },
+      });
+
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      let title: string | undefined;
+      let description: string | undefined;
+      let imageUrl: string | undefined;
+      let siteName: string | undefined;
+
+      if (resp.ok && (contentType.includes('text/html') || contentType.includes('xhtml'))) {
+        const reader = resp.body?.getReader();
+        let html = '';
+        if (reader) {
+          const decoder = new TextDecoder();
+          let bytes = 0;
+          while (bytes < 220_000) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              bytes += value.byteLength;
+              html += decoder.decode(value, { stream: true });
+              if (/<\/head>/i.test(html)) break;
+            }
+          }
+          try {
+            await reader.cancel();
+          } catch {
+            // Ignore stream close
+          }
+        } else {
+          html = (await resp.text()).slice(0, 220_000);
+        }
+
+        title =
+          extractMetaContent(html, ['og:title', 'twitter:title']) ||
+          (() => {
+            const tMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+            return tMatch ? decodeHtmlEntitiesBasic(tMatch[1]).slice(0, 180) : undefined;
+          })();
+        description = extractMetaContent(html, [
+          'og:description',
+          'twitter:description',
+          'description',
+        ]);
+        siteName = extractMetaContent(html, ['og:site_name', 'application-name']);
+
+        const rawImage = extractMetaContent(html, ['og:image', 'og:image:url', 'twitter:image']);
+        if (rawImage) {
+          try {
+            const resolvedImg = new URL(rawImage, validatedUrl.origin);
+            if (resolvedImg.protocol === 'https:' || resolvedImg.protocol === 'http:') {
+              imageUrl = resolvedImg.toString().slice(0, 800);
+            }
+          } catch {
+            // Ignore malformed og:image
+          }
+        }
+      }
+
+      const data: LinkPreviewMeta = {
+        url: validatedUrl.toString(),
+        domain,
+        ...(title ? { title } : {}),
+        ...(description ? { description } : {}),
+        ...(imageUrl ? { imageUrl } : {}),
+        ...(siteName ? { siteName } : {}),
+      };
+
+      if (linkPreviewCache.size >= 200) {
+        const firstKey = linkPreviewCache.keys().next().value;
+        if (firstKey) linkPreviewCache.delete(firstKey);
+      }
+      linkPreviewCache.set(rawUrl, {
+        expiresAt: Date.now() + 30 * 60_000,
+        data,
+      });
+
+      res.json({ ok: true, preview: data });
+    } catch {
+      res.json({ ok: false });
+    }
+  }
+);
+
 async function startServer() {
   const distDir = path.resolve(__dirname, 'dist');
   const indexHtmlPath = path.join(distDir, 'index.html');
   const hasBuiltDist = fs.existsSync(indexHtmlPath);
   const isProd =
-    process.env.NODE_ENV === 'production' ||
-    process.env.npm_lifecycle_event === 'start' ||
-    (process.env.NODE_ENV !== 'development' && hasBuiltDist);
+    process.env.npm_lifecycle_event !== 'dev' &&
+    (process.env.NODE_ENV === 'production' ||
+      process.env.npm_lifecycle_event === 'start' ||
+      (process.env.NODE_ENV !== 'development' && hasBuiltDist));
+
+  const httpServer = http.createServer(app);
 
   if (!isProd) {
+    const allowedHosts = ['.run.app', 'localhost', '127.0.0.1'];
+    try {
+      const appUrlHost = process.env.APP_URL ? new URL(process.env.APP_URL).hostname : '';
+      if (appUrlHost && !allowedHosts.includes(appUrlHost)) {
+        allowedHosts.push(appUrlHost);
+      }
+    } catch {
+      // Ignore malformed APP_URL
+    }
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+        hmr: false,
+        watch: null,
+        allowedHosts,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -2907,7 +5957,6 @@ async function startServer() {
     });
   }
 
-  const httpServer = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
   httpServer.on('upgrade', (req, socket, head) => {
@@ -2917,9 +5966,16 @@ async function startServer() {
         wss.handleUpgrade(req, socket, head, (ws) => {
           wss.emit('connection', ws, req);
         });
-      } else {
-        socket.destroy();
+        return;
       }
+      const wsProtocol = String(req.headers['sec-websocket-protocol'] || '')
+        .split(',')[0]
+        .trim();
+      if (wsProtocol === 'vite-hmr' || wsProtocol === 'vite-ping') {
+        // Handled by Vite's attached WebSocket listener
+        return;
+      }
+      socket.destroy();
     } catch {
       socket.destroy();
     }
@@ -2963,20 +6019,32 @@ async function startServer() {
           memberSockets.set(identity.uid, new Set());
         }
         memberSockets.get(identity.uid)!.add(ws);
+        lastSeenByMember.set(identity.uid, Date.now());
 
         ws.send(
           JSON.stringify({
             type: 'sync',
             onlineMemberIds: getOnlineMemberIds(),
+            lastSeenByMember: getLastSeenSnapshot(),
             callParticipants: getCallParticipantsList(),
             callStartedAt,
             typingMembers: getTypingMembersList(),
+            groupLock: isServerGroupLockedNow()
+              ? serverGroupLock
+              : {
+                  isLocked: false,
+                  lockedUntilMs: 0,
+                  lockLabel: '',
+                  lockReason: '',
+                  lockedByName: '',
+                },
           })
         );
 
         broadcastToAll({
           type: 'presence:update',
           onlineMemberIds: getOnlineMemberIds(),
+          lastSeenByMember: getLastSeenSnapshot(),
         });
         return;
       }
@@ -3098,8 +6166,32 @@ async function startServer() {
         return;
       }
 
+      if (msg.type === 'group:lock_sync') {
+        if (!member.isFounder) return;
+        const locked = Boolean(msg.isLocked);
+        const lockedUntilMs =
+          locked && typeof msg.lockedUntilMs === 'number' && Number.isFinite(msg.lockedUntilMs)
+            ? Math.max(0, Math.round(msg.lockedUntilMs))
+            : 0;
+        serverGroupLock = {
+          isLocked: locked,
+          lockedUntilMs,
+          lockLabel: typeof msg.lockLabel === 'string' ? msg.lockLabel.slice(0, 80) : '',
+          lockReason: typeof msg.lockReason === 'string' ? msg.lockReason.slice(0, 200) : '',
+          lockedByName: member.fullName,
+        };
+        if (isServerGroupLockedNow()) {
+          endCallForEveryone(member, ws);
+        }
+        broadcastToAll({
+          type: 'group:lock',
+          ...serverGroupLock,
+        });
+        return;
+      }
+
       if (msg.type === 'chat:typing') {
-        if (isWsMemberMutedNow(member)) return;
+        if (isWsMemberMutedNow(member) || isServerGroupLockedNow()) return;
         const isTyping = Boolean(msg.isTyping);
         if (isTyping) {
           const prevTimer = typingTimers.get(member.id);
@@ -3173,6 +6265,17 @@ async function startServer() {
       }
 
       if (msg.type === 'call:join') {
+        if (isServerGroupLockedNow()) {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(
+              JSON.stringify({
+                type: 'call:blocked_group_locked',
+                message: 'Community chat is currently closed. Voice calls are disabled until reopened.',
+              })
+            );
+          }
+          return;
+        }
         const isFirstInCall = callParticipants.size === 0;
         if (isFirstInCall) {
           callStartedAt = Date.now();
@@ -3258,6 +6361,107 @@ async function startServer() {
           fromMemberId: member.id,
           signal: msg.signal,
         });
+        return;
+      }
+
+      // ---------------------------------------------------------------------
+      // Personal 1-on-1 DM Real-Time Signaling (Typing, Receipts, Game VS, Audio/Video Calls)
+      // ---------------------------------------------------------------------
+      if (msg.type === 'dm:typing') {
+        const toMemberId = typeof msg.toMemberId === 'string' ? msg.toMemberId : '';
+        const threadId = typeof msg.threadId === 'string' ? msg.threadId : '';
+        if (!toMemberId || !threadId || toMemberId === member.id) return;
+        sendToMember(toMemberId, {
+          type: 'dm:typing',
+          threadId,
+          fromMemberId: member.id,
+          fullName: member.fullName,
+          isTyping: Boolean(msg.isTyping),
+        });
+        return;
+      }
+
+      if (msg.type === 'dm:seen' || msg.type === 'dm:delivered' || msg.type === 'dm:message:notify') {
+        const toMemberId = typeof msg.toMemberId === 'string' ? msg.toMemberId : '';
+        const threadId = typeof msg.threadId === 'string' ? msg.threadId : '';
+        if (!toMemberId || !threadId || toMemberId === member.id) return;
+        sendToMember(toMemberId, {
+          type: msg.type,
+          threadId,
+          fromMemberId: member.id,
+          messageId: typeof msg.messageId === 'string' ? msg.messageId : undefined,
+          lastReadAtMs: typeof msg.lastReadAtMs === 'number' ? msg.lastReadAtMs : Date.now(),
+        });
+        return;
+      }
+
+      if (msg.type === 'dm:gamevs:sync') {
+        const toMemberId = typeof msg.toMemberId === 'string' ? msg.toMemberId : '';
+        const threadId = typeof msg.threadId === 'string' ? msg.threadId : '';
+        const matchId = typeof msg.matchId === 'string' ? msg.matchId : '';
+        if (!toMemberId || !threadId || !matchId || toMemberId === member.id) return;
+        sendToMember(toMemberId, {
+          type: 'dm:gamevs:sync',
+          threadId,
+          matchId,
+          fromMemberId: member.id,
+          fromMemberName: member.fullName,
+          score: typeof msg.score === 'number' && Number.isFinite(msg.score) ? Math.max(0, Math.round(msg.score)) : 0,
+          coinsDelta: typeof msg.coinsDelta === 'number' && Number.isFinite(msg.coinsDelta) ? Math.max(0, Math.round(msg.coinsDelta)) : 0,
+          finished: Boolean(msg.finished),
+        });
+        return;
+      }
+
+      if (msg.type === 'dm:call:invite') {
+        const toMemberId = typeof msg.toMemberId === 'string' ? msg.toMemberId : '';
+        const threadId = typeof msg.threadId === 'string' ? msg.threadId : '';
+        const callId = typeof msg.callId === 'string' ? msg.callId : '';
+        const mode = msg.mode === 'video' ? 'video' : 'audio';
+        if (!toMemberId || !threadId || !callId || toMemberId === member.id) return;
+        const peerSockets = memberSockets.get(toMemberId);
+        const peerOnline = Boolean(peerSockets && peerSockets.size > 0);
+        if (peerOnline) {
+          sendToMember(toMemberId, {
+            type: 'dm:call:invite',
+            callId,
+            threadId,
+            fromMemberId: member.id,
+            fromMemberName: member.fullName,
+            fromAvatarColor: member.avatarColor,
+            mode,
+            startedAt: Date.now(),
+          });
+        }
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: 'dm:call:peer_status',
+              callId,
+              toMemberId,
+              online: peerOnline,
+            })
+          );
+        }
+        return;
+      }
+
+      if (
+        msg.type === 'dm:call:accept' ||
+        msg.type === 'dm:call:decline' ||
+        msg.type === 'dm:call:end' ||
+        msg.type === 'dm:call:state' ||
+        msg.type === 'dm:call:signal'
+      ) {
+        const toMemberId = typeof msg.toMemberId === 'string' ? msg.toMemberId : '';
+        const callId = typeof msg.callId === 'string' ? msg.callId : '';
+        if (!toMemberId || !callId || toMemberId === member.id) return;
+        sendToMember(toMemberId, {
+          ...msg,
+          fromMemberId: member.id,
+          fromMemberName: member.fullName,
+        });
+        return;
       }
     });
 
@@ -3272,6 +6476,7 @@ async function startServer() {
         set.delete(ws);
         if (set.size === 0) {
           memberSockets.delete(memberId);
+          lastSeenByMember.set(memberId, Date.now());
           if (clearMemberTyping(memberId)) {
             broadcastToAll({
               type: 'chat:typing',
@@ -3286,6 +6491,7 @@ async function startServer() {
           broadcastToAll({
             type: 'presence:update',
             onlineMemberIds: getOnlineMemberIds(),
+            lastSeenByMember: getLastSeenSnapshot(),
           });
         }
       }

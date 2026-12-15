@@ -16,8 +16,15 @@ export interface Attachment {
   dataUrl: string;
   textContent?: string;
   durationSec?: number;
+  posterDataUrl?: string;
+  localVideoId?: string;
+  ownerEmail?: string;
+  localStorageKey?: string;
   kind: 'image' | 'video' | 'audio' | 'text';
   attachmentSource?: 'voice' | 'file';
+  speechHint?: string;
+  uploadStatus?: 'uploading' | 'ready';
+  uploadProgress?: number;
 }
 
 export interface HiddenMessagesState {
@@ -35,22 +42,106 @@ export interface ReplyReference {
 export interface CallLogMetadata {
   event: 'started' | 'ended';
   actorName: string;
+  actorId?: string;
+  mode?: 'audio' | 'video';
   durationSec?: number;
   participantCount?: number;
 }
+
+export type BotChartColorTheme =
+  | 'default'
+  | 'rainbow'
+  | 'mix'
+  | 'sunset'
+  | 'neon'
+  | 'ocean'
+  | 'forest'
+  | 'gold'
+  | 'pastel'
+  | 'custom';
 
 export interface BotChartPoint {
   label: string;
   value: number;
   detail?: string;
+  color?: string;
 }
 
 export interface BotChartData {
   title: string;
   subtitle?: string;
+  insight?: string;
+  accentColor?: string;
+  colorTheme?: BotChartColorTheme;
+  colors?: string[];
   type: 'bar' | 'donut' | 'line';
   unitLabel?: string;
   data: BotChartPoint[];
+}
+
+export type BotColorPreset =
+  | 'default'
+  | 'purple'
+  | 'red'
+  | 'rose'
+  | 'pink'
+  | 'orange'
+  | 'amber'
+  | 'emerald'
+  | 'teal'
+  | 'sky'
+  | 'blue'
+  | 'indigo'
+  | 'slate'
+  | 'rainbow'
+  | 'mix'
+  | 'sunset'
+  | 'neon'
+  | 'gold'
+  | 'ocean'
+  | 'aurora';
+
+export type BotFontStyle =
+  | 'default'
+  | 'serif'
+  | 'mono'
+  | 'handwritten'
+  | 'bold'
+  | 'italic';
+
+export interface BotMessageStyle {
+  textColor?: BotColorPreset | string;
+  bubbleColor?: BotColorPreset | string;
+  fontStyle?: BotFontStyle;
+}
+
+export interface BotProposalData {
+  id: string;
+  title: string;
+  description: string;
+  capabilityKey?:
+    | 'allowCustomColors'
+    | 'allowCustomFonts'
+    | 'allowDetailedCharts'
+    | 'allowWebLinks'
+    | 'allowAdaptiveMemory'
+    | 'guideline';
+  guidelineText?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  requestedByName?: string;
+  resolvedByName?: string;
+  resolvedAtMs?: number;
+}
+
+export interface MrBotConfig {
+  allowCustomColors: boolean;
+  allowCustomFonts: boolean;
+  allowDetailedCharts: boolean;
+  allowWebLinks: boolean;
+  allowAdaptiveMemory: boolean;
+  learnedGuidelines: string[];
+  updatedAtMs?: number;
+  updatedByName?: string;
 }
 
 export type MrBotMemberActionKind =
@@ -77,9 +168,27 @@ export type MrBotAction =
       mutedUntil?: number | null;
       muteLabel?: string;
       reason?: string;
+    }
+  | {
+      type: 'set_group_lock';
+      locked: boolean;
+      isTimed: boolean;
+      lockedUntil: number | null;
+      durationLabel: string;
+      reason?: string;
     };
 
-export type AvailabilityStatus = 'available' | 'focusing' | 'dnd';
+export interface CommunityChatState {
+  isLocked: boolean;
+  lockedUntilMs: number;
+  lockLabel: string;
+  lockReason: string;
+  lockedById: string;
+  lockedByName: string;
+  updatedAt: number;
+}
+
+export type AvailabilityStatus = 'available' | 'focusing' | 'dnd' | 'custom';
 
 export interface LiveLinkMetadata {
   url: string;
@@ -98,6 +207,12 @@ export interface PaymentMetadata {
   isAllMembers?: boolean;
   recipientCount?: number;
   amountPerMember?: number;
+  status?: 'completed' | 'pending' | 'user_dropped' | 'failed';
+  gatewayStatus?: 'SUCCESS' | 'PENDING' | 'USER_DROPPED' | 'FAILED';
+  failureReason?: string;
+  cashfreeOrderId?: string;
+  cfPaymentId?: string;
+  paymentMode?: string;
 }
 
 export type PaymentAppPreference =
@@ -122,6 +237,7 @@ export interface MemberPaymentProfile {
   ifscCode?: string;
   preferredApp: PaymentAppPreference;
   otherUpiApp?: string;
+  pinHash?: string;
   updatedAt: number;
 }
 
@@ -132,6 +248,65 @@ export interface LocationMetadata {
   address?: string;
   purpose?: string;
   googleMapsUrl: string;
+}
+
+export interface PollOption {
+  id: string;
+  label: string;
+  votes: string[];
+}
+
+export interface PollMetadata {
+  question: string;
+  options: PollOption[];
+  allowMultiple: boolean;
+  closed: boolean;
+  createdBy: string;
+  closedAtMs?: number;
+}
+
+export interface GameVsBattleData {
+  matchId: string;
+  challengerId: string;
+  challengerName: string;
+  opponentId: string;
+  opponentName: string;
+  challengerScore: number;
+  opponentScore: number;
+  challengerCoinsDelta?: number;
+  opponentCoinsDelta?: number;
+  challengerFinished?: boolean;
+  opponentFinished?: boolean;
+  status: 'active' | 'finished';
+  winnerId?: string;
+  winnerName?: string;
+  startedAtMs: number;
+  updatedAtMs: number;
+}
+
+export type DirectCallMode = 'audio' | 'video';
+
+export type DirectMessageDeliveryStatus = 'sending' | 'sent' | 'delivered' | 'seen';
+
+export interface DirectChatThread {
+  id: string;
+  participants: string[];
+  blockedBy: Record<string, boolean>;
+  clearedBeforeBy: Record<string, number>;
+  lastReadAtMsBy: Record<string, number>;
+  themeBy: Record<string, string>;
+  updatedAt: number;
+}
+
+export interface DirectCallAlert {
+  callId: string;
+  threadId: string;
+  fromMemberId: string;
+  fromMemberName: string;
+  fromAvatarUrl?: string;
+  fromAvatarColor?: AvatarColorId;
+  mode: DirectCallMode;
+  startedAt: number;
 }
 
 export interface ChatMessage {
@@ -152,12 +327,29 @@ export interface ChatMessage {
   payment?: PaymentMetadata;
   location?: LocationMetadata;
   liveLink?: LiveLinkMetadata;
+  poll?: PollMetadata;
+  gameVs?: GameVsBattleData;
+  alienEvent?: AlienEventMetadata;
   reactions?: Record<string, string[]>;
+  botStyle?: BotMessageStyle;
+  botProposal?: BotProposalData;
   pinned?: boolean;
   pinnedAt?: number;
   pinnedBy?: string;
   pinnedByName?: string;
+  hasPendingWrites?: boolean;
 }
+
+export type SubscriptionStatus =
+  | 'none'
+  | 'INITIALIZED'
+  | 'ACTIVE'
+  | 'ON_HOLD'
+  | 'PAST_DUE'
+  | 'PAUSED'
+  | 'CANCELLED'
+  | 'EXPIRED'
+  | 'FAILED';
 
 export interface MemberProfile {
   id: string;
@@ -169,7 +361,12 @@ export interface MemberProfile {
   avatarColor: AvatarColorId;
   avatarUrl?: string;
   availabilityStatus?: AvailabilityStatus;
+  customStatus?: string;
+  customStatusUpdatedAtMs?: number;
+  customStatusColor?: string;
+  customStatusFont?: string;
   lastReadAtMs?: number;
+  lastSeenAtMs?: number;
   isFounder: boolean;
   isAdmin?: boolean;
   verified: boolean;
@@ -184,6 +381,13 @@ export interface MemberProfile {
   paymentConfigured?: boolean;
   paymentVerified?: boolean;
   paymentIntegrityHash?: string;
+  subscriptionVerified?: boolean;
+  subscriptionId?: string;
+  subscriptionStatus?: SubscriptionStatus;
+  subscriptionNextChargeAtMs?: number;
+  subscriptionLastChargedAtMs?: number;
+  gameBadgeId?: string;
+  gameCoins?: number;
 }
 
 export interface NameChangeRequest {
@@ -276,3 +480,107 @@ export interface CommunityJoinResponse {
   notifications: AppNotification[];
   nameRequests?: NameChangeRequest[];
 }
+
+export type AlienThemeKey =
+  | 'nebula_monday'
+  | 'discovery_tuesday'
+  | 'scifi_wednesday'
+  | 'orbit_thursday'
+  | 'stargazer_friday'
+  | 'alien_saturday'
+  | 'cosmic_sunday';
+
+export type AlienTopicId =
+  | 'cosmic_lounge'
+  | 'icebreakers'
+  | 'weekly_theme'
+  | 'late_night_theories'
+  | 'mini_games';
+
+export type AlienTabId = 'hangouts' | 'games' | 'polls' | 'events';
+
+export type AlienEventKey =
+  | 'saturday_party'
+  | 'wednesday_madness'
+  | 'sunday_chill';
+
+export interface AlienEventMetadata {
+  eventKey: AlienEventKey;
+  title: string;
+  subtitle: string;
+  scheduleLabel: string;
+  dayWindowLabel: string;
+  ctaLabel: string;
+  targetTab: AlienTabId;
+  dateKey: string;
+  themeKey: AlienThemeKey;
+}
+
+export type AlienPollKind = 'poll' | 'survey' | 'weekly_activity' | 'this_or_that';
+
+export type AlienPromptKind =
+  | 'chat'
+  | 'icebreaker'
+  | 'trivia'
+  | 'would_you_rather'
+  | 'weekly_challenge'
+  | 'welcome'
+  | 'about_me'
+  | 'truth_or_dare'
+  | 'confession';
+
+export interface AlienCardData {
+  badgeLabel?: string;
+  promptText?: string;
+  vibeWords?: string;
+  craving?: string;
+  hotTake?: string;
+  talent?: string;
+  optionA?: string;
+  optionB?: string;
+  answerReveal?: string;
+}
+
+export interface AlienState {
+  activeThemeKey: AlienThemeKey;
+  weekKey: string;
+  lastAutoDateKey: string;
+  lastAutoPollAtMs: number;
+  lastAutoIcebreakerAtMs: number;
+  icebreakerCursor: number;
+  updatedById?: string;
+}
+
+export interface AlienPollItem {
+  id: string;
+  kind: AlienPollKind;
+  question: string;
+  description: string;
+  topicTag: string;
+  themeKey: AlienThemeKey | '';
+  options: PollOption[];
+  allowMultiple: boolean;
+  closed: boolean;
+  autoGenerated: boolean;
+  createdBy: string;
+  createdByName: string;
+  createdAt: number;
+  closedAtMs?: number;
+}
+
+export interface AlienHangoutMessage {
+  id: string;
+  topic: AlienTopicId;
+  role: 'user' | 'alien';
+  senderId: string;
+  senderName: string;
+  senderRoleTitle: string;
+  senderVerified: boolean;
+  content: string;
+  promptKind: AlienPromptKind;
+  themeKey: AlienThemeKey | '';
+  cardData?: AlienCardData;
+  reactions?: Record<string, string[]>;
+  createdAt: number;
+}
+

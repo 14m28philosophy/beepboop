@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
+  ChevronLeft,
+  ChevronRight,
   Download,
   ExternalLink,
   Film,
@@ -11,9 +13,11 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { Attachment } from '../types/chat';
+import { formatVideoDuration, useResolvedMediaUrl } from '../utils/localVideoVault';
 
 interface MediaPreviewModalProps {
-  attachment: Attachment | null;
+  mediaItems: Attachment[] | null;
+  initialIndex?: number;
   onClose: () => void;
 }
 
@@ -21,31 +25,104 @@ const MIN_ZOOM = 50;
 const MAX_ZOOM = 400;
 const ZOOM_STEP = 25;
 
+const SlideThumbnail: React.FC<{
+  item: Attachment;
+  isActive: boolean;
+  onClick: () => void;
+}> = ({ item, isActive, onClick }) => {
+  const thumbSrc = item.kind === 'video' ? item.posterDataUrl : item.dataUrl;
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      aria-label={`View ${item.name}`}
+      className={`relative w-12 h-12 rounded-xl overflow-hidden border shrink-0 transition-all cursor-pointer ${
+        isActive
+          ? 'border-purple-300 ring-2 ring-purple-400 scale-105 opacity-100 shadow-lg'
+          : 'border-white/20 opacity-55 hover:opacity-90'
+      }`}
+    >
+      {thumbSrc ? (
+        <img
+          src={thumbSrc}
+          alt={item.name}
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <div className="w-full h-full bg-[#2A1B4D] flex items-center justify-center text-purple-200">
+          {item.kind === 'video' ? (
+            <Film className="w-4 h-4" />
+          ) : (
+            <ImageIcon className="w-4 h-4" />
+          )}
+        </div>
+      )}
+      {item.kind === 'video' && (
+        <span
+          aria-hidden="true"
+          className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-md bg-black/70 text-white flex items-center justify-center"
+        >
+          <Film className="w-2.5 h-2.5" />
+        </span>
+      )}
+    </button>
+  );
+};
+
 export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
-  attachment,
+  mediaItems,
+  initialIndex = 0,
   onClose,
 }) => {
+  const items = mediaItems && mediaItems.length > 0 ? mediaItems : null;
+  const [currentIndex, setCurrentIndex] = useState<number>(initialIndex);
+  const [slideDirection, setSlideDirection] = useState<number>(0);
   const [zoom, setZoom] = useState<number>(100);
   const [baseSize, setBaseSize] = useState<{ width: number; height: number } | null>(
     null
   );
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [videoFailed, setVideoFailed] = useState(false);
+
+  useEffect(() => {
+    if (!items) return;
+    const safeIdx = Math.max(0, Math.min(items.length - 1, initialIndex));
+    setCurrentIndex(safeIdx);
+    setSlideDirection(0);
+  }, [items, initialIndex]);
+
+  const attachment = items ? items[Math.max(0, Math.min(items.length - 1, currentIndex))] : null;
+  const hasMultiple = Boolean(items && items.length > 1);
+  const resolvedMediaSource = useResolvedMediaUrl(attachment);
 
   useEffect(() => {
     setZoom(100);
     setBaseSize(null);
+    setVideoFailed(false);
   }, [attachment?.id]);
 
   useEffect(() => {
-    if (!attachment?.dataUrl) {
+    if (!resolvedMediaSource) {
       setBlobUrl(null);
+      return;
+    }
+
+    if (
+      resolvedMediaSource.startsWith('blob:') ||
+      resolvedMediaSource.startsWith('/api/media/videos/')
+    ) {
+      setBlobUrl(resolvedMediaSource);
       return;
     }
 
     let revoked = false;
     let createdUrl: string | null = null;
 
-    fetch(attachment.dataUrl)
+    fetch(resolvedMediaSource)
       .then((res) => res.blob())
       .then((blob) => {
         if (revoked) return;
@@ -54,7 +131,7 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
       })
       .catch(() => {
         if (!revoked) {
-          setBlobUrl(attachment.dataUrl);
+          setBlobUrl(resolvedMediaSource);
         }
       });
 
@@ -64,7 +141,7 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [attachment?.dataUrl]);
+  }, [resolvedMediaSource]);
 
   const zoomIn = useCallback(() => {
     setZoom((prev) => Math.min(MAX_ZOOM, prev + ZOOM_STEP));
@@ -78,11 +155,29 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
     setZoom(100);
   }, []);
 
+  const goPrev = useCallback(() => {
+    if (!items || items.length <= 1) return;
+    setSlideDirection(-1);
+    setCurrentIndex((prev) => (prev - 1 + items.length) % items.length);
+  }, [items]);
+
+  const goNext = useCallback(() => {
+    if (!items || items.length <= 1) return;
+    setSlideDirection(1);
+    setCurrentIndex((prev) => (prev + 1) % items.length);
+  }, [items]);
+
   useEffect(() => {
     if (!attachment) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
+      } else if (e.key === 'ArrowLeft' && hasMultiple) {
+        e.preventDefault();
+        goPrev();
+      } else if (e.key === 'ArrowRight' && hasMultiple) {
+        e.preventDefault();
+        goNext();
       } else if (e.key === '+' || e.key === '=') {
         e.preventDefault();
         zoomIn();
@@ -97,13 +192,13 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [attachment, onClose, resetZoom, zoomIn, zoomOut]);
+  }, [attachment, goNext, goPrev, hasMultiple, onClose, resetZoom, zoomIn, zoomOut]);
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
     if (!img.naturalWidth || !img.naturalHeight) return;
-    const maxWidth = Math.max(260, window.innerWidth - 72);
-    const maxHeight = Math.max(220, window.innerHeight - 170);
+    const maxWidth = Math.max(260, window.innerWidth - 96);
+    const maxHeight = Math.max(220, window.innerHeight - (hasMultiple ? 230 : 170));
     const scale = Math.min(1, maxWidth / img.naturalWidth, maxHeight / img.naturalHeight);
     setBaseSize({
       width: Math.round(img.naturalWidth * scale),
@@ -122,8 +217,14 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
     }
   };
 
-  const mediaHref = blobUrl || attachment?.dataUrl || '';
-  const sizeKb = attachment ? Math.max(1, Math.round(attachment.size / 1024)) : 0;
+  const mediaHref = blobUrl || resolvedMediaSource || null;
+  const sizeLabel = attachment
+    ? attachment.size >= 1024 * 1024
+      ? `${(attachment.size / (1024 * 1024)).toFixed(1)} MB`
+      : `${Math.max(1, Math.round(attachment.size / 1024))} KB`
+    : '0 KB';
+  const durationLabel =
+    attachment?.kind === 'video' ? formatVideoDuration(attachment.durationSec) : '';
 
   return (
     <AnimatePresence>
@@ -149,11 +250,25 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
                 )}
               </div>
               <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-white truncate max-w-[200px] sm:max-w-md">
+                <h2 className="text-sm font-semibold text-white truncate max-w-[180px] sm:max-w-md">
                   {attachment.name}
                 </h2>
                 <div className="text-xs text-purple-300/85 tabular-nums flex items-center gap-2">
-                  <span>{sizeKb} KB</span>
+                  {hasMultiple && items && (
+                    <>
+                      <span className="font-semibold text-purple-200">
+                        {currentIndex + 1} / {items.length}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                    </>
+                  )}
+                  <span>{sizeLabel}</span>
+                  {durationLabel && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{durationLabel}</span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span>{zoom}%</span>
                 </div>
@@ -171,7 +286,7 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
             </button>
           </header>
 
-          {/* Spacious Fullscreen Media Canvas */}
+          {/* Spacious Fullscreen Slideshow Canvas */}
           <div
             onWheel={handleWheel}
             onClick={(e) => {
@@ -179,55 +294,143 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
                 onClose();
               }
             }}
-            className="flex-1 overflow-auto flex px-4 sm:px-8 pb-24 pt-2"
+            className="relative flex-1 overflow-auto flex px-4 sm:px-14 pb-28 pt-2"
           >
-            {attachment.kind === 'video' ? (
-              <div
-                style={{
-                  width: `${Math.min(100, zoom)}%`,
-                  maxWidth: zoom > 100 ? 'none' : '1120px',
-                  transform: zoom > 100 ? `scale(${zoom / 100})` : undefined,
-                  transformOrigin: 'center center',
-                }}
-                className="m-auto transition-transform duration-150"
-              >
-                <video
-                  src={mediaHref}
-                  controls
-                  autoPlay
-                  playsInline
-                  className="w-full max-h-[76vh] rounded-2xl border border-purple-300/20 bg-black shadow-2xl"
-                />
-              </div>
-            ) : (
-              <motion.img
-                initial={{ opacity: 0, scale: 0.97 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                src={attachment.dataUrl}
-                alt={attachment.name}
-                referrerPolicy="no-referrer"
-                onLoad={handleImageLoad}
-                onDoubleClick={() => setZoom((z) => (z === 100 ? 200 : 100))}
-                style={
-                  baseSize
-                    ? {
-                        width: `${Math.round(baseSize.width * (zoom / 100))}px`,
-                        height: `${Math.round(baseSize.height * (zoom / 100))}px`,
-                      }
-                    : {
-                        maxWidth: zoom === 100 ? '100%' : 'none',
-                        maxHeight: zoom === 100 ? 'calc(100vh - 11rem)' : 'none',
-                        transform: zoom !== 100 ? `scale(${zoom / 100})` : undefined,
-                      }
-                }
-                className="m-auto rounded-2xl object-contain shadow-2xl select-none transition-[width,height] duration-150 cursor-zoom-in"
-              />
+            {hasMultiple && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    goPrev();
+                  }}
+                  aria-label="Previous media"
+                  title="Previous (Left arrow)"
+                  className="fixed left-3 sm:left-5 top-1/2 -translate-y-1/2 z-30 w-10 h-10 sm:w-11 sm:h-11 rounded-full border border-purple-300/25 bg-[#23153E]/85 hover:bg-purple-600/80 text-white shadow-xl backdrop-blur-md flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    goNext();
+                  }}
+                  aria-label="Next media"
+                  title="Next (Right arrow)"
+                  className="fixed right-3 sm:right-5 top-1/2 -translate-y-1/2 z-30 w-10 h-10 sm:w-11 sm:h-11 rounded-full border border-purple-300/25 bg-[#23153E]/85 hover:bg-purple-600/80 text-white shadow-xl backdrop-blur-md flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              </>
             )}
+
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={attachment.id}
+                initial={{
+                  opacity: 0,
+                  x: slideDirection === 0 ? 0 : slideDirection > 0 ? 36 : -36,
+                  scale: 0.98,
+                }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={{
+                  opacity: 0,
+                  x: slideDirection === 0 ? 0 : slideDirection > 0 ? -36 : 36,
+                  scale: 0.98,
+                }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="m-auto flex items-center justify-center"
+              >
+                {attachment.kind === 'video' ? (
+                  <div
+                    style={{
+                      width: `${Math.min(100, zoom)}%`,
+                      maxWidth: zoom > 100 ? 'none' : '1120px',
+                      transform: zoom > 100 ? `scale(${zoom / 100})` : undefined,
+                      transformOrigin: 'center center',
+                    }}
+                    className="m-auto transition-transform duration-150"
+                  >
+                    {mediaHref && !videoFailed ? (
+                      <video
+                        key={mediaHref}
+                        src={mediaHref}
+                        poster={attachment.posterDataUrl || undefined}
+                        controls
+                        autoPlay
+                        playsInline
+                        onError={() => setVideoFailed(true)}
+                        className="w-full max-h-[70vh] rounded-2xl border border-purple-300/20 bg-black shadow-2xl"
+                      />
+                    ) : attachment.posterDataUrl ? (
+                      <div className="relative rounded-2xl overflow-hidden border border-purple-300/20 bg-black shadow-2xl">
+                        <img
+                          src={attachment.posterDataUrl}
+                          alt={attachment.name}
+                          className="w-full max-h-[70vh] object-contain opacity-75"
+                        />
+                        <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/90 to-transparent text-center text-xs text-purple-200">
+                          {videoFailed
+                            ? 'Video stream is unavailable on the server right now. Only the thumbnail is cached.'
+                            : 'Loading video stream…'}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="w-72 sm:w-96 h-60 rounded-2xl border border-purple-300/20 bg-[#1B1033] flex flex-col items-center justify-center gap-2 text-purple-200 text-sm px-4 text-center">
+                        <Film className="w-8 h-8 opacity-80" />
+                        <span>
+                          {videoFailed
+                            ? 'Video clip unavailable — stream cache expired.'
+                            : 'Loading video…'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : (mediaHref || attachment.dataUrl) ? (
+                  <img
+                    src={attachment.dataUrl || mediaHref || undefined}
+                    alt={attachment.name}
+                    referrerPolicy="no-referrer"
+                    onLoad={handleImageLoad}
+                    onDoubleClick={() => setZoom((z) => (z === 100 ? 200 : 100))}
+                    style={
+                      baseSize
+                        ? {
+                            width: `${Math.round(baseSize.width * (zoom / 100))}px`,
+                            height: `${Math.round(baseSize.height * (zoom / 100))}px`,
+                          }
+                        : {
+                            maxWidth: zoom === 100 ? '100%' : 'none',
+                            maxHeight: zoom === 100 ? 'calc(100vh - 14rem)' : 'none',
+                            transform: zoom !== 100 ? `scale(${zoom / 100})` : undefined,
+                          }
+                    }
+                    className="m-auto rounded-2xl object-contain shadow-2xl select-none transition-[width,height] duration-150 cursor-zoom-in"
+                  />
+                ) : null}
+              </motion.div>
+            </AnimatePresence>
           </div>
 
-          {/* Floating Bottom Glass Control Dock */}
-          <div className="pointer-events-none fixed bottom-5 inset-x-0 z-30 flex justify-center px-4">
+          {/* Floating Bottom Slideshow Strip + Glass Control Dock */}
+          <div className="pointer-events-none fixed bottom-4 inset-x-0 z-30 flex flex-col items-center gap-2.5 px-4">
+            {hasMultiple && items && (
+              <div className="pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-2xl border border-purple-300/20 bg-[#1D1135]/85 backdrop-blur-xl shadow-xl max-w-full overflow-x-auto">
+                {items.map((item, idx) => (
+                  <SlideThumbnail
+                    key={item.id || idx}
+                    item={item}
+                    isActive={idx === currentIndex}
+                    onClick={() => {
+                      setSlideDirection(idx > currentIndex ? 1 : -1);
+                      setCurrentIndex(idx);
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+
             <div className="pointer-events-auto inline-flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-2 rounded-2xl border border-purple-300/20 bg-[#23153E]/85 backdrop-blur-xl shadow-2xl">
               <button
                 type="button"

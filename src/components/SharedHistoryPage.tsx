@@ -25,6 +25,8 @@ import {
   PaymentMetadata,
 } from '../types/chat';
 import { PlatformLinkIcon, getUrlHostname } from './PlatformLinkIcon';
+import { formatVideoDuration, useResolvedMediaUrl } from '../utils/localVideoVault';
+import { PoweredByEcoFooter } from './PoweredByEcoFooter';
 
 export type SharedHistorySection =
   | 'overview'
@@ -44,6 +46,36 @@ interface SharedHistoryPageProps {
   onPreviewDocument: (attachment: Attachment) => void;
   onViewLocation: (location: LocationMetadata) => void;
 }
+
+const SharedVideoThumb: React.FC<{ attachment: Attachment }> = ({ attachment }) => {
+  const url = useResolvedMediaUrl(attachment);
+  const durationBadge = formatVideoDuration(attachment.durationSec);
+  return (
+    <>
+      {url ? (
+        <video
+          src={url}
+          poster={attachment.posterDataUrl || undefined}
+          muted
+          playsInline
+          preload="metadata"
+          className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
+        />
+      ) : attachment.posterDataUrl ? (
+        <img
+          src={attachment.posterDataUrl}
+          alt={attachment.name}
+          className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
+        />
+      ) : null}
+      {durationBadge && (
+        <span className="pointer-events-none absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-mono font-bold tabular-nums">
+          {durationBadge}
+        </span>
+      )}
+    </>
+  );
+};
 
 interface MediaArchiveItem {
   key: string;
@@ -628,12 +660,14 @@ export const SharedHistoryPage: React.FC<SharedHistoryPageProps> = ({
                             onClick={() => onPreviewMedia(item.attachment)}
                             className="block w-full aspect-square overflow-hidden bg-black/10 cursor-pointer"
                           >
-                            <img
-                              src={item.attachment.dataUrl}
-                              alt={item.attachment.name}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
+                            {item.attachment.dataUrl ? (
+                              <img
+                                src={item.attachment.dataUrl}
+                                alt={item.attachment.name}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                            ) : null}
                           </button>
                           <div className="px-2.5 py-2 flex items-center justify-between gap-1.5">
                             <div className="min-w-0">
@@ -687,12 +721,7 @@ export const SharedHistoryPage: React.FC<SharedHistoryPageProps> = ({
                             onClick={() => onPreviewMedia(item.attachment)}
                             className="relative block w-full aspect-video overflow-hidden bg-black cursor-pointer"
                           >
-                            <video
-                              src={item.attachment.dataUrl}
-                              muted
-                              playsInline
-                              className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
-                            />
+                            <SharedVideoThumb attachment={item.attachment} />
                             <span className="absolute inset-0 flex items-center justify-center pointer-events-none">
                               <span className="w-11 h-11 rounded-full bg-purple-700/85 text-white flex items-center justify-center shadow-lg">
                                 <Play className="w-5 h-5 ml-0.5" />
@@ -776,7 +805,7 @@ export const SharedHistoryPage: React.FC<SharedHistoryPageProps> = ({
                           <audio
                             controls
                             preload="metadata"
-                            src={item.attachment.dataUrl}
+                            src={item.attachment.dataUrl || undefined}
                             className="h-9 max-w-[230px]"
                           />
                         ) : (
@@ -878,16 +907,60 @@ export const SharedHistoryPage: React.FC<SharedHistoryPageProps> = ({
               ) : (
                 payments.map((item) => {
                   const p = item.payment;
+                  const statusKey: 'completed' | 'pending' | 'user_dropped' | 'failed' =
+                    p.status === 'pending' || p.status === 'user_dropped' || p.status === 'failed'
+                      ? p.status
+                      : 'completed';
+                  const ledgerTheme = {
+                    completed: {
+                      card: 'border-emerald-500/30 bg-emerald-500/10 dark:bg-emerald-500/12',
+                      icon: 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300',
+                      amount: 'text-emerald-800 dark:text-emerald-300',
+                      meta: 'text-emerald-950/80 dark:text-emerald-100/80',
+                      label: 'Success',
+                      noteColor: '',
+                      button: 'border-emerald-500/30 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/15',
+                    },
+                    pending: {
+                      card: 'border-amber-500/40 bg-amber-400/14 dark:bg-amber-400/15',
+                      icon: 'bg-amber-500/25 text-amber-700 dark:text-amber-300',
+                      amount: 'text-amber-700 dark:text-amber-300',
+                      meta: 'text-amber-950/85 dark:text-amber-100/85',
+                      label: 'Pending',
+                      noteColor: 'text-amber-700 dark:text-amber-200',
+                      button: 'border-amber-500/35 text-amber-800 dark:text-amber-200 hover:bg-amber-500/15',
+                    },
+                    user_dropped: {
+                      card: 'border-blue-500/35 bg-blue-500/12 dark:bg-blue-500/14',
+                      icon: 'bg-blue-500/20 text-blue-700 dark:text-blue-300',
+                      amount: 'text-blue-700 dark:text-blue-300',
+                      meta: 'text-blue-950/80 dark:text-blue-100/80',
+                      label: 'User Dropped',
+                      noteColor: 'text-blue-700 dark:text-blue-200',
+                      button: 'border-blue-500/30 text-blue-700 dark:text-blue-200 hover:bg-blue-500/15',
+                    },
+                    failed: {
+                      card: 'border-red-500/35 bg-red-500/10 dark:bg-red-500/14',
+                      icon: 'bg-red-500/20 text-red-700 dark:text-red-300',
+                      amount: 'text-red-700 dark:text-red-300',
+                      meta: 'text-red-900/80 dark:text-red-100/80',
+                      label: 'Failed',
+                      noteColor: 'text-red-700 dark:text-red-200',
+                      button: 'border-red-500/30 text-red-700 dark:text-red-200 hover:bg-red-500/15',
+                    },
+                  }[statusKey];
                   const recipientLabel = p.isAllMembers
                     ? `All Members (${p.recipientCount || 'All'})`
                     : p.recipientName || 'Member';
                   return (
                     <div
                       key={item.key}
-                      className="flex items-center justify-between gap-3 p-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 dark:bg-emerald-500/12 shadow-xs"
+                      className={`flex items-center justify-between gap-3 p-4 rounded-2xl border shadow-xs transition-colors ${ledgerTheme.card}`}
                     >
                       <div className="flex items-start gap-3 min-w-0 flex-1">
-                        <span className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0 mt-0.5">
+                        <span
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${ledgerTheme.icon}`}
+                        >
                           {p.isAllMembers ? (
                             <Users className="w-5 h-5" />
                           ) : (
@@ -899,12 +972,20 @@ export const SharedHistoryPage: React.FC<SharedHistoryPageProps> = ({
                             <div className="text-sm font-bold text-[#130728] dark:text-white truncate">
                               {item.senderName} → {recipientLabel}
                             </div>
-                            <div className="text-base font-black text-emerald-800 dark:text-emerald-300 tabular-nums shrink-0">
+                            <div
+                              className={`text-base font-black tabular-nums shrink-0 ${ledgerTheme.amount}`}
+                            >
                               ₹{p.amount.toLocaleString('en-IN')}
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-emerald-950/80 dark:text-emerald-100/80 tabular-nums">
+                          <div
+                            className={`flex flex-wrap items-center gap-2 text-xs tabular-nums ${ledgerTheme.meta}`}
+                          >
+                            <span className="font-bold uppercase tracking-wider text-[10px]">
+                              {ledgerTheme.label}
+                            </span>
+                            <span aria-hidden="true">·</span>
                             <span>{formatDate(item.createdAt)}</span>
                             <span aria-hidden="true">·</span>
                             <span>{formatTime(item.createdAt)}</span>
@@ -921,6 +1002,17 @@ export const SharedHistoryPage: React.FC<SharedHistoryPageProps> = ({
                               Note: {p.note}
                             </div>
                           )}
+                          {(statusKey === 'failed' || statusKey === 'user_dropped') &&
+                            p.failureReason && (
+                              <div className={`text-xs font-medium truncate ${ledgerTheme.noteColor}`}>
+                                {p.failureReason}
+                              </div>
+                            )}
+                          {statusKey === 'pending' && (
+                            <div className={`text-xs font-medium truncate ${ledgerTheme.noteColor}`}>
+                              Awaiting Cashfree settlement — updates automatically to green
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -929,7 +1021,7 @@ export const SharedHistoryPage: React.FC<SharedHistoryPageProps> = ({
                         onClick={() => onJumpToMessage(item.messageId)}
                         title="View in chat"
                         aria-label="View payment message in chat"
-                        className="p-2.5 rounded-xl border border-emerald-500/30 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/15 transition-colors shrink-0 cursor-pointer"
+                        className={`p-2.5 rounded-xl border transition-colors shrink-0 cursor-pointer ${ledgerTheme.button}`}
                       >
                         <MessageSquare className="w-4 h-4" />
                       </button>
@@ -1091,6 +1183,8 @@ export const SharedHistoryPage: React.FC<SharedHistoryPageProps> = ({
               )}
             </div>
           )}
+
+          <PoweredByEcoFooter className="pt-6 pb-1" />
         </div>
       </div>
     </div>
