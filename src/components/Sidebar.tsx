@@ -28,6 +28,17 @@ import { MrBotAvatar } from './MrBotAvatar';
 import { GameBadgeCrest } from './GameBadgeCrest';
 import { getActiveMemberNote } from '../utils/statusTokenParser';
 
+const MusicNoteIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M12.35 2.75c-.5 0-.9.38-.92.88l-.3 10.22a4.35 4.35 0 0 0-2.48-.53c-2.28.25-3.95 2.02-3.73 3.95.22 1.93 2.24 3.29 4.52 3.04 2.13-.24 3.74-1.82 3.82-3.68l.25-8.46c1.94.75 3.36 2.15 3.6 4.18.08.64.89.78 1.2.21.74-1.36.93-3.44-.04-5.22-.86-1.57-2.41-2.66-3.88-3.64-.5-.33-.89-.65-1.16-.91a.92.92 0 0 0-.88-.04Z" />
+  </svg>
+);
+
 const AVAILABILITY_STATUS_CONFIG: Record<
   AvailabilityStatus,
   {
@@ -144,7 +155,6 @@ interface SidebarProps {
   theme: 'dark' | 'light';
   activeView:
     | 'chat'
-    | 'alien'
     | 'rules'
     | 'call'
     | 'notifications'
@@ -160,6 +170,7 @@ interface SidebarProps {
     | 'notepad'
     | 'gameworld'
     | 'themes'
+    | 'music'
     | 'help_faq';
   memberProfile: MemberProfile | null;
   members: MemberProfile[];
@@ -181,6 +192,7 @@ interface SidebarProps {
   onOpenPersonalAi?: () => void;
   onOpenVerifyBadge?: () => void;
   onOpenGameWorld?: () => void;
+  onOpenMusicStation?: () => void;
   activeChatScope?: 'community' | { type: 'dm'; peerId: string };
   onOpenDirectChat?: (member: MemberProfile) => void;
   onOpenCommunityChat?: () => void;
@@ -222,6 +234,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenPersonalAi,
   onOpenVerifyBadge,
   onOpenGameWorld,
+  onOpenMusicStation,
   activeChatScope = 'community',
   onOpenDirectChat,
   onOpenCommunityChat,
@@ -406,15 +419,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             title={`Personal chat with ${member.fullName}`}
             aria-label={`Personal chat with ${member.fullName}`}
             aria-pressed={isActiveDm}
-            className={`relative shrink-0 self-center w-8 h-8 rounded-xl border backdrop-blur-md flex items-center justify-center transition-all duration-200 cursor-pointer ${
+            className={`relative shrink-0 self-center p-1.5 bg-transparent border-0 flex items-center justify-center transition-transform duration-150 cursor-pointer hover:scale-110 active:scale-95 ${
               isActiveDm
-                ? 'border-purple-600/70 dark:border-purple-300/60 bg-purple-700 text-white dark:bg-purple-500 shadow-[0_4px_14px_rgba(124,58,237,0.38)]'
-                : 'border-purple-500/25 dark:border-purple-300/20 bg-white/45 dark:bg-[#231440]/65 text-purple-800 dark:text-purple-200 hover:bg-purple-600 hover:text-white dark:hover:bg-purple-500 hover:border-purple-500/70 hover:scale-105'
+                ? 'text-purple-700 dark:text-purple-200'
+                : 'text-purple-700/80 dark:text-purple-200/85 hover:text-purple-900 dark:hover:text-white'
             }`}
           >
-            <MessageCircle className="w-3.5 h-3.5" />
+            <MessageCircle className="w-4 h-4" />
             {dmUnread > 0 && !isActiveDm && (
-              <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-[16px] px-1 rounded-full bg-cyan-500 text-[#0B1120] text-[9px] font-extrabold tabular-nums flex items-center justify-center ring-2 ring-[#E3D8F9] dark:ring-[#2E1E50]">
+              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-cyan-500 text-[#0B1120] text-[9px] font-extrabold tabular-nums flex items-center justify-center">
                 {dmUnread > 9 ? '9+' : dmUnread}
               </span>
             )}
@@ -466,27 +479,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            onOpenNotifications();
-            onCloseMobile();
-          }}
-          aria-label={
-            unreadNotificationCount > 0
-              ? `Notifications (${unreadNotificationCount} unread)`
-              : 'Notifications'
-          }
-          title="Notifications"
-          className="relative p-2 rounded-xl text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors cursor-pointer shrink-0"
-        >
-          <Bell className="w-4 h-4" />
-          {unreadNotificationCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-purple-600 dark:bg-purple-400 text-white dark:text-[#1A0E33] text-[10px] font-bold tabular-nums flex items-center justify-center shadow-xs">
-              {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
-            </span>
-          )}
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            className="p-2 rounded-xl text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors cursor-pointer shrink-0"
+          >
+            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onOpenNotifications();
+              onCloseMobile();
+            }}
+            aria-label={
+              unreadNotificationCount > 0
+                ? `Notifications (${unreadNotificationCount} unread)`
+                : 'Notifications'
+            }
+            title="Notifications"
+            className="relative p-2 rounded-xl text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors cursor-pointer shrink-0"
+          >
+            <Bell className="w-4 h-4" />
+            {unreadNotificationCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-purple-600 dark:bg-purple-400 text-white dark:text-[#1A0E33] text-[10px] font-bold tabular-nums flex items-center justify-center shadow-xs">
+                {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* 14M28 Neon World Uploaded Strip Banner with Shiny Gaming Effect */}
@@ -521,7 +546,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Community Invite Code + Live Members */}
       <div className="flex-1 min-h-0 relative flex flex-col">
-        <div className="flex-1 overflow-y-auto px-3 py-3.5 pb-16 space-y-4">
+        <div className="flex-1 overflow-y-auto smooth-chat-scroll px-3 py-3.5 pb-16 space-y-4">
 
         {activeChatScope !== 'community' && onOpenCommunityChat && (
           <button
@@ -919,12 +944,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <button
             type="button"
-            onClick={onToggleTheme}
-            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className="flex-1 h-10 rounded-xl flex items-center justify-center text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20 transition-colors cursor-pointer"
+            onClick={() => {
+              onOpenMusicStation?.();
+              onCloseMobile();
+            }}
+            title="beepboop Music Station"
+            aria-label="Open beepboop Music Station"
+            aria-pressed={activeView === 'music'}
+            className={`flex-1 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+              activeView === 'music'
+                ? 'bg-purple-700 text-white dark:bg-purple-500 shadow-xs'
+                : 'text-purple-800 dark:text-purple-200 hover:text-[#210F3F] dark:hover:text-white hover:bg-purple-300/45 dark:hover:bg-purple-500/20'
+            }`}
           >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            <MusicNoteIcon className="w-[18px] h-[18px]" />
           </button>
 
           <button

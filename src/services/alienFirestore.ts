@@ -18,6 +18,7 @@ import {
   db,
   handleFirestoreError,
   isTransientFirestoreError,
+  logFirestoreListenerError,
 } from '../firebase';
 import type {
   AlienCardData,
@@ -279,7 +280,7 @@ export function subscribeAlienState(onState: (state: AlienState | null) => void)
       if (!auth.currentUser || isPermissionDeniedError(err) || isTransientFirestoreError(err)) {
         return;
       }
-      handleFirestoreError(err, OperationType.GET, path);
+      logFirestoreListenerError(err, OperationType.GET, path);
     }
   );
 }
@@ -299,7 +300,7 @@ export function subscribeAlienPolls(onPolls: (polls: AlienPollItem[]) => void): 
       if (!auth.currentUser || isPermissionDeniedError(err) || isTransientFirestoreError(err)) {
         return;
       }
-      handleFirestoreError(err, OperationType.LIST, path);
+      logFirestoreListenerError(err, OperationType.LIST, path);
     }
   );
 }
@@ -325,7 +326,7 @@ export function subscribeAlienMessages(
       if (!auth.currentUser || isPermissionDeniedError(err) || isTransientFirestoreError(err)) {
         return;
       }
-      handleFirestoreError(err, OperationType.LIST, path);
+      logFirestoreListenerError(err, OperationType.LIST, path);
     }
   );
 }

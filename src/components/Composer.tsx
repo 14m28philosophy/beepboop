@@ -86,6 +86,10 @@ interface ComposerProps {
   activeView?: string;
   chatThemeId?: string;
   themeMode?: 'dark' | 'light';
+  oneTimeMedia?: boolean;
+  onToggleOneTimeMedia?: () => void;
+  alienMode?: boolean;
+  onToggleAlienMode?: () => void;
 }
 
 function formatMuteCountdown(targetMs: number, nowMs: number): string {
@@ -168,6 +172,10 @@ export const Composer: React.FC<ComposerProps> = ({
   activeView = 'chat',
   chatThemeId = 'default-silk',
   themeMode = 'light',
+  oneTimeMedia = false,
+  onToggleOneTimeMedia,
+  alienMode = false,
+  onToggleAlienMode,
 }) => {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
@@ -292,7 +300,7 @@ export const Composer: React.FC<ComposerProps> = ({
   );
 
   const isDirectScope = chatScope === 'direct';
-  const effectiveCanUseBot = canUseBot && !isDirectScope;
+  const effectiveCanUseBot = canUseBot;
   const isEditingMode = Boolean(editingMessage);
   const hasMediaOrLocation = attachments.length > 0 || Boolean(attachedLocation);
   const showBotToggle = effectiveCanUseBot && !hasMediaOrLocation && !isEditingMode;
@@ -554,8 +562,8 @@ export const Composer: React.FC<ComposerProps> = ({
               </span>
             </motion.button>
 
-            {/* Poll */}
-            {onOpenPollModal && (
+            {/* Poll (Community Chat only) */}
+            {!isDirectScope && onOpenPollModal && (
               <motion.button
                 type="button"
                 role="menuitem"
@@ -640,11 +648,39 @@ export const Composer: React.FC<ComposerProps> = ({
           isDragging ? 'ring-2 ring-purple-400/35' : ''
         }`}
       >
-        {/* Top-right @MrBot Toggle (Always purple glow/highlight when Bot Mode is ON) */}
-        {effectiveCanUseBot && (
-          <div className="absolute top-2.5 right-3.5 z-10 overflow-hidden">
-            <AnimatePresence initial={false}>
-              {showBotToggle && (
+        {/* Top-right @MrBot Toggle OR View-Once Circle (1) Media Toggle */}
+        {(effectiveCanUseBot || (stagedMediaAttachments.length > 0 && !isEditingMode && onToggleOneTimeMedia)) && (
+          <div className="absolute top-2.5 right-3.5 z-10 overflow-visible">
+            <AnimatePresence initial={false} mode="wait">
+              {stagedMediaAttachments.length > 0 && !isEditingMode && onToggleOneTimeMedia ? (
+                <motion.button
+                  key="view-once-toggle"
+                  type="button"
+                  initial={{ scale: 0.75, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.75, opacity: 0 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  onClick={() => onToggleOneTimeMedia()}
+                  aria-pressed={oneTimeMedia}
+                  aria-label={
+                    oneTimeMedia
+                      ? 'View-Once media ON (click to disable)'
+                      : 'Enable View-Once media timer (1x)'
+                  }
+                  title={
+                    oneTimeMedia
+                      ? 'View-Once ON — Photo vanishes in 5s, video vanishes after playback'
+                      : 'Send selected photo/video as View-Once (1x)'
+                  }
+                  className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-extrabold tabular-nums transition-all cursor-pointer select-none ${
+                    oneTimeMedia
+                      ? 'bg-purple-600 dark:bg-purple-500 text-white border border-purple-400 shadow-[0_2px_10px_rgba(124,58,237,0.45)] ring-2 ring-purple-400/35'
+                      : 'border-[1.75px] border-dashed border-purple-700/65 dark:border-purple-200/65 text-purple-800 dark:text-purple-100 bg-white/50 dark:bg-[#241642]/60 hover:border-purple-600 hover:bg-purple-500/15'
+                  }`}
+                >
+                  1
+                </motion.button>
+              ) : showBotToggle ? (
                 <motion.button
                   key="mrbot-toggle"
                   type="button"
@@ -675,8 +711,26 @@ export const Composer: React.FC<ComposerProps> = ({
                 >
                   @MrBot
                 </motion.button>
-              )}
+              ) : null}
             </AnimatePresence>
+          </div>
+        )}
+
+        {/* DM Alien Mode Active Banner */}
+        {isDirectScope && alienMode && !isEditingMode && (
+          <div className="mx-3.5 mt-2.5 px-3 py-1.5 rounded-xl border border-purple-500/30 dark:border-purple-300/25 bg-purple-500/10 dark:bg-purple-500/15 flex items-center justify-between gap-2 text-[11px]">
+            <span className="font-semibold text-purple-900 dark:text-purple-100 truncate">
+              Alien Mode ON · Messages vaporize after peer sees them (5s+ reading timer)
+            </span>
+            {onToggleAlienMode && (
+              <button
+                type="button"
+                onClick={onToggleAlienMode}
+                className="text-[11px] font-bold text-purple-700 dark:text-purple-300 hover:underline shrink-0 cursor-pointer"
+              >
+                Turn Off
+              </button>
+            )}
           </div>
         )}
 
@@ -753,7 +807,17 @@ export const Composer: React.FC<ComposerProps> = ({
 
         {/* Attachments Preview */}
         {attachments.length > 0 && (
-          <div className="px-3.5 pt-3 space-y-2">
+          <div className="px-3.5 pt-3 pr-11 space-y-2">
+            {stagedMediaAttachments.length > 0 && oneTimeMedia && (
+              <div className="text-[11px] font-semibold text-purple-700 dark:text-purple-200 flex items-center gap-1.5">
+                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-purple-600 text-white text-[9px] font-extrabold">
+                  1
+                </span>
+                <span>
+                  View-Once active · Photos vanish in 5s, videos vanish after playback
+                </span>
+              </div>
+            )}
             {stagedMediaAttachments.length >= 2 && (
               <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-purple-800 dark:text-purple-200 px-0.5">
                 <span className="inline-flex items-center gap-1.5">
@@ -1312,6 +1376,60 @@ export const Composer: React.FC<ComposerProps> = ({
                   >
                     <MapPin className="w-4 h-4" />
                   </motion.button>
+
+                  {isDirectScope && onToggleAlienMode && (
+                    <motion.button
+                      key="composer-alien-dm"
+                      type="button"
+                      initial={{ x: -24, opacity: 0, scale: 0.72 }}
+                      animate={{
+                        x: 0,
+                        opacity: 1,
+                        scale: 1,
+                        transition: { duration: 0.22, delay: 0.02, ease: [0.22, 1, 0.36, 1] },
+                      }}
+                      exit={{
+                        x: -24,
+                        opacity: 0,
+                        scale: 0.72,
+                        transition: { duration: 0.16, delay: 0.14, ease: [0.4, 0, 1, 1] },
+                      }}
+                      disabled={isRecordingVoice && !disableVoiceComposer}
+                      onClick={() => onToggleAlienMode()}
+                      aria-label={alienMode ? 'Turn off Alien Mode' : 'Turn on Alien Mode (disappearing messages)'}
+                      aria-pressed={alienMode}
+                      title={
+                        alienMode
+                          ? 'Alien Mode ON — messages vaporize after being seen'
+                          : 'Alien Mode — disappearing messages after peer sees them'
+                      }
+                      style={
+                        alienMode
+                          ? {
+                              backgroundColor: themePalette.accentSoftBg,
+                              color: themePalette.accentText,
+                            }
+                          : { color: themePalette.iconColor }
+                      }
+                      className="composer-theme-btn p-2 rounded-xl disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth={1.85}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="w-4 h-4"
+                        aria-hidden="true"
+                      >
+                        <path d="M12 2.5C7.3 2.5 4.2 6.1 4.2 10.6c0 4.8 3.6 9.9 7.8 9.9s7.8-5.1 7.8-9.9C19.8 6.1 16.7 2.5 12 2.5Z" />
+                        <ellipse cx="8.8" cy="11.5" rx="1.9" ry="1.3" transform="rotate(-18 8.8 11.5)" />
+                        <ellipse cx="15.2" cy="11.5" rx="1.9" ry="1.3" transform="rotate(18 15.2 11.5)" />
+                        <path d="M10.2 16.1c.6.45 1.2.65 1.8.65s1.2-.2 1.8-.65" />
+                      </svg>
+                    </motion.button>
+                  )}
                 </>
               )}
             </AnimatePresence>

@@ -91,7 +91,9 @@ export const NotepadPage: React.FC<NotepadPageProps> = ({
   const [activeTab, setActiveTab] = useState<'color' | 'font'>('color');
   const [lockNotice, setLockNotice] = useState<string | null>(null);
 
-  const previewGradId = `notepadGrad-${useId().replace(/:/g, '')}`;
+  const rawPreviewUid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const previewGradId = `notepadGrad-${rawPreviewUid}`;
+  const previewOrbitPathId = `notepadOrbitPath-${rawPreviewUid}`;
 
   useEffect(() => {
     setText(stripNoteEmojis(member.customStatus || ''));
@@ -123,7 +125,7 @@ export const NotepadPage: React.FC<NotepadPageProps> = ({
 
   const previewOrbitPathD = useMemo(() => {
     if (isSnakeCrawl) {
-      return buildSnakeOrbitPathD(70, 70, 54, 4.4, 7);
+      return buildSnakeOrbitPathD(70, 70, 54, 5.6, 6, 3);
     }
     return 'M 70, 70 m -54, 0 a 54,54 0 1,1 108,0 a 54,54 0 1,1 -108,0';
   }, [isSnakeCrawl]);
@@ -347,6 +349,23 @@ export const NotepadPage: React.FC<NotepadPageProps> = ({
                   }`}
                 />
 
+                {isSnakeCrawl && (
+                  <div className="mt-2 py-2 px-3 rounded-xl bg-purple-100/75 dark:bg-purple-900/35 border border-purple-200/80 dark:border-purple-400/20 overflow-hidden">
+                    <div
+                      className="text-sm sm:text-base whitespace-nowrap overflow-x-auto scrollbar-none py-1"
+                      style={{
+                        ...gradientTextStyle,
+                        fontFamily: activeFontObj.fontFamily,
+                        fontWeight: activeFontObj.fontWeight || '900',
+                        letterSpacing: activeFontObj.letterSpacing || '0.07em',
+                        textTransform: activeFontObj.textTransform || 'uppercase',
+                      }}
+                    >
+                      {renderSnakeText(previewText.slice(0, 36))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="mt-2 flex items-center justify-between text-[11px] text-purple-700/85 dark:text-purple-200/80 pt-2 border-t border-purple-200/80 dark:border-purple-400/20">
                   <span className="flex items-center gap-1.5 font-medium">
                     <span
@@ -380,7 +399,7 @@ export const NotepadPage: React.FC<NotepadPageProps> = ({
                           <stop key={idx} offset={s.offset} stopColor={s.color} />
                         ))}
                       </linearGradient>
-                      <path id="notepadOrbitPath" d={previewOrbitPathD} />
+                      <path id={previewOrbitPathId} d={previewOrbitPathD} />
                     </defs>
                     <text
                       className={previewTextFxClass}
@@ -392,7 +411,16 @@ export const NotepadPage: React.FC<NotepadPageProps> = ({
                         textTransform: activeFontObj.textTransform || 'none',
                       }}
                     >
-                      <textPath href="#notepadOrbitPath" startOffset="0%">
+                      <textPath href={`#${previewOrbitPathId}`} startOffset="0%">
+                        {isSnakeCrawl && (
+                          <animate
+                            attributeName="startOffset"
+                            from="0%"
+                            to="33.3333%"
+                            dur="7.5s"
+                            repeatCount="indefinite"
+                          />
+                        )}
                         {statusTokens.map((tok, i) => (
                           <tspan
                             key={i}

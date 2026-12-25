@@ -49,7 +49,7 @@ import { DocumentPreviewModal } from './components/DocumentPreviewModal';
 import { EditProfilePage } from './components/EditProfilePage';
 import { LocationPickerPage, LocationViewerPage } from './components/LocationPickerPage';
 import { MaxMediaLimitModal } from './components/MaxMediaLimitModal';
-import { MediaPreviewModal } from './components/MediaPreviewModal';
+import { EphemeralMediaSession, MediaPreviewModal } from './components/MediaPreviewModal';
 import { MemberActionPage } from './components/MemberActionPage';
 import { MemberActionType } from './components/MemberActionModal';
 import { CustomStatusLightbox } from './components/CustomStatusLightbox';
@@ -65,6 +65,7 @@ import {
   saveChatThemeId,
 } from './utils/chatThemes';
 import { NotepadPage } from './components/NotepadPage';
+import { MusicStationPage } from './components/MusicStationPage';
 import { PersonalAiChatPage } from './components/PersonalAiChatPage';
 import { VerifyBadgePage } from './components/VerifyBadgePage';
 import { getActiveMemberNote } from './utils/statusTokenParser';
@@ -81,8 +82,6 @@ import { BeepBoopLoader } from './components/BeepBoopLoader';
 import { ScreenshotPrivacyShield } from './components/ScreenshotPrivacyShield';
 import { MrBotAvatar } from './components/MrBotAvatar';
 import { VerifiedBadge } from './components/VerifiedBadge';
-import { AlienAvatar } from './components/AlienAvatar';
-import { AlienModePage } from './components/AlienModePage';
 import {
   IncomingCallOverlay,
   VoiceCallAudioMixer,
@@ -117,7 +116,9 @@ import {
   fetchOwnMemberAndEmail,
   getDirectChatThreadId,
   makeId,
+  markCommunityEphemeralViewed,
   markDirectChatSeen,
+  markDirectEphemeralViewed,
   markNotificationDone,
   performMemberAction,
   pushNotification,
@@ -169,7 +170,6 @@ import {
   voteDirectPoll,
 } from './services/communityFirestore';
 import {
-  AlienTabId,
   AppNotification,
   Attachment,
   AvailabilityStatus,
@@ -181,6 +181,7 @@ import {
   CommunityChatState,
   DirectChatThread,
   DirectMessageDeliveryStatus,
+  EphemeralMessageMetadata,
   GameVsBattleData,
   HiddenMessagesState,
   IncomingCallAlert,
@@ -667,7 +668,6 @@ export default function App() {
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
   const [activeView, setActiveView] = useState<
     | 'chat'
-    | 'alien'
     | 'rules'
     | 'call'
     | 'notifications'
@@ -683,6 +683,7 @@ export default function App() {
     | 'notepad'
     | 'gameworld'
     | 'themes'
+    | 'music'
     | 'help_faq'
   >(() => {
     try {
@@ -693,7 +694,12 @@ export default function App() {
     }
   });
   const [viewingLocation, setViewingLocation] = useState<LocationMetadata | null>(null);
-  const [alienInitialTab, setAlienInitialTab] = useState<AlienTabId>('games');
+  const [oneTimeMedia, setOneTimeMedia] = useState(false);
+  const [dmAlienMode, setDmAlienMode] = useState(false);
+  const [ephemeralNowMs, setEphemeralNowMs] = useState(() => Date.now());
+  const [locallyExpiredEphemeralIds, setLocallyExpiredEphemeralIds] = useState<
+    Record<string, true>
+  >({});
   const [paymentSetupReturnView, setPaymentSetupReturnView] = useState<
     'chat' | 'payment' | 'edit_profile' | 'verify_badge'
   >('chat');
@@ -711,6 +717,8 @@ export default function App() {
     items: Attachment[];
     index: number;
   } | null>(null);
+  const [previewEphemeralSession, setPreviewEphemeralSession] =
+    useState<EphemeralMediaSession | null>(null);
   const [pollModalOpen, setPollModalOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [maxMediaExceededModal, setMaxMediaExceededModal] = useState<{
@@ -793,10 +801,18 @@ export default function App() {
   const scrollSyncRafRef = useRef<number | null>(null);
   const scrollSyncTimerRef = useRef<number | null>(null);
   const lastScrollSyncAtRef = useRef<number>(0);
+  const autoViewedAlienIdsRef = useRef<Set<string>>(new Set());
+  const autoDeletedAlienIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     activeChatScopeRef.current = activeChatScope;
   }, [activeChatScope]);
+
+  useEffect(() => {
+    if (oneTimeMedia && !attachments.some((a) => a.kind === 'image' || a.kind === 'video')) {
+      setOneTimeMedia(false);
+    }
+  }, [attachments, oneTimeMedia]);
 
   useEffect(() => {
     activeViewRef.current = activeView;
@@ -973,26 +989,43 @@ export default function App() {
   const isDmBlocked = isPeerBlocked || isBlockedByPeer;
 
   const visibleMessages = useMemo(() => {
-    if (isDmScope) {
-      const clearedBefore =
-        (memberProfile?.id && effectiveDirectThread?.clearedBeforeBy?.[memberProfile.id]) || 0;
-      return directMessages.filter(
-        (m) =>
-          !hiddenIdSet.has(m.id) &&
-          !(clearedBefore > 0 && m.createdAt > 0 && m.createdAt <= clearedBefore)
-      );
-    }
-    return messages.filter(
-      (m) =>
-        !hiddenIdSet.has(m.id) &&
-        !(hiddenState.hiddenBeforeMs > 0 && m.createdAt <= hiddenState.hiddenBeforeMs)
-    );
+    const rawPool = isDmScope
+      ? (() => {
+          const clearedBefore =
+            (memberProfile?.id && effectiveDirectThread?.clearedBeforeBy?.[memberProfile.id]) ||
+            0;
+          return directMessages.filter(
+            (m) =>
+              !hiddenIdSet.has(m.id) &&
+              !(clearedBefore > 0 && m.createdAt > 0 && m.createdAt <= clearedBefore)
+          );
+        })()
+      : messages.filter(
+          (m) =>
+            !hiddenIdSet.has(m.id) &&
+            !(hiddenState.hiddenBeforeMs > 0 && m.createdAt <= hiddenState.hiddenBeforeMs)
+        );
+
+    return rawPool.map((m) => {
+      if (m.ephemeral && locallyExpiredEphemeralIds[m.id]) {
+        return {
+          ...m,
+          ephemeral: {
+            ...m.ephemeral,
+            openedByPeer: true,
+            expiresAtMs: Math.min(m.ephemeral.expiresAtMs || 1, Date.now() - 100),
+          },
+        };
+      }
+      return m;
+    });
   }, [
     directMessages,
     effectiveDirectThread,
     hiddenIdSet,
     hiddenState.hiddenBeforeMs,
     isDmScope,
+    locallyExpiredEphemeralIds,
     memberProfile?.id,
     messages,
   ]);
@@ -2172,6 +2205,78 @@ export default function App() {
     memberProfile,
     sendWsMessage,
   ]);
+
+  // DM Alien Mode: auto-mark peer's unread Alien messages as seen to start reading TTL
+  useEffect(() => {
+    const me = memberProfile;
+    if (!me?.id || !isDmScope || !activeDirectPeer || !activeDirectThreadId) return;
+    if (activeView !== 'chat') return;
+
+    const triggerAlienSeen = () => {
+      if (document.visibilityState !== 'visible') return;
+      for (const m of directMessages) {
+        if (
+          m.senderId === activeDirectPeer.id &&
+          m.ephemeral?.mode === 'message' &&
+          !m.ephemeral.openedByPeer &&
+          !autoViewedAlienIdsRef.current.has(m.id)
+        ) {
+          autoViewedAlienIdsRef.current.add(m.id);
+          void markDirectEphemeralViewed({
+            threadId: activeDirectThreadId,
+            messageId: m.id,
+            myUid: me.id,
+          }).then((res) => {
+            if (!res) {
+              autoViewedAlienIdsRef.current.delete(m.id);
+            }
+          });
+        }
+      }
+    };
+
+    triggerAlienSeen();
+    window.addEventListener('focus', triggerAlienSeen);
+    document.addEventListener('visibilitychange', triggerAlienSeen);
+    return () => {
+      window.removeEventListener('focus', triggerAlienSeen);
+      document.removeEventListener('visibilitychange', triggerAlienSeen);
+    };
+  }, [activeDirectPeer, activeDirectThreadId, activeView, directMessages, isDmScope, memberProfile]);
+
+  // Shared ticker only while any visible message has an active ephemeral countdown
+  useEffect(() => {
+    const hasActiveCountdown = visibleMessages.some((m) =>
+      Boolean(m.ephemeral?.expiresAtMs && !locallyExpiredEphemeralIds[m.id])
+    );
+    if (!hasActiveCountdown) return;
+    setEphemeralNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setEphemeralNowMs(Date.now());
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [locallyExpiredEphemeralIds, visibleMessages]);
+
+  // DM Alien Mode: once an ephemeral text message passes expiresAtMs + 750ms vaporize animation, auto-delete
+  useEffect(() => {
+    const me = memberProfile;
+    if (!me?.id || !isDmScope || !activeDirectThreadId) return;
+    for (const m of directMessages) {
+      const exp = m.ephemeral?.expiresAtMs;
+      if (
+        m.ephemeral?.mode === 'message' &&
+        typeof exp === 'number' &&
+        exp > 0 &&
+        ephemeralNowMs >= exp + 750 &&
+        !autoDeletedAlienIdsRef.current.has(m.id)
+      ) {
+        autoDeletedAlienIdsRef.current.add(m.id);
+        void deleteDirectMessage(activeDirectThreadId, m.id).catch(() => {
+          autoDeletedAlienIdsRef.current.delete(m.id);
+        });
+      }
+    }
+  }, [activeDirectThreadId, directMessages, ephemeralNowMs, isDmScope, memberProfile]);
 
   // Subscribe to Community Group Code ONLY for verified profiles (enforced by Firestore Rules)
   useEffect(() => {
@@ -3418,7 +3523,8 @@ export default function App() {
       liveLink?: LiveLinkMetadata,
       payment?: PaymentMetadata,
       location?: LocationMetadata,
-      poll?: PollMetadata
+      poll?: PollMetadata,
+      ephemeral?: EphemeralMessageMetadata
     ): Promise<boolean> => {
       const me = memberProfileRef.current;
       if (!me) return false;
@@ -3559,6 +3665,7 @@ export default function App() {
             liveLink,
             location,
             poll,
+            ephemeral,
           });
           sendWsMessage({
             type: 'dm:message:notify',
@@ -3577,6 +3684,7 @@ export default function App() {
             payment,
             location,
             poll,
+            ephemeral,
           });
 
           if (wantsBot && canInvokeBot && idToken) {
@@ -3592,9 +3700,7 @@ export default function App() {
 
         return true;
       } catch (err) {
-        showInfoNotice(
-          err instanceof Error ? err.message : 'Unable to send message right now.'
-        );
+        showInfoNotice(extractFriendlyFirestoreMessage(err));
         return false;
       } finally {
         setIsModerating(false);
@@ -3666,6 +3772,40 @@ export default function App() {
     );
     const messageContent = text;
 
+    const mediaAttachments = (outgoingAttachments || []).filter(
+      (a) => a.kind === 'image' || a.kind === 'video'
+    );
+    let outgoingEphemeral: EphemeralMessageMetadata | undefined;
+    if (oneTimeMedia && mediaAttachments.length > 0) {
+      const hasVideo = mediaAttachments.some((a) => a.kind === 'video');
+      const maxVideoDur = hasVideo
+        ? Math.max(
+            5,
+            ...mediaAttachments
+              .filter((a) => a.kind === 'video')
+              .map((a) => Math.ceil(a.durationSec || 5))
+          )
+        : 0;
+      outgoingEphemeral = {
+        mode: hasVideo ? 'video' : 'picture',
+        ttlSec: hasVideo ? Math.min(360, maxVideoDur + 10) : 5,
+        ...(hasVideo ? { videoDurationSec: maxVideoDur } : {}),
+        openedByPeer: false,
+      };
+    } else if (
+      isDmScope &&
+      dmAlienMode &&
+      !resolvedLocation &&
+      (messageContent.length > 0 || Boolean(outgoingAttachments?.length))
+    ) {
+      const readingTtl = Math.max(6, Math.min(180, Math.ceil(messageContent.length / 14) + 5));
+      outgoingEphemeral = {
+        mode: 'message',
+        ttlSec: readingTtl,
+        openedByPeer: false,
+      };
+    }
+
     void dispatchChatMessage(
       messageContent,
       outgoingAttachments,
@@ -3673,16 +3813,85 @@ export default function App() {
       isUsingBot,
       undefined,
       undefined,
-      resolvedLocation
+      resolvedLocation,
+      undefined,
+      outgoingEphemeral
     ).then((ok) => {
       if (ok) {
         setInput('');
         setAttachments([]);
         setAttachedLocation(null);
         setReplyingTo(null);
+        setOneTimeMedia(false);
       }
     });
   };
+
+  const handleToggleDmAlienMode = useCallback(async () => {
+    const me = memberProfileRef.current;
+    if (!me || activeChatScopeRef.current === 'community') return;
+    const next = !dmAlienMode;
+    setDmAlienMode(next);
+    const noticeText = next
+      ? `[ALIEN_MODE_NOTICE] ${me.fullName} turned ON Alien Mode — seen messages will vaporize`
+      : `[ALIEN_MODE_NOTICE] ${me.fullName} turned OFF Alien Mode`;
+    await dispatchChatMessage(noticeText);
+  }, [dispatchChatMessage, dmAlienMode]);
+
+  const handleOpenEphemeralMedia = useCallback(
+    (msg: ChatMessage, mediaAttachments: Attachment[]) => {
+      const me = memberProfileRef.current;
+      if (!me?.id || !msg.ephemeral || mediaAttachments.length === 0) return;
+      if (msg.senderId === me.id) return;
+      if (locallyExpiredEphemeralIds[msg.id]) return;
+      if (
+        msg.ephemeral.expiresAtMs &&
+        msg.ephemeral.expiresAtMs > 0 &&
+        Date.now() >= msg.ephemeral.expiresAtMs
+      ) {
+        setLocallyExpiredEphemeralIds((prev) => ({ ...prev, [msg.id]: true }));
+        return;
+      }
+
+      const mode: 'picture' | 'video' =
+        msg.ephemeral.mode === 'video' || mediaAttachments.some((a) => a.kind === 'video')
+          ? 'video'
+          : 'picture';
+      const initialSession: EphemeralMediaSession = {
+        messageId: msg.id,
+        mode,
+        ttlSec: msg.ephemeral.ttlSec || 5,
+        videoDurationSec: msg.ephemeral.videoDurationSec,
+        expiresAtMs: msg.ephemeral.expiresAtMs,
+      };
+      setPreviewEphemeralSession(initialSession);
+      setPreviewMediaState({ items: mediaAttachments, index: 0 });
+
+      if (!msg.ephemeral.openedByPeer) {
+        const scope = activeChatScopeRef.current;
+        const promise =
+          scope !== 'community'
+            ? markDirectEphemeralViewed({
+                threadId: getDirectChatThreadId(me.id, scope.peerId),
+                messageId: msg.id,
+                myUid: me.id,
+              })
+            : markCommunityEphemeralViewed({
+                messageId: msg.id,
+                myUid: me.id,
+              });
+
+        void promise.then((res) => {
+          if (res?.expiresAtMs) {
+            setPreviewEphemeralSession((curr) =>
+              curr && curr.messageId === msg.id ? { ...curr, expiresAtMs: res.expiresAtMs } : curr
+            );
+          }
+        });
+      }
+    },
+    [locallyExpiredEphemeralIds]
+  );
 
   const handleSendPayment = async (
     payment: PaymentMetadata,
@@ -4286,9 +4495,7 @@ export default function App() {
     if (scope !== 'community' && me?.id) {
       const threadId = getDirectChatThreadId(me.id, scope.peerId);
       void Promise.all(ids.map((id) => deleteDirectMessage(threadId, id))).catch((err) => {
-        showInfoNotice(
-          err instanceof Error ? err.message : 'Unable to delete message.'
-        );
+        showInfoNotice(extractFriendlyFirestoreMessage(err));
       });
       return;
     }
@@ -4297,9 +4504,7 @@ export default function App() {
         setUnreadReplyIds((prev) => prev.filter((id) => !ids.includes(id)));
       })
       .catch((err) => {
-        showInfoNotice(
-          err instanceof Error ? err.message : 'Unable to delete message.'
-        );
+        showInfoNotice(extractFriendlyFirestoreMessage(err));
       });
   }, [deleteChoiceModal, showInfoNotice]);
 
@@ -4317,9 +4522,7 @@ export default function App() {
       setSelectedMessageIds([]);
       showInfoNotice('All messages in this personal chat were cleared for you.');
     } catch (err) {
-      showInfoNotice(
-        err instanceof Error ? err.message : 'Unable to clear personal chat history.'
-      );
+      showInfoNotice(extractFriendlyFirestoreMessage(err));
     }
   }, [showInfoNotice]);
 
@@ -4339,9 +4542,7 @@ export default function App() {
           : `Unblocked ${peer?.fullName || 'this member'}.`
       );
     } catch (err) {
-      showInfoNotice(
-        err instanceof Error ? err.message : 'Unable to update block setting.'
-      );
+      showInfoNotice(extractFriendlyFirestoreMessage(err));
     }
   }, [showInfoNotice]);
 
@@ -4362,6 +4563,8 @@ export default function App() {
     setReplyingTo(null);
     setEditingMessage(null);
     setBotMode(false);
+    setOneTimeMedia(false);
+    setDmAlienMode(false);
     setActiveGameVsMessageId(null);
     setDmUnreadByPeerId((prev) => {
       if (!prev[peer.id]) return prev;
@@ -4386,6 +4589,8 @@ export default function App() {
     setSelectedMessageIds([]);
     setReplyingTo(null);
     setEditingMessage(null);
+    setOneTimeMedia(false);
+    setDmAlienMode(false);
     setActiveGameVsMessageId(null);
   }, [stopLocalTypingSignal]);
 
@@ -5831,6 +6036,7 @@ export default function App() {
           onOpenPersonalAi={() => setActiveView('personal_ai')}
           onOpenVerifyBadge={() => setActiveView('verify_badge')}
           onOpenGameWorld={() => setActiveView('gameworld')}
+          onOpenMusicStation={() => setActiveView('music')}
           activeChatScope={activeChatScope}
           onOpenDirectChat={handleOpenDirectChat}
           onOpenCommunityChat={handleOpenCommunityChat}
@@ -6050,21 +6256,7 @@ export default function App() {
                         <Video className="w-4 h-4" />
                       </button>
                     </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHeaderMenuOpen(false);
-                        setAlienInitialTab('games');
-                        setActiveView('alien');
-                      }}
-                      aria-label="Open Alien Mode"
-                      title="Alien Mode · Games, About Me, Polls & Night Parties"
-                      className="inline-flex items-center justify-center w-9 h-9 rounded-xl hover:bg-white/15 transition-colors cursor-pointer"
-                    >
-                      <AlienAvatar size={23} />
-                    </button>
-                  )}
+                  ) : null}
 
                   <div ref={headerMenuRef} className="relative shrink-0">
                     <button
@@ -6351,14 +6543,7 @@ export default function App() {
                   transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
                   className="flex-1 min-h-0 min-w-0 flex flex-col"
                 >
-                  {activeView === 'alien' && memberProfile ? (
-                    <AlienModePage
-                      member={memberProfile}
-                      members={members}
-                      initialTab={alienInitialTab}
-                      onBackToChat={() => setActiveView('chat')}
-                    />
-                  ) : activeView === 'themes' ? (
+                  {activeView === 'themes' ? (
                     <ThemeGalleryPage
                       selectedThemeId={activeChatThemeId}
                       themeMode={theme}
@@ -6381,6 +6566,8 @@ export default function App() {
                       onUpdateGameBadge={(badgeId) => void handleUpdateGameBadge(badgeId)}
                       onUpdateGameCoins={(coins) => void handleUpdateGameCoins(coins)}
                     />
+                  ) : activeView === 'music' ? (
+                    <MusicStationPage onBackToChat={() => setActiveView('chat')} />
                   ) : activeView === 'verify_badge' ? (
                     <VerifyBadgePage
                       member={memberProfile}
@@ -6476,7 +6663,6 @@ export default function App() {
                         setPaymentSetupReturnView('edit_profile');
                         setActiveView('payment_setup');
                       }}
-                      onUpdateGameBadge={(badgeId) => void handleUpdateGameBadge(badgeId)}
                       onBackToChat={() => setActiveView('chat')}
                     />
                   ) : activeView === 'notifications' ? (
@@ -7096,12 +7282,10 @@ export default function App() {
                                   themeMode={theme}
                                   chatScope={isDmScope ? 'direct' : 'community'}
                                   dmDeliveryStatus={getDmDeliveryStatus(msg)}
+                                  ephemeralNowMs={ephemeralNowMs}
+                                  onOpenEphemeralMedia={handleOpenEphemeralMedia}
                                   onJoinGameVs={() => setActiveGameVsMessageId(msg.id)}
                                   onResolveGameVs={(m) => void handleResolveGameVs(m.id)}
-                                  onOpenAlienMode={(tab) => {
-                                    setAlienInitialTab(tab || 'games');
-                                    setActiveView('alien');
-                                  }}
                                   selectionMode={selectedMessageIds.length > 0}
                                   isSelected={selectedMessageIds.includes(msg.id)}
                                   replyCount={replyCountByTargetId[msg.id] || 0}
@@ -7522,6 +7706,12 @@ export default function App() {
                     botMode={!isDmScope && canUseBot && botMode}
                     chatThemeId={activeChatThemeId}
                     themeMode={theme}
+                    oneTimeMedia={oneTimeMedia}
+                    onToggleOneTimeMedia={() => setOneTimeMedia((prev) => !prev)}
+                    alienMode={isDmScope ? dmAlienMode : false}
+                    onToggleAlienMode={
+                      isDmScope ? () => void handleToggleDmAlienMode() : undefined
+                    }
                     onToggleBotMode={() =>
                       setBotMode((prev) => {
                         if (isDmScope || attachments.length > 0 || attachedLocation) {
@@ -7558,7 +7748,14 @@ export default function App() {
         <MediaPreviewModal
           mediaItems={previewMediaState?.items || null}
           initialIndex={previewMediaState?.index ?? 0}
-          onClose={() => setPreviewMediaState(null)}
+          ephemeralSession={previewEphemeralSession}
+          onEphemeralVaporized={(msgId) =>
+            setLocallyExpiredEphemeralIds((prev) => ({ ...prev, [msgId]: true }))
+          }
+          onClose={() => {
+            setPreviewMediaState(null);
+            setPreviewEphemeralSession(null);
+          }}
         />
 
         {/* Poll Creator Modal */}

@@ -3201,6 +3201,603 @@ app.get('/api/capabilities', (_req, res) => {
   });
 });
 
+const musicSearchCache = new Map<string, { expiresAt: number; payload: unknown }>();
+const MUSIC_SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const MUSIC_SEARCH_CACHE_MAX_ENTRIES = 200;
+
+const JIOSAAVN_DES_IP = [
+  58, 50, 42, 34, 26, 18, 10, 2, 60, 52, 44, 36, 28, 20, 12, 4,
+  62, 54, 46, 38, 30, 22, 14, 6, 64, 56, 48, 40, 32, 24, 16, 8,
+  57, 49, 41, 33, 25, 17, 9, 1, 59, 51, 43, 35, 27, 19, 11, 3,
+  61, 53, 45, 37, 29, 21, 13, 5, 63, 55, 47, 39, 31, 23, 15, 7,
+];
+const JIOSAAVN_DES_FP = [
+  40, 8, 48, 16, 56, 24, 64, 32, 39, 7, 47, 15, 55, 23, 63, 31,
+  38, 6, 46, 14, 54, 22, 62, 30, 37, 5, 45, 13, 53, 21, 61, 29,
+  36, 4, 44, 12, 52, 20, 60, 28, 35, 3, 43, 11, 51, 19, 59, 27,
+  34, 2, 42, 10, 50, 18, 58, 26, 33, 1, 41, 9, 49, 17, 57, 25,
+];
+const JIOSAAVN_DES_E = [
+  32, 1, 2, 3, 4, 5, 4, 5, 6, 7, 8, 9,
+  8, 9, 10, 11, 12, 13, 12, 13, 14, 15, 16, 17,
+  16, 17, 18, 19, 20, 21, 20, 21, 22, 23, 24, 25,
+  24, 25, 26, 27, 28, 29, 28, 29, 30, 31, 32, 1,
+];
+const JIOSAAVN_DES_P = [
+  16, 7, 20, 21, 29, 12, 28, 17, 1, 15, 23, 26, 5, 18, 31, 10,
+  2, 8, 24, 14, 32, 27, 3, 9, 19, 13, 30, 6, 22, 11, 4, 25,
+];
+const JIOSAAVN_DES_PC1 = [
+  57, 49, 41, 33, 25, 17, 9, 1, 58, 50, 42, 34, 26, 18,
+  10, 2, 59, 51, 43, 35, 27, 19, 11, 3, 60, 52, 44, 36,
+  63, 55, 47, 39, 31, 23, 15, 7, 62, 54, 46, 38, 30, 22,
+  14, 6, 61, 53, 45, 37, 29, 21, 13, 5, 28, 20, 12, 4,
+];
+const JIOSAAVN_DES_PC2 = [
+  14, 17, 11, 24, 1, 5, 3, 28, 15, 6, 21, 10, 23, 19, 12, 4,
+  26, 8, 16, 7, 27, 20, 13, 2, 41, 52, 31, 37, 47, 55, 30, 40,
+  51, 45, 33, 48, 44, 49, 39, 56, 34, 53, 46, 42, 50, 36, 29, 32,
+];
+const JIOSAAVN_DES_SHIFTS = [1, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1];
+const JIOSAAVN_DES_SBOX = [
+  [14,4,13,1,2,15,11,8,3,10,6,12,5,9,0,7,0,15,7,4,14,2,13,1,10,6,12,11,9,5,3,8,4,1,14,8,13,6,2,11,15,12,9,7,3,10,5,0,15,12,8,2,4,9,1,7,5,11,3,14,10,0,6,13],
+  [15,1,8,14,6,11,3,4,9,7,2,13,12,0,5,10,3,13,4,7,15,2,8,14,12,0,1,10,6,9,11,5,0,14,7,11,10,4,13,1,5,8,12,6,9,3,2,15,13,8,10,1,3,15,4,2,11,6,7,12,0,5,14,9],
+  [10,0,9,14,6,3,15,5,1,13,12,7,11,4,2,8,13,7,0,9,3,4,6,10,2,8,5,14,12,11,15,1,13,6,4,9,8,15,3,0,11,1,2,12,5,10,14,7,1,10,13,0,6,9,8,7,4,15,14,3,11,5,2,12],
+  [7,13,14,3,0,6,9,10,1,2,8,5,11,12,4,15,13,8,11,5,6,15,0,3,4,7,2,12,1,10,14,9,10,6,9,0,12,11,7,13,15,1,3,14,5,2,8,4,3,15,0,6,10,1,13,8,9,4,5,11,12,7,2,14],
+  [2,12,4,1,7,10,11,6,8,5,3,15,13,0,14,9,14,11,2,12,4,7,13,1,5,0,15,10,3,9,8,6,4,2,1,11,10,13,7,8,15,9,12,5,6,3,0,14,11,8,12,7,1,14,2,13,6,15,0,9,10,4,5,3],
+  [12,1,10,15,9,2,6,8,0,13,3,4,14,7,5,11,10,15,4,2,7,12,9,5,6,1,13,14,0,11,3,8,9,14,15,5,2,8,12,3,7,0,4,10,1,13,11,6,4,3,2,12,9,5,15,10,11,14,1,7,6,0,8,13],
+  [4,11,2,14,15,0,8,13,3,12,9,7,5,10,6,1,13,0,11,7,4,9,1,10,14,3,5,12,2,15,8,6,1,4,11,13,12,3,7,14,10,15,6,8,0,5,9,2,6,11,13,8,1,4,10,7,9,5,0,15,14,2,3,12],
+  [13,2,8,4,6,15,11,1,10,9,3,14,5,0,12,7,1,15,13,8,10,3,7,4,12,5,6,11,0,14,9,2,7,11,4,1,9,12,14,2,0,6,10,13,15,3,5,8,2,1,14,7,4,10,8,13,15,12,9,0,3,5,6,11],
+];
+
+const JIOSAAVN_DES_SUBKEYS = (() => {
+  const key = Buffer.from('38346591', 'utf8');
+  const getBit = (buf: Buffer, pos1: number) => (buf[(pos1 - 1) >> 3] >> (7 - ((pos1 - 1) & 7))) & 1;
+  let c = 0;
+  let d = 0;
+  for (let i = 0; i < 28; i++) c = (c << 1) | getBit(key, JIOSAAVN_DES_PC1[i]);
+  for (let i = 28; i < 56; i++) d = (d << 1) | getBit(key, JIOSAAVN_DES_PC1[i]);
+  const rot28 = (v: number, n: number) => ((v << n) | (v >>> (28 - n))) & 0xfffffff;
+  const subkeys: [number, number][] = [];
+  for (let r = 0; r < 16; r++) {
+    c = rot28(c, JIOSAAVN_DES_SHIFTS[r]);
+    d = rot28(d, JIOSAAVN_DES_SHIFTS[r]);
+    let hi = 0;
+    let lo = 0;
+    for (let i = 0; i < 24; i++) {
+      const p = JIOSAAVN_DES_PC2[i];
+      const bit = p <= 28 ? (c >>> (28 - p)) & 1 : (d >>> (56 - p)) & 1;
+      hi = (hi << 1) | bit;
+    }
+    for (let i = 24; i < 48; i++) {
+      const p = JIOSAAVN_DES_PC2[i];
+      const bit = p <= 28 ? (c >>> (28 - p)) & 1 : (d >>> (56 - p)) & 1;
+      lo = (lo << 1) | bit;
+    }
+    subkeys.push([hi >>> 0, lo >>> 0]);
+  }
+  return subkeys;
+})();
+
+function decryptJioSaavnUrl(encryptedBase64: string): string {
+  if (!encryptedBase64 || typeof encryptedBase64 !== 'string') return '';
+  try {
+    const data = Buffer.from(encryptedBase64.trim(), 'base64');
+    if (data.length < 8 || data.length % 8 !== 0) return '';
+    const out = Buffer.alloc(data.length);
+    for (let offset = 0; offset < data.length; offset += 8) {
+      let l = 0;
+      let r = 0;
+      for (let i = 0; i < 32; i++) {
+        const p = JIOSAAVN_DES_IP[i] - 1;
+        l = ((l << 1) | ((data[offset + (p >> 3)] >> (7 - (p & 7))) & 1)) >>> 0;
+      }
+      for (let i = 32; i < 64; i++) {
+        const p = JIOSAAVN_DES_IP[i] - 1;
+        r = ((r << 1) | ((data[offset + (p >> 3)] >> (7 - (p & 7))) & 1)) >>> 0;
+      }
+      for (let round = 15; round >= 0; round--) {
+        const [khi, klo] = JIOSAAVN_DES_SUBKEYS[round];
+        let eHi = 0;
+        let eLo = 0;
+        for (let i = 0; i < 24; i++) eHi = ((eHi << 1) | ((r >>> (32 - JIOSAAVN_DES_E[i])) & 1)) >>> 0;
+        for (let i = 24; i < 48; i++) eLo = ((eLo << 1) | ((r >>> (32 - JIOSAAVN_DES_E[i])) & 1)) >>> 0;
+        eHi = (eHi ^ khi) >>> 0;
+        eLo = (eLo ^ klo) >>> 0;
+        let sOut = 0;
+        for (let b = 0; b < 8; b++) {
+          const six = b < 4 ? (eHi >>> (18 - b * 6)) & 0x3f : (eLo >>> (18 - (b - 4) * 6)) & 0x3f;
+          const row = ((six & 0x20) >> 4) | (six & 1);
+          const col = (six >> 1) & 0x0f;
+          sOut = ((sOut << 4) | JIOSAAVN_DES_SBOX[b][row * 16 + col]) >>> 0;
+        }
+        let fRes = 0;
+        for (let i = 0; i < 32; i++) fRes = ((fRes << 1) | ((sOut >>> (32 - JIOSAAVN_DES_P[i])) & 1)) >>> 0;
+        const nextR = (l ^ fRes) >>> 0;
+        l = r;
+        r = nextR;
+      }
+      for (let i = 0; i < 64; i++) {
+        const p = JIOSAAVN_DES_FP[i];
+        const bit = p <= 32 ? (r >>> (32 - p)) & 1 : (l >>> (64 - p)) & 1;
+        out[offset + (i >> 3)] |= bit << (7 - (i & 7));
+      }
+    }
+    const pad = out[out.length - 1];
+    const unpadded = pad >= 1 && pad <= 8 ? out.subarray(0, out.length - pad) : out;
+    const decoded = unpadded.toString('utf8').replace(/^http:\/\//i, 'https://').trim();
+    return decoded.startsWith('https://') ? decoded : '';
+  } catch {
+    return '';
+  }
+}
+
+function decodeHtmlEntities(input: unknown): string {
+  if (typeof input !== 'string' || !input) return '';
+  return input
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;|&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
+    .trim();
+}
+
+interface NormalizedMusicResult {
+  id: string;
+  name: string;
+  title: string;
+  album: { name: string };
+  duration: number;
+  primaryArtists: string;
+  artists: { primary: Array<{ name: string }> };
+  image: Array<{ quality: string; url: string }>;
+  downloadUrl: Array<{ quality: string; url: string }>;
+  source: string;
+}
+
+function normalizeSongDedupKey(title: string, artist: string): string {
+  const cleanTitle = title
+    .toLowerCase()
+    .replace(/\(.*?\)|\[.*?\]/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const cleanArtist = artist
+    .split(',')[0]
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `${cleanTitle}::${cleanArtist}`;
+}
+
+function mapJioSaavnRawItems(rows: Array<Record<string, unknown>>, sourceLabel = 'JioSaavn'): NormalizedMusicResult[] {
+  return rows
+    .map((item): NormalizedMusicResult | null => {
+      const enc = typeof item.encrypted_media_url === 'string' ? item.encrypted_media_url : '';
+      const baseUrl = decryptJioSaavnUrl(enc);
+      const previewFallback =
+        typeof item.media_preview_url === 'string'
+          ? item.media_preview_url.replace(/^http:\/\//i, 'https://')
+          : '';
+      const downloadUrl: Array<{ quality: string; url: string }> = [];
+      if (baseUrl) {
+        const url96 = baseUrl.replace(/_(96|160|320)\.mp4$/i, '_96.mp4');
+        const url160 = baseUrl.replace(/_(96|160|320)\.mp4$/i, '_160.mp4');
+        const url320 = baseUrl.replace(/_(96|160|320)\.mp4$/i, '_320.mp4');
+        downloadUrl.push({ quality: '96kbps', url: url96 });
+        downloadUrl.push({ quality: '160kbps', url: url160 });
+        if (item['320kbps'] === 'true' || item['320kbps'] === true) {
+          downloadUrl.push({ quality: '320kbps', url: url320 });
+        }
+      } else if (previewFallback) {
+        downloadUrl.push({ quality: '96kbps', url: previewFallback });
+      }
+      if (!downloadUrl.length) return null;
+
+      const rawImg = typeof item.image === 'string' ? item.image.replace(/^http:\/\//i, 'https://') : '';
+      const img150 = rawImg ? rawImg.replace(/-(50x50|150x150|500x500)\./, '-150x150.') : '';
+      const img500 = rawImg ? rawImg.replace(/-(50x50|150x150|500x500)\./, '-500x500.') : '';
+      const title = decodeHtmlEntities(item.song || item.title) || 'Untitled';
+      const albumName = decodeHtmlEntities(item.album) || 'Single';
+      const artistsStr =
+        decodeHtmlEntities(item.primary_artists || item.singers) || 'Unknown Artist';
+      const artistNames = artistsStr
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const id = String(item.id || '').trim();
+      if (!id) return null;
+
+      return {
+        id: `saavn-${id}`,
+        name: title,
+        title,
+        album: { name: albumName },
+        duration: Number(item.duration) || 180,
+        primaryArtists: artistsStr,
+        artists: {
+          primary: (artistNames.length ? artistNames : ['Unknown Artist']).map((name) => ({ name })),
+        },
+        image: [
+          { quality: '150x150', url: img150 },
+          { quality: '500x500', url: img500 },
+        ],
+        downloadUrl,
+        source: sourceLabel,
+      };
+    })
+    .filter((x): x is NormalizedMusicResult => x !== null);
+}
+
+async function fetchOfficialJioSaavnPage(query: string, page: number, limit = 40): Promise<NormalizedMusicResult[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5500);
+  try {
+    const url = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1&q=${encodeURIComponent(query)}&n=${limit}&p=${page}`;
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json, text/plain, */*',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        Referer: 'https://www.jiosaavn.com/',
+      },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const json = (await res.json()) as { results?: Array<Record<string, unknown>> };
+    const rows = Array.isArray(json?.results) ? json.results : [];
+    return mapJioSaavnRawItems(rows, 'JioSaavn');
+  } catch {
+    clearTimeout(timer);
+    return [];
+  }
+}
+
+async function fetchOfficialJioSaavn(query: string): Promise<{ status: string; data: { results: NormalizedMusicResult[] } } | null> {
+  const [page1, page2] = await Promise.all([
+    fetchOfficialJioSaavnPage(query, 1, 40),
+    fetchOfficialJioSaavnPage(query, 2, 30),
+  ]);
+  const seen = new Set<string>();
+  const combined: NormalizedMusicResult[] = [];
+  for (const track of [...page1, ...page2]) {
+    if (seen.has(track.id)) continue;
+    seen.add(track.id);
+    combined.push(track);
+  }
+  if (!combined.length) return null;
+  return { status: 'SUCCESS', data: { results: combined } };
+}
+
+async function fetchJioSaavnMirrorSongs(query: string): Promise<NormalizedMusicResult[]> {
+  const encoded = encodeURIComponent(query);
+  const mirrorUrls = [
+    `https://saavn.sumit.co/api/search/songs?query=${encoded}&page=0&limit=40`,
+    `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encoded}&limit=40`,
+  ];
+
+  for (const upstreamUrl of mirrorUrls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    try {
+      const res = await fetch(upstreamUrl, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        data?: { results?: Array<Record<string, unknown>> };
+        results?: Array<Record<string, unknown>>;
+      };
+      const rawList = json?.data?.results || json?.results || [];
+      if (!Array.isArray(rawList) || !rawList.length) continue;
+
+      const mapped = rawList
+        .map((item): NormalizedMusicResult | null => {
+          const dls = Array.isArray(item.downloadUrl) ? (item.downloadUrl as Array<{ quality?: string; url?: string; link?: string }>) : [];
+          const normalizedDls = dls
+            .map((d) => ({
+              quality: String(d.quality || '160kbps'),
+              url: String(d.url || d.link || '').replace(/^http:\/\//i, 'https://'),
+            }))
+            .filter((d) => Boolean(d.url));
+          if (!normalizedDls.length) return null;
+
+          const imgs = Array.isArray(item.image) ? (item.image as Array<{ quality?: string; url?: string; link?: string }>) : [];
+          const normalizedImgs = imgs
+            .map((im) => ({
+              quality: String(im.quality || '500x500'),
+              url: String(im.url || im.link || '').replace(/^http:\/\//i, 'https://'),
+            }))
+            .filter((im) => Boolean(im.url));
+
+          const primaryArr = (item.artists as { primary?: Array<{ name?: string }> } | undefined)?.primary;
+          const primaryArtists =
+            primaryArr?.map((a) => decodeHtmlEntities(a.name || '')).filter(Boolean).join(', ') ||
+            decodeHtmlEntities(item.primaryArtists) ||
+            'Unknown Artist';
+          const title = decodeHtmlEntities(item.name || item.title) || 'Untitled';
+          const albumObj = item.album as { name?: string } | undefined;
+          const albumName = decodeHtmlEntities(albumObj?.name || 'Single') || 'Single';
+          const id = String(item.id || '').trim();
+          if (!id) return null;
+
+          return {
+            id: id.startsWith('saavn-') ? id : `saavn-${id}`,
+            name: title,
+            title,
+            album: { name: albumName },
+            duration: Number(item.duration) || 180,
+            primaryArtists,
+            artists: {
+              primary: primaryArtists.split(',').map((s) => ({ name: s.trim() })).filter((x) => x.name),
+            },
+            image: normalizedImgs,
+            downloadUrl: normalizedDls,
+            source: 'JioSaavn',
+          };
+        })
+        .filter((x): x is NormalizedMusicResult => x !== null);
+
+      if (mapped.length > 0) return mapped;
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+  return [];
+}
+
+async function fetchAudiusSongs(query: string): Promise<NormalizedMusicResult[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const url = `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=beepboop&limit=25`;
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const json = (await res.json()) as { data?: Array<Record<string, unknown>> };
+    const rows = Array.isArray(json?.data) ? json.data : [];
+
+    return rows
+      .map((item): NormalizedMusicResult | null => {
+        if (item.is_streamable === false || item.is_delete === true) return null;
+        const id = String(item.id || '').trim();
+        const duration = Number(item.duration) || 0;
+        if (!id || duration < 45 || duration > 720) return null;
+
+        const user = (item.user as Record<string, unknown> | undefined) || {};
+        const artistName = String(user.name || user.handle || 'Audius Artist').trim();
+        const title = String(item.title || 'Untitled').trim();
+        const artwork = (item.artwork as Record<string, string> | undefined) || {};
+        const img150 = artwork['150x150'] || artwork['480x480'] || '';
+        const img500 = artwork['480x480'] || artwork['1000x1000'] || img150;
+        const streamUrl = `https://api.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=beepboop`;
+
+        return {
+          id: `audius-${id}`,
+          name: title,
+          title,
+          album: { name: String(item.genre || 'Audius Release') },
+          duration,
+          primaryArtists: artistName,
+          artists: { primary: [{ name: artistName }] },
+          image: img500
+            ? [
+                { quality: '150x150', url: img150 },
+                { quality: '500x500', url: img500 },
+              ]
+            : [],
+          downloadUrl: [{ quality: '320kbps', url: streamUrl }],
+          source: 'Audius',
+        };
+      })
+      .filter((x): x is NormalizedMusicResult => x !== null);
+  } catch {
+    clearTimeout(timer);
+    return [];
+  }
+}
+
+async function fetchDeezerSongs(query: string): Promise<NormalizedMusicResult[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const url = `https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=25`;
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const json = (await res.json()) as { data?: Array<Record<string, unknown>> };
+    const rows = Array.isArray(json?.data) ? json.data : [];
+
+    return rows
+      .map((item): NormalizedMusicResult | null => {
+        const preview = typeof item.preview === 'string' ? item.preview.replace(/^http:\/\//i, 'https://').trim() : '';
+        const id = String(item.id || '').trim();
+        if (!id || !preview) return null;
+
+        const artistObj = (item.artist as Record<string, string> | undefined) || {};
+        const albumObj = (item.album as Record<string, string> | undefined) || {};
+        const artistName = String(artistObj.name || 'Unknown Artist').trim();
+        const title = String(item.title_short || item.title || 'Untitled').trim();
+        const img150 = (albumObj.cover_medium || albumObj.cover || '').replace(/^http:\/\//i, 'https://');
+        const img500 = (albumObj.cover_xl || albumObj.cover_big || img150).replace(/^http:\/\//i, 'https://');
+
+        return {
+          id: `deezer-${id}`,
+          name: title,
+          title,
+          album: { name: String(albumObj.title || 'Single') },
+          duration: 30,
+          primaryArtists: artistName,
+          artists: { primary: [{ name: artistName }] },
+          image: img500
+            ? [
+                { quality: '150x150', url: img150 },
+                { quality: '500x500', url: img500 },
+              ]
+            : [],
+          downloadUrl: [{ quality: '128kbps', url: preview }],
+          source: 'Deezer',
+        };
+      })
+      .filter((x): x is NormalizedMusicResult => x !== null);
+  } catch {
+    clearTimeout(timer);
+    return [];
+  }
+}
+
+async function fetchItunesSongs(query: string): Promise<NormalizedMusicResult[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&entity=song&limit=25&country=US`;
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const json = (await res.json()) as { results?: Array<Record<string, unknown>> };
+    const rows = Array.isArray(json?.results) ? json.results : [];
+
+    return rows
+      .map((item): NormalizedMusicResult | null => {
+        const preview = typeof item.previewUrl === 'string' ? item.previewUrl.replace(/^http:\/\//i, 'https://').trim() : '';
+        const id = String(item.trackId || '').trim();
+        if (!id || !preview) return null;
+
+        const artistName = String(item.artistName || 'Unknown Artist').trim();
+        const title = String(item.trackName || 'Untitled').trim();
+        const rawArt = String(item.artworkUrl100 || '').replace(/^http:\/\//i, 'https://');
+        const img150 = rawArt ? rawArt.replace('100x100bb', '200x200bb') : '';
+        const img500 = rawArt ? rawArt.replace('100x100bb', '600x600bb') : '';
+
+        return {
+          id: `itunes-${id}`,
+          name: title,
+          title,
+          album: { name: String(item.collectionName || 'Single') },
+          duration: 30,
+          primaryArtists: artistName,
+          artists: { primary: [{ name: artistName }] },
+          image: img500
+            ? [
+                { quality: '150x150', url: img150 },
+                { quality: '500x500', url: img500 },
+              ]
+            : [],
+          downloadUrl: [{ quality: '256kbps', url: preview }],
+          source: 'iTunes',
+        };
+      })
+      .filter((x): x is NormalizedMusicResult => x !== null);
+  } catch {
+    clearTimeout(timer);
+    return [];
+  }
+}
+
+app.get('/api/music/search', async (req: Request, res: Response) => {
+  const rawQuery = typeof req.query.query === 'string' ? req.query.query.trim() : '';
+  if (!rawQuery || rawQuery.length > 120) {
+    res.status(400).json({ error: 'Query must be between 1 and 120 characters.' });
+    return;
+  }
+
+  const cacheKey = rawQuery.toLowerCase();
+  const cached = musicSearchCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    res.json(cached.payload);
+    return;
+  }
+  if (cached) {
+    musicSearchCache.delete(cacheKey);
+  }
+
+  const storeInCache = (payload: unknown) => {
+    if (musicSearchCache.size >= MUSIC_SEARCH_CACHE_MAX_ENTRIES) {
+      const oldestKey = musicSearchCache.keys().next().value;
+      if (oldestKey) musicSearchCache.delete(oldestKey);
+    }
+    musicSearchCache.set(cacheKey, {
+      expiresAt: Date.now() + MUSIC_SEARCH_CACHE_TTL_MS,
+      payload,
+    });
+  };
+
+  // Query JioSaavn Official (p1+p2), Audius, Deezer, and iTunes concurrently in the background
+  const [saavnSettled, audiusSettled, deezerSettled, itunesSettled] = await Promise.allSettled([
+    fetchOfficialJioSaavn(rawQuery),
+    fetchAudiusSongs(rawQuery),
+    fetchDeezerSongs(rawQuery),
+    fetchItunesSongs(rawQuery),
+  ]);
+
+  let saavnTracks =
+    saavnSettled.status === 'fulfilled' && saavnSettled.value?.data?.results?.length
+      ? saavnSettled.value.data.results
+      : [];
+
+  // Fallback/supplement via community JioSaavn mirrors if official returned few or no tracks
+  if (saavnTracks.length < 15) {
+    const mirrorTracks = await fetchJioSaavnMirrorSongs(rawQuery);
+    if (mirrorTracks.length > 0) {
+      saavnTracks = [...saavnTracks, ...mirrorTracks];
+    }
+  }
+
+  const audiusTracks = audiusSettled.status === 'fulfilled' ? audiusSettled.value : [];
+  const deezerTracks = deezerSettled.status === 'fulfilled' ? deezerSettled.value : [];
+  const itunesTracks = itunesSettled.status === 'fulfilled' ? itunesSettled.value : [];
+
+  const merged: NormalizedMusicResult[] = [];
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+
+  const pushTracks = (list: NormalizedMusicResult[]) => {
+    for (const track of list) {
+      if (!track.id || !track.downloadUrl.length || seenIds.has(track.id)) continue;
+      const dedupKey = normalizeSongDedupKey(track.title, track.primaryArtists);
+      if (dedupKey !== '::' && seenKeys.has(dedupKey)) continue;
+      seenIds.add(track.id);
+      if (dedupKey !== '::') seenKeys.add(dedupKey);
+      merged.push(track);
+    }
+  };
+
+  // Priority order: Full-length JioSaavn first, then full-length Audius, then direct-link Deezer & iTunes
+  pushTracks(saavnTracks);
+  pushTracks(audiusTracks);
+  pushTracks(deezerTracks);
+  pushTracks(itunesTracks);
+
+  const finalResults = merged.slice(0, 100);
+  if (finalResults.length > 0) {
+    const activeSources = Array.from(new Set(finalResults.map((t) => t.source)));
+    const payload = {
+      status: 'SUCCESS',
+      sources: activeSources,
+      data: { results: finalResults },
+    };
+    storeInCache(payload);
+    res.json(payload);
+    return;
+  }
+
+  res.status(200).json({ status: 'EMPTY', data: { results: [] } });
+});
+
 function resolveOpenRouterAudioFormat(mimeType: string): string {
   const lower = mimeType.toLowerCase();
   if (lower.includes('mp4') || lower.includes('m4a')) return 'm4a';
@@ -4572,6 +5169,112 @@ app.get('/api/media/videos/:videoId', async (req: Request, res: Response) => {
     fs.createReadStream(binPath).pipe(res);
   } catch {
     res.status(500).json({ error: 'Unable to stream video.' });
+  }
+});
+
+interface CachedIfscEntry {
+  status: number;
+  payload: Record<string, unknown>;
+  cachedAt: number;
+}
+
+const IFSC_CACHE_MAX_ENTRIES = 500;
+const IFSC_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const ifscLookupCache = new Map<string, CachedIfscEntry>();
+
+app.get('/api/payments/ifsc/:code', requireFirebaseAuth, async (req, res) => {
+  try {
+    const code = String(req.params.code || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(code)) {
+      res.status(400).json({
+        valid: false,
+        error: 'Invalid IFSC format. Must be 11 characters (e.g. SBIN0001234).',
+      });
+      return;
+    }
+
+    const now = Date.now();
+    const cached = ifscLookupCache.get(code);
+    if (cached && now - cached.cachedAt < IFSC_CACHE_TTL_MS) {
+      res.status(cached.status).json(cached.payload);
+      return;
+    }
+    if (cached) {
+      ifscLookupCache.delete(code);
+    }
+
+    const upstream = await fetch(`https://ifsc.razorpay.com/${encodeURIComponent(code)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(5500),
+    });
+
+    if (upstream.status === 404) {
+      const payload = {
+        valid: false,
+        error: 'IFSC code not found in RBI/NPCI directory.',
+      };
+      if (ifscLookupCache.size >= IFSC_CACHE_MAX_ENTRIES) {
+        const oldestKey = ifscLookupCache.keys().next().value;
+        if (oldestKey) ifscLookupCache.delete(oldestKey);
+      }
+      ifscLookupCache.set(code, { status: 404, payload, cachedAt: now });
+      res.status(404).json(payload);
+      return;
+    }
+
+    if (!upstream.ok) {
+      res.status(502).json({
+        valid: false,
+        transient: true,
+        error: 'Live RBI/NPCI IFSC directory is temporarily unavailable.',
+      });
+      return;
+    }
+
+    const data = (await upstream.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!data || typeof data.BANK !== 'string') {
+      res.status(502).json({
+        valid: false,
+        transient: true,
+        error: 'Unexpected response from IFSC directory.',
+      });
+      return;
+    }
+
+    const payload = {
+      valid: true,
+      ifsc: String(data.IFSC || code).toUpperCase(),
+      bank: String(data.BANK || ''),
+      bankCode: String(data.BANKCODE || code.slice(0, 4)).toUpperCase(),
+      branch: String(data.BRANCH || ''),
+      centre: String(data.CENTRE || ''),
+      city: String(data.CITY || ''),
+      district: String(data.DISTRICT || ''),
+      state: String(data.STATE || ''),
+      address: String(data.ADDRESS || ''),
+      upi: Boolean(data.UPI),
+      imps: Boolean(data.IMPS),
+      neft: Boolean(data.NEFT),
+      rtgs: Boolean(data.RTGS),
+    };
+
+    if (ifscLookupCache.size >= IFSC_CACHE_MAX_ENTRIES) {
+      const oldestKey = ifscLookupCache.keys().next().value;
+      if (oldestKey) ifscLookupCache.delete(oldestKey);
+    }
+    ifscLookupCache.set(code, { status: 200, payload, cachedAt: now });
+    res.status(200).json(payload);
+  } catch {
+    res.status(502).json({
+      valid: false,
+      transient: true,
+      error: 'Unable to reach live RBI/NPCI IFSC directory right now.',
+    });
   }
 });
 

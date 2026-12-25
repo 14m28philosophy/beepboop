@@ -1,0 +1,1594 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payout details</title><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"><style>:root{color-scheme:light}*{box-sizing:border-box;margin:0}body{background:#F5F7FC;color:#24304A;font:15px/1.5 "Plus Jakarta Sans",system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:14px}section{background:#fff;border-radius:22px;padding:18px;margin-bottom:16px;box-shadow:0 6px 22px #2843780f}
+.hero{background:linear-gradient(#E4EDFF,#fff)}h1{display:flex;align-items:center;gap:10px;font-size:25px;line-height:1.2;color:#14387F}h1 img{width:42px;height:42px;object-fit:contain;flex:none}h2{display:flex;gap:11px;align-items:center;font-size:17px;line-height:1.3}
+h2 small{display:block;font-size:12px;font-weight:500;color:#66728C}.badge{display:grid;place-items:center;width:42px;height:42px;border-radius:13px;background:#EAF0FE;flex:none}.ic{width:21px;height:21px;flex:none}
+.scene{display:flex;align-items:center;gap:8px;margin:12px 0}.scene.r{flex-direction:row-reverse}.guy{width:132px;flex:none}
+.say{position:relative;background:#EEF3FF;border-radius:16px;padding:12px;font-size:13.5px}.say:before{content:"";position:absolute;left:-6px;top:50%;width:12px;height:12px;background:inherit;transform:rotate(45deg)}.r .say:before{left:auto;right:-6px}
+label{display:block;font-weight:600;font-size:14px;margin-top:14px}.in{display:flex;align-items:center;gap:9px;border:1.5px solid #D8E0EF;border-radius:13px;padding:0 12px;margin-top:6px;transition:.2s}.in:focus-within{border-color:#3563C9;box-shadow:0 0 0 4px #3563c922}
+input[type=text]{border:0;outline:0;padding:13px 0;font:inherit;width:100%}em{display:block;font-style:normal;font-size:12.5px;color:#66728C;margin-top:5px}
+.slot{border:1.5px dashed #AAB8D4;border-radius:13px;padding:14px;margin-top:14px;text-align:center;font-size:13px;color:#66728C}
+.row{display:flex;gap:10px;align-items:center;margin-top:10px;font-size:13.5px}
+button{display:flex;gap:8px;align-items:center;justify-content:center;width:100%;min-height:50px;margin-top:10px;border-radius:14px;border:1.5px solid #D8E0EF;background:#fff;color:#24304A;font:600 15px inherit;font-family:inherit}
+.go{background:#12805C;border-color:#12805C;color:#fff}.del{color:#B42318;border-color:#F3CBC7}button:focus-visible{outline:3px solid #F4B740}
+/* BeepBoop brand icon update */
+h1{display:flex;align-items:center;justify-content:space-between;gap:10px}
+h1 span{order:1;flex:1}
+h1 img.brand-icon{order:2;width:28px;height:28px;object-fit:contain;flex:none;background:transparent}
+
+/* Refined BeepBoop vector mark and subtle 2D form watermarks */
+h1 img.brand-icon{display:none}
+h1 .brand-mark{order:2;width:34px;height:34px;flex:none;display:block}
+h1 span{order:1;flex:1}
+section{position:relative;isolation:isolate;overflow:hidden}
+section>*{position:relative;z-index:1}
+section::after{content:"";position:absolute;z-index:0;right:14px;bottom:12px;width:104px;height:104px;background-repeat:no-repeat;background-position:center;background-size:contain;opacity:.075;pointer-events:none}
+section.hero::after{width:118px;height:118px;right:16px;top:14px;bottom:auto;opacity:.07;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cpath%20d%3D%22M25%2020h52M25%2035h52M35%2020c28%200%2028%2030%200%2030H25l45%2042%22%20fill%3D%22none%22%20stroke%3D%22%233563c9%22%20stroke-width%3D%227%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E")}
+main>section:nth-of-type(2)::after{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ccircle%20cx%3D%2250%22%20cy%3D%2232%22%20r%3D%2217%22%20fill%3D%22none%22%20stroke%3D%22%233563c9%22%20stroke-width%3D%226%22%2F%3E%3Cpath%20d%3D%22M17%2088c2-22%2014-33%2033-33s31%2011%2033%2033%22%20fill%3D%22none%22%20stroke%3D%22%233563c9%22%20stroke-width%3D%226%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E")}
+main>section:nth-of-type(3)::after{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cpath%20d%3D%22M10%2035%2050%2012l40%2023H10ZM18%2042v35m21-35v35m22-35v35m21-35v35M10%2086h80%22%20fill%3D%22none%22%20stroke%3D%22%233563c9%22%20stroke-width%3D%226%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E")}
+main>section:nth-of-type(4)::after{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cpath%20d%3D%22M17%2027h55l-12-12m12%2012L60%2039M83%2073H28l12%2012m-12-12%2012-12%22%20fill%3D%22none%22%20stroke%3D%22%233563c9%22%20stroke-width%3D%227%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E")}
+main>section:nth-of-type(5)::after{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Crect%20x%3D%2219%22%20y%3D%2243%22%20width%3D%2262%22%20height%3D%2245%22%20rx%3D%228%22%20fill%3D%22none%22%20stroke%3D%22%233563c9%22%20stroke-width%3D%226%22%2F%3E%3Cpath%20d%3D%22M32%2043V30a18%2018%200%200%201%2036%200v13M50%2060v12%22%20fill%3D%22none%22%20stroke%3D%22%233563c9%22%20stroke-width%3D%226%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E")}
+main>section:nth-of-type(6)::after{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2237%22%20fill%3D%22none%22%20stroke%3D%22%2315966c%22%20stroke-width%3D%226%22%2F%3E%3Cpath%20d%3D%22m29%2051%2014%2014%2029-32%22%20fill%3D%22none%22%20stroke%3D%22%2315966c%22%20stroke-width%3D%227%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E")}
+.in{position:relative;overflow:hidden}
+.in>*{position:relative;z-index:1}
+.in::after{content:"";position:absolute;right:10px;top:50%;transform:translateY(-50%);width:34px;height:34px;background-repeat:no-repeat;background-position:center;background-size:contain;opacity:.09;pointer-events:none}
+.in:has(input[placeholder="e.g. Asha Sharma"])::after{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ccircle%20cx%3D%2250%22%20cy%3D%2232%22%20r%3D%2217%22%20fill%3D%22none%22%20stroke%3D%22%233563c9%22%20stroke-width%3D%226%22%2F%3E%3Cpath%20d%3D%22M17%2088c2-22%2014-33%2033-33s31%2011%2033%2033%22%20fill%3D%22none%22%20stroke%3D%22%233563c9%22%20stroke-width%3D%226%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E")}
+.in:has(input[placeholder="e.g. asha@oksbi"])::after{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cpath%20d%3D%22M17%2027h55l-12-12m12%2012L60%2039M83%2073H28l12%2012m-12-12%2012-12%22%20fill%3D%22none%22%20stroke%3D%22%233563c9%22%20stroke-width%3D%227%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E")}
+section:nth-of-type(3) .in:has(input[placeholder="e.g. SBIN0001234"])::after,
+section:nth-of-type(3) .in:has(input[placeholder="e.g. 4821"])::after{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cpath%20d%3D%22M10%2035%2050%2012l40%2023H10ZM18%2042v35m21-35v35m22-35v35m21-35v35M10%2086h80%22%20fill%3D%22none%22%20stroke%3D%22%233563c9%22%20stroke-width%3D%226%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E")}
+section:nth-of-type(3) .slot::after{content:"";display:block;position:absolute;right:12px;top:50%;transform:translateY(-50%);width:38px;height:38px;background:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cpath%20d%3D%22M10%2035%2050%2012l40%2023H10ZM18%2042v35m21-35v35m22-35v35m21-35v35M10%2086h80%22%20fill%3D%22none%22%20stroke%3D%22%233563c9%22%20stroke-width%3D%226%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E") center/contain no-repeat;opacity:.12;pointer-events:none}
+section:nth-of-type(3) .slot{position:relative;overflow:hidden}
+
+section:nth-of-type(5) .slot{position:relative}
+section:nth-of-type(5)::after{opacity:.075}
+section:nth-of-type(6) .go{position:relative;overflow:hidden}
+section:nth-of-type(6) .go::after{content:"";position:absolute;right:14px;top:50%;transform:translateY(-50%);width:30px;height:30px;background:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2237%22%20fill%3D%22none%22%20stroke%3D%22%2315966c%22%20stroke-width%3D%226%22%2F%3E%3Cpath%20d%3D%22m29%2051%2014%2014%2029-32%22%20fill%3D%22none%22%20stroke%3D%22%2315966c%22%20stroke-width%3D%227%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E") center/contain no-repeat;opacity:.18;pointer-events:none}
+
+.choice-select{width:100%;margin-top:6px;padding:13px 12px;border:1.5px solid #D8E0EF;border-radius:13px;background:#fff;color:#24304A;font:inherit;outline:none}
+.choice-select:focus{border-color:#3563C9;box-shadow:0 0 0 4px #3563c922}
+.app-picker{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.app-chip{width:auto;min-height:40px;margin:0;padding:8px 12px;border-radius:999px;font-size:13px}
+.app-chip.active{background:#EAF0FE;border-color:#3563C9;color:#14387F;box-shadow:0 0 0 2px #3563c922}
+button:disabled{opacity:.42;cursor:not-allowed;filter:grayscale(.2)}
+#verifyBtn:disabled{background:#91A99F;border-color:#91A99F}
+.modal-shade,.verify-shade{position:fixed;inset:0;z-index:1000;background:rgba(12,22,43,.58);display:none;align-items:center;justify-content:center;padding:18px}
+.modal-shade.show,.verify-shade.show{display:flex}
+.pin-modal{width:min(100%,390px);background:#fff;border-radius:22px;padding:22px;box-shadow:0 24px 80px #07152b55;position:relative}
+.pin-modal h3{font-size:20px;color:#14387F;margin-bottom:7px}
+.pin-modal p{font-size:13px;color:#66728C;margin-bottom:14px}
+.pin-modal input{width:100%;padding:13px;border:1.5px solid #D8E0EF;border-radius:12px;margin:5px 0 11px;font:inherit;letter-spacing:5px;text-align:center}
+.pin-modal .pin-error{color:#B42318;min-height:20px;font-size:12px}
+.pin-modal .close-modal{position:absolute;right:14px;top:12px;width:34px;min-height:34px;margin:0;border:0;font-size:22px}
+.pin-modal .pin-primary{background:#12805C;color:white;border-color:#12805C}
+.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);opacity:0;z-index:1200;background:#173B31;color:#fff;padding:12px 16px;border-radius:13px;box-shadow:0 8px 30px #0002;font-size:13px;max-width:calc(100% - 30px);transition:.25s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.verify-shade{background:rgba(7,18,15,.94);color:#fff;z-index:1100;flex-direction:column}
+.verify-panel{width:min(100%,360px);text-align:center}
+.verify-ring{width:190px;height:190px;border:8px solid #24543f;border-top-color:#29d17d;border-radius:50%;margin:0 auto 22px;display:grid;place-items:center;position:relative;animation:ringSpin 1s linear infinite}
+.verify-ring .bank-placeholder{width:112px;height:112px;border-radius:50%;background:#fff;color:#12805C;display:grid;place-items:center;font-size:43px;font-weight:700;animation:ringCounter 1s linear infinite}
+.verify-ring.done,.verify-ring.failed{animation:none;border-color:#29d17d}
+.verify-ring.failed{border-color:#ef4444}
+.verify-ring.done .bank-placeholder,.verify-ring.failed .bank-placeholder{animation:none}
+.verify-symbol{font-size:68px;line-height:1;font-weight:700;color:#29d17d}
+.verify-ring.failed .verify-symbol{color:#ff5555}
+.verify-progress{height:8px;background:#244336;border-radius:20px;overflow:hidden;margin:18px 0 10px}
+.verify-progress>span{display:block;height:100%;width:0;background:#29d17d;transition:width .12s linear}
+.verify-shade.failed .verify-progress>span{background:#ef4444}
+.verify-status{font-size:14px;color:#d7eee2;min-height:22px}
+.verify-close{display:none;max-width:180px;margin:20px auto 0;background:#fff;color:#173B31}
+@keyframes ringSpin{to{transform:rotate(360deg)}}@keyframes ringCounter{to{transform:rotate(-360deg)}}
+@media(prefers-reduced-motion:reduce){.verify-ring,.verify-ring .bank-placeholder{animation:none}.toast{transition:none}}
+
+/* Centered, refined 2D watermark artwork — replaces the earlier misplaced marks */
+section::after{content:none!important;display:none!important}
+.in::after,.slot::after,.go::after{content:none!important;display:none!important}
+section{position:relative;isolation:isolate;overflow:hidden}
+section::before{
+  content:"";position:absolute;z-index:0;pointer-events:none;
+  left:50%;top:50%;transform:translate(-50%,-50%);
+  width:230px;height:190px;background-repeat:no-repeat;background-position:center;background-size:contain;
+  opacity:.075;
+}
+section>*{position:relative;z-index:1}
+section.hero::before{width:min(94%,390px);height:210px;top:50%;opacity:.075;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20520%20300%22%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%23315da8%22%20stroke-width%3D%223.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Cpath%20d%3D%22M24%20255h472M42%20255V155h58v100M50%20155v-18h42v18M57%20137v-9h28v9M55%20180h12v18H55zm24%200h12v18H79zm-24%2032h12v18H55zm24%200h12v18H79z%22%2F%3E%0A%3Cpath%20d%3D%22M118%20255V116h70v139M130%20116V94h46v22M140%2094V80h26v14M132%20142h14v20h-14zm28%200h14v20h-14zm-28%2038h14v20h-14zm28%200h14v20h-14z%22%2F%3E%0A%3Cpath%20d%3D%22M210%20255V170h44v85M218%20170v-14h28v14M220%20190h10v15h-10zm17%200h10v15h-10z%22%2F%3E%0A%3Cpath%20d%3D%22M270%20255V132h72v123M280%20132v-20h52v20M290%20112q16-27%2032%200M286%20158h14v18h-14zm27%200h14v18h-14zm-27%2034h14v18h-14zm27%200h14v18h-14z%22%2F%3E%0A%3Cpath%20d%3D%22M360%20255V162h54v93M370%20162v-16h34v16M373%20183h12v17h-12zm20%200h12v17h-12z%22%2F%3E%0A%3Cpath%20d%3D%22M426%20255V125h52v130M436%20125v-19h32v19M442%20106q10-20%2020%200M436%20151h12v17h-12zm20%200h12v17h-12zm-20%2030h12v17h-12zm20%200h12v17h-12z%22%2F%3E%0A%3C%21--%20India%20Gate-inspired%20civic%20arch%20--%3E%0A%3Cpath%20d%3D%22M185%20255v-58q0-27%2031-27t31%2027v58M197%20255v-55q0-16%2019-16t19%2016v55M180%20197h72M191%20184h50M216%20170v-13%22%2F%3E%0A%3C%21--%20domes%2C%20flags%2C%20street%20lamps%20and%20trees%20--%3E%0A%3Cpath%20d%3D%22M28%20255v-18m-8%200h16m-8-13v13m0-13q-10-8%200-15%2010%207%200%2015M490%20255v-18m-8%200h16m-8-13v13m0-13q-10-8%200-15%2010%207%200%2015%22%2F%3E%0A%3Cpath%20d%3D%22M105%20255q-10-18%200-29%2010%2011%200%2029m0-17q-14-13-19-3m19%203q14-13%2019-3%22%2F%3E%0A%3Cpath%20d%3D%22M345%20255q-10-18%200-29%2010%2011%200%2029m0-17q-14-13-19-3m19%203q14-13%2019-3%22%2F%3E%0A%3Cpath%20d%3D%22M260%20255v-22h-18v22m0-12h18%22%2F%3E%0A%3Cpath%20d%3D%22M20%20270h480M35%20281h450%22%20stroke-width%3D%222%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E")}
+main>section:nth-of-type(2)::before{width:210px;height:210px;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20240%20240%22%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%23315da8%22%20stroke-width%3D%224%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Ccircle%20cx%3D%22120%22%20cy%3D%22120%22%20r%3D%2296%22%20stroke-dasharray%3D%223%2010%22%20opacity%3D%22.65%22%2F%3E%0A%3Ccircle%20cx%3D%22120%22%20cy%3D%2282%22%20r%3D%2234%22%2F%3E%0A%3Cpath%20d%3D%22M55%20190c4-39%2028-60%2065-60s61%2021%2065%2060c-18%2018-39%2027-65%2027s-47-9-65-27z%22%2F%3E%0A%3Cpath%20d%3D%22M96%2091q24%2017%2048%200M106%20109q14%2010%2028%200M82%20189l-8%2015m84-15%208%2015%22%2F%3E%0A%3Cpath%20d%3D%22M120%2022v15m0%20166v15M22%20120h15m166%200h15%22%20opacity%3D%22.55%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E");opacity:.065}
+main>section:nth-of-type(3)::before{width:240px;height:210px;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20260%20240%22%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%23315da8%22%20stroke-width%3D%224%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Cpath%20d%3D%22M28%2082%20130%2028l102%2054H28zM40%2094h180M48%20190h164M34%20204h192%22%2F%3E%0A%3Cpath%20d%3D%22M62%20100v82m34-82v82m68-82v82m34-82v82%22%2F%3E%0A%3Cpath%20d%3D%22M116%2052h28M130%2042v20%22%2F%3E%0A%3Cpath%20d%3D%22M75%20118h8m-8%2016h8m-8%2016h8m-8%2016h8m96-48h8m-8%2016h8m-8%2016h8m-8%2016h8%22%2F%3E%0A%3Ccircle%20cx%3D%22130%22%20cy%3D%22130%22%20r%3D%2221%22%2F%3E%3Cpath%20d%3D%22M121%20119h18m-18%208h18m-13-8c14%200%2014%2016%200%2016h-5l18%2015%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E");opacity:.065}
+main>section:nth-of-type(4)::before{width:220px;height:210px;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20260%20240%22%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%23315da8%22%20stroke-width%3D%225%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Crect%20x%3D%2243%22%20y%3D%2228%22%20width%3D%22174%22%20height%3D%22184%22%20rx%3D%2226%22%2F%3E%0A%3Cpath%20d%3D%22M82%2083h96l-23-23m23%2023-23%2023M178%20157H82l23-23m-23%2023%2023%2023%22%2F%3E%0A%3Cpath%20d%3D%22M130%2028v-13m0%20210v-13%22%20opacity%3D%22.5%22%2F%3E%0A%3Ccircle%20cx%3D%22130%22%20cy%3D%22120%22%20r%3D%2278%22%20stroke-dasharray%3D%224%2012%22%20opacity%3D%22.5%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E");opacity:.065}
+main>section:nth-of-type(5)::before{width:210px;height:210px;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20240%20240%22%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%23315da8%22%20stroke-width%3D%224.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Ccircle%20cx%3D%22120%22%20cy%3D%22120%22%20r%3D%2294%22%20stroke-dasharray%3D%223%2011%22%20opacity%3D%22.55%22%2F%3E%0A%3Crect%20x%3D%2258%22%20y%3D%22103%22%20width%3D%22124%22%20height%3D%2291%22%20rx%3D%2217%22%2F%3E%0A%3Cpath%20d%3D%22M82%20103V79a38%2038%200%200%201%2076%200v24%22%2F%3E%0A%3Ccircle%20cx%3D%22120%22%20cy%3D%22143%22%20r%3D%229%22%2F%3E%3Cpath%20d%3D%22M120%20152v19%22%2F%3E%0A%3Cpath%20d%3D%22M88%2048%2076%2035m76%2013%2012-13M120%2020V9%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E");opacity:.065}
+main>section:nth-of-type(6)::before{width:210px;height:210px;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20240%20240%22%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%2315966c%22%20stroke-width%3D%225%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Ccircle%20cx%3D%22120%22%20cy%3D%22120%22%20r%3D%2294%22%20stroke-dasharray%3D%223%2011%22%20opacity%3D%22.55%22%2F%3E%0A%3Ccircle%20cx%3D%22120%22%20cy%3D%22120%22%20r%3D%2266%22%2F%3E%0A%3Cpath%20d%3D%22m82%20122%2025%2025%2053-57%22%2F%3E%0A%3Cpath%20d%3D%22M120%2023v14m0%20166v14M23%20120h14m166%200h14%22%20opacity%3D%22.55%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E");opacity:.07}
+@media(max-width:380px){
+ section.hero::before{width:96%;height:180px}
+ main>section:nth-of-type(n+2)::before{width:190px;height:180px}
+}
+
+/* Use the user's original BeepBoop app icon — no redrawn logo */
+h1 .brand-mark{
+  display:block!important;
+  order:2;
+  width:32px!important;
+  height:32px!important;
+  max-width:32px;
+  max-height:32px;
+  object-fit:contain;
+  object-position:center;
+  flex:0 0 32px;
+  background:transparent!important;
+  border:0!important;
+  border-radius:0!important;
+  box-shadow:none!important;
+  padding:0!important;
+  margin:0!important;
+  filter:none!important;
+}
+@media(max-width:420px){
+  h1 .brand-mark{width:28px!important;height:28px!important;flex-basis:28px}
+}
+
+/* FINAL watermark refinement: centered, bespoke 2D line illustrations */
+section::before {
+  content:""; position:absolute; z-index:0; pointer-events:none;
+  left:50%; top:50%; transform:translate(-50%,-50%);
+  width:230px; height:210px; background-repeat:no-repeat;
+  background-position:center; background-size:contain;
+  opacity:.085;
+}
+section.hero::before {
+  width:min(96%,430px); height:230px; top:54%;
+  background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20640%20340%22%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%223.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Cpath%20d%3D%22M26%20286H614M44%20299H596%22%20opacity%3D%22.65%22%2F%3E%0A%3C%21--%20city%20blocks%20--%3E%0A%3Cpath%20d%3D%22M48%20286V177h82v109M58%20177v-17h62v17M68%20160v-13h42v13M62%20198h18v19H62zm35%200h18v19H97zm-35%2035h18v19H62zm35%200h18v19H97z%22%2F%3E%0A%3Cpath%20d%3D%22M145%20286V126h91v160M157%20126V105h67v21M170%20105V91h41v14M160%20151h22v20h-22zm39%200h22v20h-22zm-39%2037h22v20h-22zm39%200h22v20h-22zm-39%2037h22v20h-22zm39%200h22v20h-22z%22%2F%3E%0A%3Cpath%20d%3D%22M251%20286V194h61v92M260%20194v-16h43v16M268%20178q13-28%2026%200M263%20216h15v19h-15zm25%200h15v19h-15z%22%2F%3E%0A%3C%21--%20India%20Gate%20inspired%20monument%20--%3E%0A%3Cpath%20d%3D%22M326%20286v-76q0-45%2048-45t48%2045v76M339%20286v-73q0-32%2035-32t35%2032v73M318%20211h112M330%20193h91M374%20165v-18m-9%2018h18M353%20148h42%22%2F%3E%0A%3Cpath%20d%3D%22M443%20286V151h83v135M454%20151v-19h61v19M465%20132V116h39v16M458%20175h20v20h-20zm37%200h20v20h-20zm-37%2037h20v20h-20zm37%200h20v20h-20zm-37%2037h20v20h-20zm37%200h20v20h-20z%22%2F%3E%0A%3Cpath%20d%3D%22M540%20286V187h55v99M548%20187v-15h39v15M554%20172q13-24%2026%200M550%20207h14v18h-14zm25%200h14v18h-14z%22%2F%3E%0A%3C%21--%20trees%2C%20street%20lamps%2C%20birds%20--%3E%0A%3Cpath%20d%3D%22M24%20286v-31m-12%200h24m-12-10q-22-18%200-32%2022%2014%200%2032M610%20286v-31m-12%200h24m-12-10q-22-18%200-32%2022%2014%200%2032%22%2F%3E%0A%3Cpath%20d%3D%22M135%20286q-17-23%200-43%2017%2020%200%2043m0-21q-17-14-27-5m27%205q17-14%2027-5M535%20286q-17-23%200-43%2017%2020%200%2043m0-21q-17-14-27-5m27%205q17-14%2027-5%22%2F%3E%0A%3Cpath%20d%3D%22M280%2065q18-18%2036%200m28-20q14-13%2028%200%22%20opacity%3D%22.55%22%2F%3E%0A%3C%21--%20subtle%20ground%20paving%20--%3E%0A%3Cpath%20d%3D%22M78%20311h80m16%200h90m20%200h90m20%200h90m20%200h78%22%20stroke-width%3D%221.8%22%20opacity%3D%22.55%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E"); opacity:.105;
+}
+main>section:nth-of-type(2)::before {
+  width:220px;height:200px;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20300%20260%22%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%23315DA8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Ccircle%20cx%3D%22150%22%20cy%3D%22130%22%20r%3D%22108%22%20stroke-width%3D%222.4%22%20stroke-dasharray%3D%222%209%22%20opacity%3D%22.65%22%2F%3E%0A%3Ccircle%20cx%3D%22150%22%20cy%3D%2291%22%20r%3D%2239%22%20stroke-width%3D%224%22%2F%3E%0A%3Cpath%20d%3D%22M77%20208c5-43%2031-68%2073-68s68%2025%2073%2068c-19%2018-43%2027-73%2027s-54-9-73-27Z%22%20stroke-width%3D%224%22%2F%3E%0A%3Cpath%20d%3D%22M126%2099q24%2017%2048%200M136%20118q14%209%2028%200%22%20stroke-width%3D%222.4%22%20opacity%3D%22.8%22%2F%3E%0A%3Cpath%20d%3D%22M92%20194q-17%207-25%2025m141-25q17%207%2025%2025M150%2019v19m0%20185v19M39%20130h19m185%200h19%22%20stroke-width%3D%222%22%20opacity%3D%22.55%22%2F%3E%0A%3Cpath%20d%3D%22M115%20157q35%2021%2070%200M107%20177q43%2027%2086%200%22%20stroke-width%3D%221.8%22%20opacity%3D%22.45%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E");opacity:.075;
+}
+main>section:nth-of-type(3)::before {
+  width:230px;height:205px;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20300%20260%22%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%23315DA8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Cpath%20d%3D%22m34%2091%20116-60%20116%2060H34Z%22%20stroke-width%3D%224%22%2F%3E%0A%3Cpath%20d%3D%22M49%20102h202M42%20218h216M30%20232h240%22%20stroke-width%3D%223%22%2F%3E%0A%3Cpath%20d%3D%22M63%20111v96m43-96v96m88-96v96m43-96v96%22%20stroke-width%3D%228%22%2F%3E%0A%3Cpath%20d%3D%22M54%20111h18m25%200h18m25%200h18m25%200h18m25%200h18M54%20207h18m25%200h18m25%200h18m25%200h18m25%200h18%22%20stroke-width%3D%222%22%2F%3E%0A%3Ccircle%20cx%3D%22150%22%20cy%3D%22150%22%20r%3D%2225%22%20stroke-width%3D%222.6%22%2F%3E%0A%3Cpath%20d%3D%22M137%20139h26m-26%2011h26m-19-11c18%200%2018%2020%200%2020h-7l22%2017%22%20stroke-width%3D%223%22%2F%3E%0A%3Cpath%20d%3D%22M130%2063h40M150%2048v30M117%2091h66%22%20stroke-width%3D%222%22%20opacity%3D%22.6%22%2F%3E%0A%3Cpath%20d%3D%22M20%20246h260%22%20stroke-width%3D%221.5%22%20opacity%3D%22.5%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E");opacity:.075;
+}
+main>section:nth-of-type(4)::before {
+  width:225px;height:205px;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20300%20260%22%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%23315DA8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Crect%20x%3D%2268%22%20y%3D%2225%22%20width%3D%22164%22%20height%3D%22210%22%20rx%3D%2224%22%20stroke-width%3D%224%22%2F%3E%0A%3Cpath%20d%3D%22M88%2048h124M88%20211h124%22%20stroke-width%3D%222%22%20opacity%3D%22.6%22%2F%3E%0A%3Ccircle%20cx%3D%22150%22%20cy%3D%22130%22%20r%3D%2270%22%20stroke-width%3D%222%22%20stroke-dasharray%3D%223%209%22%20opacity%3D%22.55%22%2F%3E%0A%3Cpath%20d%3D%22M96%20104h108l-24-23m24%2023-24%2023M204%20157H96l24-23m-24%2023%2024%2023%22%20stroke-width%3D%227%22%2F%3E%0A%3Cpath%20d%3D%22M120%2063h60M133%20194h34%22%20stroke-width%3D%223%22%20opacity%3D%22.65%22%2F%3E%0A%3Ccircle%20cx%3D%22150%22%20cy%3D%2242%22%20r%3D%223%22%20fill%3D%22%23315DA8%22%20stroke%3D%22none%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E");opacity:.075;
+}
+main>section:nth-of-type(5)::before {
+  width:220px;height:205px;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20300%20260%22%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%23315DA8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Ccircle%20cx%3D%22150%22%20cy%3D%22130%22%20r%3D%22108%22%20stroke-width%3D%222%22%20stroke-dasharray%3D%223%2010%22%20opacity%3D%22.55%22%2F%3E%0A%3Cpath%20d%3D%22M97%20112V83a53%2053%200%200%201%20106%200v29%22%20stroke-width%3D%225%22%2F%3E%0A%3Crect%20x%3D%2273%22%20y%3D%22108%22%20width%3D%22154%22%20height%3D%22112%22%20rx%3D%2220%22%20stroke-width%3D%225%22%2F%3E%0A%3Ccircle%20cx%3D%22150%22%20cy%3D%22155%22%20r%3D%2212%22%20stroke-width%3D%224%22%2F%3E%0A%3Cpath%20d%3D%22M150%20167v23m-43-83V83a43%2043%200%200%201%2086%200v24%22%20stroke-width%3D%222%22%20opacity%3D%22.55%22%2F%3E%0A%3Cpath%20d%3D%22M150%2015v17m0%20196v17M35%20130h17m196%200h17%22%20stroke-width%3D%222%22%20opacity%3D%22.5%22%2F%3E%0A%3Cpath%20d%3D%22m91%2047-12-12m130%2012%2012-12%22%20stroke-width%3D%222.5%22%20opacity%3D%22.6%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E");opacity:.075;
+}
+main>section:nth-of-type(6)::before {
+  width:220px;height:205px;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20300%20260%22%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%2316845F%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Ccircle%20cx%3D%22150%22%20cy%3D%22130%22%20r%3D%22108%22%20stroke-width%3D%222.4%22%20stroke-dasharray%3D%223%2010%22%20opacity%3D%22.55%22%2F%3E%0A%3Ccircle%20cx%3D%22150%22%20cy%3D%22130%22%20r%3D%2276%22%20stroke-width%3D%224%22%2F%3E%0A%3Ccircle%20cx%3D%22150%22%20cy%3D%22130%22%20r%3D%2261%22%20stroke-width%3D%221.8%22%20opacity%3D%22.55%22%2F%3E%0A%3Cpath%20d%3D%22m108%20131%2028%2029%2058-66%22%20stroke-width%3D%229%22%2F%3E%0A%3Cpath%20d%3D%22M150%2017v17m0%20192v17M37%20130h17m192%200h17%22%20stroke-width%3D%222.5%22%20opacity%3D%22.55%22%2F%3E%0A%3Cpath%20d%3D%22m84%2062-10-10m142%2010%2010-10m-142%20156-10%2010m142-10%2010%2010%22%20stroke-width%3D%222%22%20opacity%3D%22.5%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E");opacity:.085;
+}
+section>*{position:relative;z-index:1}
+@media(max-width:380px){
+ section.hero::before{width:100%;height:205px;opacity:.09}
+ main>section:nth-of-type(n+2)::before{width:190px;height:180px}
+}
+
+/* Layout-lock & real-time verification styles */
+html{scrollbar-gutter:stable}
+.in{height:48px;min-height:48px;max-height:48px}
+.choice-select{height:48px;min-height:48px;max-height:48px;line-height:1.2}
+button{box-sizing:border-box;min-height:50px}
+.app-picker{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.app-chip{width:100%;height:42px;min-height:42px;max-height:42px;margin:0;padding:0 8px;border-radius:999px;font-size:13px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1.5px solid #D8E0EF;transition:background-color .15s,border-color .15s,color .15s,box-shadow .15s}
+.app-chip.active{background:#EAF0FE;border-color:#3563C9;color:#14387F;box-shadow:0 0 0 2px #3563c922}
+em.fixed-hint{display:block;height:36px;min-height:36px;max-height:36px;line-height:18px;overflow:hidden;margin-top:6px;font-style:normal;font-size:12.5px;color:#66728C}
+em.fixed-hint.ok{color:#12805C;font-weight:600}
+em.fixed-hint.err{color:#B42318;font-weight:600}
+em.fixed-hint.warn{color:#9A5B13;font-weight:600}
+#ifsc,#accountLast4,.verify-status{font-variant-numeric:tabular-nums}
+.verify-status{min-height:44px}
+@media(max-width:340px){.app-chip{font-size:12px;padding:0 6px}}
+
+/* Crisp HiDPI top-right icon & professional fintech watermarks */
+h1 .brand-mark{
+  width:40px!important;
+  height:40px!important;
+  max-width:40px!important;
+  max-height:40px!important;
+  flex:0 0 40px!important;
+  border-radius:10px!important;
+  filter:drop-shadow(0 2px 6px rgba(40,86,166,.16))!important;
+  image-rendering:auto;
+}
+@media(max-width:420px){
+  h1 .brand-mark{width:36px!important;height:36px!important;flex-basis:36px!important;border-radius:9px!important}
+}
+section::before{
+  left:auto!important;
+  right:14px!important;
+  top:auto!important;
+  bottom:12px!important;
+  transform:none!important;
+  width:190px!important;
+  height:165px!important;
+  opacity:.16!important;
+  -webkit-mask-image:radial-gradient(circle at 65% 60%,rgba(0,0,0,1) 35%,rgba(0,0,0,0.35) 75%,rgba(0,0,0,0) 100%);
+  mask-image:radial-gradient(circle at 65% 60%,rgba(0,0,0,1) 35%,rgba(0,0,0,0.35) 75%,rgba(0,0,0,0) 100%);
+}
+section.hero::before{
+  right:0!important;
+  top:24px!important;
+  bottom:auto!important;
+  width:100%!important;
+  height:200px!important;
+  opacity:.18!important;
+  background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20420%20240%22%20fill%3D%22none%22%3E%0A%20%20%3Cdefs%3E%0A%20%20%20%20%3ClinearGradient%20id%3D%22g0%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%232856A6%22%20stop-opacity%3D%220.22%22%2F%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%236D28D9%22%20stop-opacity%3D%220.06%22%2F%3E%0A%20%20%20%20%3C%2FlinearGradient%3E%0A%20%20%3C%2Fdefs%3E%0A%20%20%3Ccircle%20cx%3D%22320%22%20cy%3D%22115%22%20r%3D%2296%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.2%22%20stroke-dasharray%3D%223%206%22%20opacity%3D%220.5%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22320%22%20cy%3D%22115%22%20r%3D%2272%22%20fill%3D%22url%28%23g0%29%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.4%22%20opacity%3D%220.65%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M298%2086h44M298%20101h44M310%2086c19%200%2019%2025%200%2025h-12l36%2034%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%223.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20opacity%3D%220.8%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M18%20185%20Q120%20135%20215%20170%20T405%20145%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.4%22%20opacity%3D%220.35%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M18%20202%20Q125%20155%20220%20186%20T405%20164%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221%22%20stroke-dasharray%3D%224%205%22%20opacity%3D%220.3%22%2F%3E%0A%3C%2Fsvg%3E")!important;
+  -webkit-mask-image:linear-gradient(135deg,rgba(0,0,0,.2) 0%,rgba(0,0,0,.85) 60%,rgba(0,0,0,1) 100%);
+  mask-image:linear-gradient(135deg,rgba(0,0,0,.2) 0%,rgba(0,0,0,.85) 60%,rgba(0,0,0,1) 100%);
+}
+main>section:nth-of-type(2)::before{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20260%20220%22%20fill%3D%22none%22%3E%0A%20%20%3Crect%20x%3D%2242%22%20y%3D%2242%22%20width%3D%22176%22%20height%3D%22122%22%20rx%3D%2218%22%20fill%3D%22%232856A6%22%20fill-opacity%3D%220.06%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20opacity%3D%220.75%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%2294%22%20cy%3D%2295%22%20r%3D%2220%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20opacity%3D%220.8%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M68%20140c3-16%2014-24%2026-24s23%208%2026%2024%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.8%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M136%2086h58M136%20105h46M136%20124h34%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.65%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22204%22%20cy%3D%2256%22%20r%3D%2224%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.2%22%20stroke-dasharray%3D%223%205%22%20opacity%3D%220.45%22%2F%3E%0A%3C%2Fsvg%3E")!important;}
+main>section:nth-of-type(3)::before{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20260%20220%22%20fill%3D%22none%22%3E%0A%20%20%3Ccircle%20cx%3D%22130%22%20cy%3D%22112%22%20r%3D%2288%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.2%22%20stroke-dasharray%3D%223%206%22%20opacity%3D%220.4%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M56%2082%20L130%2038%20L204%2082%20Z%22%20fill%3D%22%232856A6%22%20fill-opacity%3D%220.07%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20stroke-linejoin%3D%22round%22%20opacity%3D%220.8%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M74%2092v64M104%2092v64M156%2092v64M186%2092v64%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.75%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M48%20166h164M40%20178h180%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.65%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22130%22%20cy%3D%22124%22%20r%3D%2218%22%20fill%3D%22%232856A6%22%20fill-opacity%3D%220.08%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.6%22%20opacity%3D%220.85%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M123%20117h14M123%20123h14M127%20117c7%200%207%2010%200%2010h-4l12%2010%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20opacity%3D%220.85%22%2F%3E%0A%3C%2Fsvg%3E")!important;}
+main>section:nth-of-type(4)::before{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20260%20220%22%20fill%3D%22none%22%3E%0A%20%20%3Ccircle%20cx%3D%22130%22%20cy%3D%22110%22%20r%3D%2284%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.2%22%20stroke-dasharray%3D%224%206%22%20opacity%3D%220.45%22%2F%3E%0A%20%20%3Crect%20x%3D%2286%22%20y%3D%2234%22%20width%3D%2288%22%20height%3D%22152%22%20rx%3D%2218%22%20fill%3D%22%232856A6%22%20fill-opacity%3D%220.06%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20opacity%3D%220.8%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M116%2048h28%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.6%22%2F%3E%0A%20%20%3Crect%20x%3D%22104%22%20y%3D%2272%22%20width%3D%2252%22%20height%3D%2252%22%20rx%3D%2210%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.6%22%20opacity%3D%220.75%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M116%2098l9%209%2019-20%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20opacity%3D%220.85%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M104%20146h52%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.55%22%2F%3E%0A%3C%2Fsvg%3E")!important;}
+main>section:nth-of-type(5)::before{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20260%20220%22%20fill%3D%22none%22%3E%0A%20%20%3Cpath%20d%3D%22M130%2028%20L196%2054%20V108%20C196%20150%20166%20178%20130%20192%20C94%20178%2064%20150%2064%20108%20V54%20Z%22%20fill%3D%22%232856A6%22%20fill-opacity%3D%220.06%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20stroke-linejoin%3D%22round%22%20opacity%3D%220.8%22%2F%3E%0A%20%20%3Crect%20x%3D%2298%22%20y%3D%2298%22%20width%3D%2264%22%20height%3D%2250%22%20rx%3D%2210%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20opacity%3D%220.8%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M112%2098V82a18%2018%200%200136%200v16%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.8%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22130%22%20cy%3D%22120%22%20r%3D%225%22%20fill%3D%22%232856A6%22%20opacity%3D%220.75%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M130%20125v10%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.75%22%2F%3E%0A%3C%2Fsvg%3E")!important;}
+main>section:nth-of-type(6)::before{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20260%20220%22%20fill%3D%22none%22%3E%0A%20%20%3Ccircle%20cx%3D%22130%22%20cy%3D%22110%22%20r%3D%2282%22%20stroke%3D%22%2312805C%22%20stroke-width%3D%221.2%22%20stroke-dasharray%3D%224%206%22%20opacity%3D%220.45%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22130%22%20cy%3D%22110%22%20r%3D%2258%22%20fill%3D%22%2312805C%22%20fill-opacity%3D%220.07%22%20stroke%3D%22%2312805C%22%20stroke-width%3D%221.8%22%20opacity%3D%220.85%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M104%20111l18%2018%2036-38%22%20stroke%3D%22%2312805C%22%20stroke-width%3D%223.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20opacity%3D%220.9%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M130%2022v12M130%20186v12M42%20110h12M206%20110h12%22%20stroke%3D%22%2312805C%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.5%22%2F%3E%0A%3C%2Fsvg%3E")!important;}
+
+/* Bank display card with circular bank picture */
+.bank-card{display:flex;align-items:center;gap:10px;height:48px;min-height:48px;max-height:48px;margin-top:6px;padding:0 12px;border:1.5px solid #D8E0EF;border-radius:13px;background:#fff;position:relative;box-sizing:border-box}
+.bank-avatar{width:30px;height:30px;min-width:30px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:#EAF0FE;border:1px solid #D8E0EF;flex:none}
+.bank-avatar svg{width:100%;height:100%;display:block}
+.bank-name-text{flex:1;font-size:14.5px;font-weight:600;color:#24304A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bank-name-text.is-empty{font-weight:400;color:#66728C;font-size:13.5px}
+.bank-fallback-select{width:auto;max-width:74px;height:30px;padding:0 6px;border:1px solid #D8E0EF;border-radius:8px;background:#F5F7FC;color:#3563C9;font-size:12px;font-weight:600;font-family:inherit;cursor:pointer;flex:none}
+
+/* App chip circular icon + label */
+.app-chip{display:flex;align-items:center;justify-content:center;gap:6px;padding:0 8px}
+.app-ico{width:20px;height:20px;min-width:20px;border-radius:50%;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;flex:none;box-shadow:0 0 0 1px rgba(0,0,0,.08)}
+.app-ico svg{width:100%;height:100%;display:block}
+.app-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Verification modal: circular bank cutout + solid green/red fill states + red error text */
+.verify-ring .bank-placeholder{width:118px;height:118px;border-radius:50%;background:#fff;color:#12805C;display:grid;place-items:center;overflow:hidden;padding:10px;box-shadow:inset 0 0 0 2px rgba(18,128,92,.12);transition:background-color .22s,color .22s}
+.verify-ring .bank-placeholder svg{width:74px;height:74px;display:block}
+.verify-ring.done{border-color:#12805C}
+.verify-ring.done .bank-placeholder{background:#12805C;color:#fff;box-shadow:none}
+.verify-ring.done .verify-symbol{color:#fff;font-size:64px}
+.verify-ring.failed{border-color:#DC2626}
+.verify-ring.failed .bank-placeholder{background:#DC2626;color:#fff;box-shadow:none}
+.verify-ring.failed .verify-symbol{color:#fff;font-size:66px}
+.verify-shade.failed .verify-status{color:#FCA5A5;font-weight:600}
+
+/* Watermarks: dead-center inside every box and slightly larger */
+section::before{
+  left:50%!important;
+  top:50%!important;
+  right:auto!important;
+  bottom:auto!important;
+  transform:translate(-50%,-50%)!important;
+  width:265px!important;
+  height:230px!important;
+  opacity:.14!important;
+  -webkit-mask-image:radial-gradient(circle at center,rgba(0,0,0,1) 45%,rgba(0,0,0,0.4) 80%,rgba(0,0,0,0) 100%)!important;
+  mask-image:radial-gradient(circle at center,rgba(0,0,0,1) 45%,rgba(0,0,0,0.4) 80%,rgba(0,0,0,0) 100%)!important;
+}
+section.hero::before{
+  left:50%!important;
+  top:52%!important;
+  transform:translate(-50%,-50%)!important;
+  width:min(94%,390px)!important;
+  height:225px!important;
+  opacity:.16!important;
+}
+
+.app-ico img.lib-ico,.bank-avatar img.lib-ico{width:13px;height:13px;display:block;filter:brightness(0) invert(1)}
+.bank-avatar img.lib-ico{width:18px;height:18px}
+.lucide-mini{width:13px;height:13px;color:#fff;stroke-width:2.3}
+.bank-avatar .lucide-bank{width:17px;height:17px;color:#fff;stroke-width:2.1}
+.verify-ring .bank-placeholder .bank-ring-badge{width:92px;height:92px;border-radius:50%;display:grid;place-items:center}
+.verify-ring .bank-placeholder .bank-ring-badge img.lib-ico{width:54px;height:54px;filter:brightness(0) invert(1)}
+.verify-ring .bank-placeholder .bank-ring-badge .lucide-ring{width:52px;height:52px;color:#fff;stroke-width:2}
+
+/* Transparent character message boxes */
+.say{background:transparent!important;border:1px solid rgba(53,99,201,.16);backdrop-filter:blur(2px)}
+.say:before{display:none!important}
+
+/* Detailed characters holding their transparent message cards */
+.scene{gap:0!important;align-items:center}
+.guy{width:124px!important;position:relative;z-index:2;margin-right:-10px;flex:none}
+.scene.r .guy{transform:scaleX(-1);margin-right:0;margin-left:-10px}
+.say{position:relative;z-index:1;flex:1;padding:12px 14px 12px 18px!important;border-radius:16px}
+.scene.r .say{padding:12px 18px 12px 14px!important}
+
+/* Full-color Indian Bank library symbols (no invert filter on bank logos) */
+.bank-avatar img.bank-sym{width:22px;height:22px;object-fit:contain;display:block}
+.verify-ring .bank-placeholder .bank-ring-badge{width:94px;height:94px;border-radius:50%;display:grid;place-items:center;background:#fff;box-shadow:inset 0 0 0 1px rgba(20,56,127,.08)}
+.verify-ring .bank-placeholder .bank-ring-badge img.bank-sym{width:62px;height:62px;object-fit:contain;display:block}
+
+/* Official fintech UI/UX polish */
+body{background:#F1F5F9;color:#0F172A;-webkit-font-smoothing:antialiased}
+main{max-width:492px;padding:18px 14px 28px}
+section{border:1px solid #E2E8F0;box-shadow:0 1px 3px rgba(15,23,42,.04),0 10px 28px rgba(20,56,127,.06);border-radius:20px;padding:20px;margin-bottom:16px}
+.hero{background:linear-gradient(180deg,#EAF1FF 0%,#FFFFFF 68%);border-top:3.5px solid #2856A6}
+h1{font-size:24px;letter-spacing:-.02em;color:#0F2C6B;font-weight:700}
+h2{font-size:17px;letter-spacing:-.01em;color:#0F172A;font-weight:700}
+h2 small{text-transform:uppercase;letter-spacing:.06em;font-size:10.5px;font-weight:700;color:#4B6496;margin-bottom:1px}
+.badge{background:#EFF4FF;border:1px solid #D8E4FA;border-radius:12px}
+label{color:#1E293B;font-size:13.5px;font-weight:600;margin-top:15px}
+.in{background:#FFFFFF;border:1.5px solid #CBD5E1;border-radius:12px;transition:border-color .15s,box-shadow .15s}
+.in:hover{border-color:#94A3B8}
+.in:focus-within{border-color:#2856A6;box-shadow:0 0 0 3.5px rgba(40,86,166,.14)}
+.bank-card{background:#F8FAFC;border:1.5px solid #E2E8F0;border-radius:12px}
+.status-pill{font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:3px 8px;border-radius:999px;background:#E2E8F0;color:#475569;flex:none}
+.status-pill.ok{background:#DCFCE7;color:#166534}
+.status-pill.warn{background:#FEF3C7;color:#92400E}
+button{border-radius:12px;transition:background-color .15s,border-color .15s,box-shadow .15s}
+button:not(:disabled):hover{border-color:#94A3B8;background:#F8FAFC}
+.go{background:#0F766E;border-color:#0F766E;box-shadow:0 4px 12px rgba(15,118,110,.22)}
+.go:not(:disabled):hover{background:#0D655E;border-color:#0D655E}
+.del:not(:disabled):hover{background:#FEF2F2;border-color:#FCA5A5}
+.hero-progress{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding:9px 12px;border-radius:12px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:12px;color:#475569}
+.hero-dots{display:flex;align-items:center;gap:5px}
+.hero-dot{width:8px;height:8px;border-radius:50%;background:#CBD5E1;transition:background-color .2s}
+.hero-dot.ok{background:#12805C}
+.trust-footer{text-align:center;font-size:11.5px;color:#64748B;padding:4px 8px 10px;line-height:1.5}
+
+.in.is-err{border-color:#DC2626!important;box-shadow:0 0 0 3px rgba(220,38,38,.12)!important}
+.in.is-warn{border-color:#D97706!important;box-shadow:0 0 0 3px rgba(217,119,6,.12)!important}
+.in.is-ok{border-color:#12805C!important}
+
+/* Official UI/UX enhancements: trust pillars, info strips, and live payout summary */
+.trust-pillars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.pillar{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:11px;padding:8px 6px;text-align:center}
+.pillar strong{display:block;font-size:11px;font-weight:700;color:#0F2C6B;line-height:1.2}
+.pillar span{display:block;font-size:10px;color:#64748B;margin-top:2px;line-height:1.2}
+.official-note{margin-top:12px;padding:10px 12px;border-radius:11px;background:#F8FAFC;border:1px solid #E2E8F0;border-left:3px solid #2856A6;font-size:12px;color:#334155;line-height:1.45}
+.summary-card{margin-top:12px;padding:12px 14px;border-radius:13px;background:#F8FAFC;border:1px solid #CBD5E1}
+.summary-title{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#475569;margin-bottom:8px}
+.summary-row{display:flex;align-items:center;justify-content:space-between;gap:12px;height:24px;line-height:24px;font-size:12.5px;border-bottom:1px dashed #E2E8F0}
+.summary-row:last-child{border-bottom:0}
+.summary-k{color:#64748B;flex:none}
+.summary-v{color:#0F172A;font-weight:600;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.summary-v.is-pending{color:#94A3B8;font-weight:500}
+
+/* Smooth micro-interactions, tactile button clicks & modal pop animations */
+section{transition:box-shadow .25s cubic-bezier(.22,1,.36,1),border-color .25s ease}
+section:focus-within{border-color:#CBD5E1;box-shadow:0 4px 12px rgba(15,23,42,.05),0 14px 32px rgba(20,56,127,.08)}
+button{position:relative;overflow:hidden;transition:transform .12s cubic-bezier(.22,1,.36,1),background-color .18s ease,border-color .18s ease,box-shadow .18s ease}
+button:not(:disabled):active{transform:scale(.982)}
+.go:not(:disabled)::before{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 25%,rgba(255,255,255,.22) 50%,transparent 75%);transform:translateX(-100%);transition:transform .65s ease}
+.go:not(:disabled):hover::before{transform:translateX(100%)}
+.hero-dot{transition:transform .25s cubic-bezier(.34,1.56,.64,1),background-color .25s ease}
+.hero-dot.ok{transform:scale(1.2)}
+.status-pill{transition:background-color .22s ease,color .22s ease,transform .2s ease}
+.modal-shade.show .pin-modal,.verify-shade.show .verify-panel{animation:modalPop .24s cubic-bezier(.22,1,.36,1) both}
+.verify-ring.done .verify-symbol,.verify-ring.failed .verify-symbol{animation:symbolPop .32s cubic-bezier(.34,1.56,.64,1) both}
+@keyframes modalPop{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes symbolPop{from{opacity:0;transform:scale(.55)}to{opacity:1;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){button:not(:disabled):active,.hero-dot.ok{transform:none}.modal-shade.show .pin-modal,.verify-shade.show .verify-panel,.verify-ring.done .verify-symbol,.verify-ring.failed .verify-symbol{animation:none}.go:not(:disabled)::before{display:none}}
+
+/* Smooth scrolling & GPU-composited Liquid Glass */
+html{scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
+body{background:linear-gradient(160deg,#E8F0FC 0%,#F3F7FD 52%,#E5EDF9 100%)!important;min-height:100vh;overscroll-behavior-y:contain;touch-action:pan-y;position:relative}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(circle at 12% 10%,#DCE8FF 0%,transparent 45%),radial-gradient(circle at 88% 85%,#DDF4EE 0%,transparent 42%);transform:translateZ(0)}
+main{position:relative;z-index:1}
+section{
+  background:rgba(255,255,255,.55)!important;
+  backdrop-filter:blur(8px) saturate(130%)!important;
+  -webkit-backdrop-filter:blur(8px) saturate(130%)!important;
+  border:1px solid rgba(255,255,255,.72)!important;
+  box-shadow:0 8px 28px rgba(20,56,127,.07),inset 0 1px 0 rgba(255,255,255,.85)!important;
+  transform:translateZ(0);
+  contain:layout style paint;
+}
+.say{backdrop-filter:none!important}
+section::before{-webkit-mask-image:none!important;mask-image:none!important}
+[hidden]{display:none!important}
+main.is-locked{display:none!important}
+.lock-shade{position:fixed;inset:0;z-index:1300;background:linear-gradient(160deg,#E8F0FC 0%,#F3F7FD 52%,#E5EDF9 100%);display:none;align-items:center;justify-content:center;padding:18px}
+.lock-shade.show{display:flex}
+.lock-card{width:min(100%,390px);background:rgba(255,255,255,.92);border:1px solid #E2E8F0;border-radius:22px;padding:24px;box-shadow:0 20px 60px rgba(20,56,127,.14)}
+.lock-card h3{font-size:21px;color:#0F2C6B;margin-bottom:6px}
+.lock-card p{font-size:13px;color:#64748B;margin-bottom:14px;line-height:1.45}
+.lock-card label{display:block;font-size:13px;font-weight:600;color:#1E293B;margin-top:10px}
+.lock-card input{width:100%;padding:13px 12px;border:1.5px solid #CBD5E1;border-radius:12px;margin:6px 0 8px;font:inherit;outline:none;background:#fff}
+.lock-card input:focus{border-color:#2856A6;box-shadow:0 0 0 3px rgba(40,86,166,.14)}
+.lock-card input.pin-dots{letter-spacing:5px;text-align:center}
+.lock-card .pin-error{color:#B42318;min-height:20px;font-size:12.5px;margin:4px 0 6px;font-weight:500}
+.lock-card .pin-primary{background:#0F766E;color:#fff;border-color:#0F766E;margin-top:8px}
+.lock-card .pin-primary:hover{background:#0D655E;border-color:#0D655E}
+.forgot-link{background:transparent!important;border:0!important;color:#2856A6!important;font-size:13px!important;font-weight:600!important;min-height:36px!important;margin-top:8px!important;text-decoration:underline;cursor:pointer}
+.lock-badge{width:46px;height:46px;border-radius:14px;background:#EFF4FF;border:1px solid #D8E4FA;display:grid;place-items:center;margin-bottom:12px;color:#2856A6}
+.hero{
+  background:linear-gradient(180deg,rgba(226,237,255,.46) 0%,rgba(255,255,255,.28) 100%)!important;
+  border-top:3px solid #2856A6!important;
+}
+.in,.bank-card{background:rgba(255,255,255,.82)!important}
+.official-note,.summary-card,.hero-progress,.pillar{
+  background:rgba(255,255,255,.42)!important;
+  border-color:rgba(255,255,255,.72)!important;
+}
+
+/* Fixed-height live branch & payment rails row (zero layout shift) */
+.rails-row{display:flex;align-items:center;justify-content:space-between;gap:8px;height:30px;min-height:30px;max-height:30px;margin-top:6px;padding:0 2px;overflow:hidden}
+.branch-meta{font-size:11.5px;color:#475569;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.rail-chips{display:flex;align-items:center;gap:4px;flex:none}
+.rail-chip{font-size:10px;font-weight:700;letter-spacing:.03em;padding:2px 6px;border-radius:6px;background:rgba(226,232,240,.7);color:#64748B;border:1px solid rgba(203,213,225,.8);transition:background-color .2s,color .2s,border-color .2s}
+.rail-chip.on{background:#DCFCE7;color:#166534;border-color:#86EFAC}
+.pin-modal .pin-primary.pin-danger{background:#B42318;border-color:#B42318;color:#fff}
+.pin-modal .pin-primary.pin-danger:hover{background:#991B1B;border-color:#991B1B}
+.net-alert{position:fixed;top:12px;left:50%;transform:translate(-50%,-24px);opacity:0;pointer-events:none;z-index:1150;display:flex;align-items:center;gap:8px;max-width:calc(100% - 24px);padding:9px 14px;border-radius:999px;font-size:12.5px;font-weight:600;line-height:1.3;box-shadow:0 10px 28px rgba(15,23,42,.18);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);transition:transform .24s cubic-bezier(.22,1,.36,1),opacity .24s ease;border:1px solid rgba(255,255,255,.35)}
+.net-alert.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.net-alert.offline{background:rgba(153,27,27,.94);color:#FEF2F2;border-color:rgba(252,165,165,.45)}
+.net-alert.online{background:rgba(18,128,92,.95);color:#ECFDF5;border-color:rgba(134,239,172,.45)}
+.net-alert svg{width:16px;height:16px;flex:none}
+@media(prefers-reduced-motion:reduce){.net-alert{transition:none}}
+
+/* Premium bespoke fintech watermarks (per-card custom vector motifs) */
+section::before{
+  left:auto!important;
+  right:14px!important;
+  top:auto!important;
+  bottom:12px!important;
+  transform:none!important;
+  width:210px!important;
+  height:175px!important;
+  opacity:.15!important;
+}
+section.hero::before{
+  right:8px!important;
+  top:18px!important;
+  bottom:auto!important;
+  width:min(92%,360px)!important;
+  height:200px!important;
+  opacity:.17!important;
+  background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20420%20240%22%20fill%3D%22none%22%3E%0A%20%20%3Cdefs%3E%0A%20%20%20%20%3ClinearGradient%20id%3D%22h1%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%232856A6%22%20stop-opacity%3D%220.22%22%2F%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%236D28D9%22%20stop-opacity%3D%220.06%22%2F%3E%0A%20%20%20%20%3C%2FlinearGradient%3E%0A%20%20%3C%2Fdefs%3E%0A%20%20%3Ccircle%20cx%3D%22290%22%20cy%3D%22118%22%20r%3D%2298%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.2%22%20stroke-dasharray%3D%223%206%22%20opacity%3D%220.55%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22290%22%20cy%3D%22118%22%20r%3D%2276%22%20fill%3D%22url%28%23h1%29%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.5%22%20opacity%3D%220.7%22%2F%3E%0A%20%20%3Cpolygon%20points%3D%22290%2C54%20344%2C86%20344%2C150%20290%2C182%20236%2C150%20236%2C86%22%20stroke%3D%22%236D28D9%22%20stroke-width%3D%221.3%22%20opacity%3D%220.45%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M270%2092h40M270%20106h40M282%2092c18%200%2018%2024%200%2024h-12l34%2032%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%223.4%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20opacity%3D%220.88%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M18%20175%20Q110%20128%20205%20162%20T395%20138%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.5%22%20opacity%3D%220.4%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M18%20192%20Q115%20148%20210%20178%20T395%20156%22%20stroke%3D%22%236D28D9%22%20stroke-width%3D%221.1%22%20stroke-dasharray%3D%224%205%22%20opacity%3D%220.35%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%2292%22%20cy%3D%2274%22%20r%3D%2224%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.1%22%20stroke-dasharray%3D%222%205%22%20opacity%3D%220.35%22%2F%3E%0A%3C%2Fsvg%3E")!important;
+}
+main>section:nth-of-type(2)::before{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20280%20220%22%20fill%3D%22none%22%3E%0A%20%20%3Cdefs%3E%0A%20%20%20%20%3ClinearGradient%20id%3D%22k1%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%232856A6%22%20stop-opacity%3D%220.16%22%2F%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%236D28D9%22%20stop-opacity%3D%220.04%22%2F%3E%0A%20%20%20%20%3C%2FlinearGradient%3E%0A%20%20%3C%2Fdefs%3E%0A%20%20%3Crect%20x%3D%2234%22%20y%3D%2242%22%20width%3D%22212%22%20height%3D%22136%22%20rx%3D%2220%22%20fill%3D%22url%28%23k1%29%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20opacity%3D%220.8%22%2F%3E%0A%20%20%3Crect%20x%3D%2246%22%20y%3D%2254%22%20width%3D%22188%22%20height%3D%22112%22%20rx%3D%2213%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221%22%20stroke-dasharray%3D%223%205%22%20opacity%3D%220.45%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%2292%22%20cy%3D%2296%22%20r%3D%2220%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20opacity%3D%220.85%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M64%20142c4-18%2015-26%2028-26s24%208%2028%2026%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.85%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M138%2084h70M138%20104h56M138%20124h42%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.65%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22208%22%20cy%3D%22140%22%20r%3D%2216%22%20fill%3D%22%23fff%22%20fill-opacity%3D%220.35%22%20stroke%3D%22%236D28D9%22%20stroke-width%3D%221.6%22%20opacity%3D%220.85%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M201%20140l5%205%2010-10%22%20stroke%3D%22%236D28D9%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20opacity%3D%220.9%22%2F%3E%0A%3C%2Fsvg%3E")!important;}
+main>section:nth-of-type(3)::before{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20280%20220%22%20fill%3D%22none%22%3E%0A%20%20%3Ccircle%20cx%3D%22140%22%20cy%3D%22110%22%20r%3D%2292%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.2%22%20stroke-dasharray%3D%223%206%22%20opacity%3D%220.45%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M56%2080%20L140%2034%20L224%2080%20Z%22%20fill%3D%22%232856A6%22%20fill-opacity%3D%220.08%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.9%22%20stroke-linejoin%3D%22round%22%20opacity%3D%220.85%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M74%2092v66M106%2092v66M174%2092v66M206%2092v66%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.75%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M48%20168h184M38%20182h204%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.7%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22140%22%20cy%3D%22126%22%20r%3D%2222%22%20fill%3D%22%236D28D9%22%20fill-opacity%3D%220.07%22%20stroke%3D%22%236D28D9%22%20stroke-width%3D%221.8%22%20opacity%3D%220.85%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M132%20117h16M132%20124h16M136%20117c8%200%208%2011%200%2011h-4l13%2011%22%20stroke%3D%22%236D28D9%22%20stroke-width%3D%221.9%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20opacity%3D%220.9%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%2256%22%20cy%3D%2254%22%20r%3D%225%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.5%22%20opacity%3D%220.5%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22224%22%20cy%3D%2254%22%20r%3D%225%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.5%22%20opacity%3D%220.5%22%2F%3E%0A%3C%2Fsvg%3E")!important;}
+main>section:nth-of-type(4)::before{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20280%20220%22%20fill%3D%22none%22%3E%0A%20%20%3Ccircle%20cx%3D%22140%22%20cy%3D%22110%22%20r%3D%2288%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.2%22%20stroke-dasharray%3D%224%206%22%20opacity%3D%220.45%22%2F%3E%0A%20%20%3Crect%20x%3D%2294%22%20y%3D%2228%22%20width%3D%2292%22%20height%3D%22164%22%20rx%3D%2218%22%20fill%3D%22%232856A6%22%20fill-opacity%3D%220.06%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.9%22%20opacity%3D%220.85%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M124%2042h32%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.6%22%2F%3E%0A%20%20%3Crect%20x%3D%22114%22%20y%3D%2268%22%20width%3D%2252%22%20height%3D%2252%22%20rx%3D%2210%22%20stroke%3D%22%236D28D9%22%20stroke-width%3D%221.7%22%20opacity%3D%220.8%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M125%2094l10%2010%2020-21%22%20stroke%3D%22%236D28D9%22%20stroke-width%3D%222.6%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20opacity%3D%220.9%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M114%20140h52M124%20154h32%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.55%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M68%2086a42%2042%200%200%200%200%2048M212%2086a42%2042%200%200%201%200%2048%22%20stroke%3D%22%236D28D9%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.45%22%2F%3E%0A%3C%2Fsvg%3E")!important;}
+main>section:nth-of-type(5)::before{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20280%20220%22%20fill%3D%22none%22%3E%0A%20%20%3Ccircle%20cx%3D%22140%22%20cy%3D%22110%22%20r%3D%2292%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.2%22%20stroke-dasharray%3D%223%207%22%20opacity%3D%220.42%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M140%2024%20L212%2052%20V108%20C212%20154%20180%20184%20140%20198%20C100%20184%2068%20154%2068%20108%20V52%20Z%22%20fill%3D%22%232856A6%22%20fill-opacity%3D%220.06%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.9%22%20stroke-linejoin%3D%22round%22%20opacity%3D%220.85%22%2F%3E%0A%20%20%3Crect%20x%3D%22104%22%20y%3D%2296%22%20width%3D%2272%22%20height%3D%2254%22%20rx%3D%2212%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20opacity%3D%220.85%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M120%2096V78a20%2020%200%200%201%2040%200v18%22%20stroke%3D%22%232856A6%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.85%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22122%22%20cy%3D%22123%22%20r%3D%223.5%22%20fill%3D%22%236D28D9%22%20opacity%3D%220.75%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22134%22%20cy%3D%22123%22%20r%3D%223.5%22%20fill%3D%22%236D28D9%22%20opacity%3D%220.75%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22146%22%20cy%3D%22123%22%20r%3D%223.5%22%20fill%3D%22%236D28D9%22%20opacity%3D%220.75%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22158%22%20cy%3D%22123%22%20r%3D%223.5%22%20fill%3D%22%236D28D9%22%20opacity%3D%220.75%22%2F%3E%0A%3C%2Fsvg%3E")!important;}
+main>section:nth-of-type(6)::before{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20280%20220%22%20fill%3D%22none%22%3E%0A%20%20%3Ccircle%20cx%3D%22140%22%20cy%3D%22110%22%20r%3D%2288%22%20stroke%3D%22%230F766E%22%20stroke-width%3D%221.3%22%20stroke-dasharray%3D%224%206%22%20opacity%3D%220.5%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22140%22%20cy%3D%22110%22%20r%3D%2264%22%20fill%3D%22%230F766E%22%20fill-opacity%3D%220.08%22%20stroke%3D%22%230F766E%22%20stroke-width%3D%222%22%20opacity%3D%220.88%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22140%22%20cy%3D%22110%22%20r%3D%2250%22%20stroke%3D%22%230F766E%22%20stroke-width%3D%221.2%22%20stroke-dasharray%3D%222%205%22%20opacity%3D%220.55%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M112%20111l19%2019%2038-40%22%20stroke%3D%22%230F766E%22%20stroke-width%3D%223.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20opacity%3D%220.92%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M140%2016v14M140%20190v14M46%20110h14M220%20110h14%22%20stroke%3D%22%230F766E%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%20opacity%3D%220.55%22%2F%3E%0A%3C%2Fsvg%3E")!important;opacity:.17!important;}
+</style><script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script></head><body>
+<div class="lock-shade show" id="appLockShade" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
+  <div class="lock-card">
+    <div class="lock-badge" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#2856A6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11h14v10H5zM8 11V7a4 4 0 018 0v4"/></svg></div>
+    <h3 id="lockTitle">Unlock Payout Details</h3>
+    <p id="lockIntro">Enter your 4-digit app PIN to open this page.</p>
+    <div id="lockUnlockWrap">
+      <label for="lockPinInput">App PIN</label>
+      <input id="lockPinInput" class="pin-dots" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password" placeholder="••••">
+      <button type="button" class="pin-primary" id="lockUnlockBtn">Unlock Page</button>
+      <button type="button" class="forgot-link" id="lockForgotBtn" hidden>Forgot PIN?</button>
+    </div>
+    <div id="lockSetupWrap" hidden>
+      <label for="lockNewPin">Create 4-digit PIN</label>
+      <input id="lockNewPin" class="pin-dots" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="••••">
+      <label for="lockConfirmPin">Confirm 4-digit PIN</label>
+      <input id="lockConfirmPin" class="pin-dots" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="••••">
+      <button type="button" class="pin-primary" id="lockSaveBtn">Save PIN &amp; Open</button>
+    </div>
+    <div id="lockForgotWrap" hidden>
+      <label for="forgotUpiInput">Saved UPI ID</label>
+      <input id="forgotUpiInput" type="text" autocomplete="off" placeholder="e.g. asha@oksbi">
+      <label for="forgotIfscInput">Saved Branch IFSC Code</label>
+      <input id="forgotIfscInput" type="text" autocomplete="off" maxlength="11" placeholder="e.g. SBIN0001234" style="text-transform:uppercase">
+      <button type="button" class="pin-primary" id="forgotVerifyBtn">Verify UPI &amp; IFSC</button>
+      <button type="button" class="forgot-link" id="forgotBackBtn">Back to PIN</button>
+    </div>
+    <div id="lockResetWrap" hidden>
+      <label for="resetNewPin">New 4-digit PIN</label>
+      <input id="resetNewPin" class="pin-dots" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="••••">
+      <label for="resetConfirmPin">Confirm new PIN</label>
+      <input id="resetConfirmPin" class="pin-dots" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="••••">
+      <button type="button" class="pin-primary" id="resetSaveBtn">Save New PIN &amp; Open</button>
+    </div>
+    <div class="pin-error" id="lockError" aria-live="polite"></div>
+  </div>
+</div>
+<main class="is-locked" id="mainApp"><section class="hero"><h1><span>Add your payout details</span><img class="brand-mark" src="data:image/png;base64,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" alt="BeepBoop application icon" /></h1><div class="scene r"><svg class="guy" viewBox="12 2 118 170" aria-hidden="true" fill="none" stroke="#6D28D9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="62" cy="166" rx="44" ry="4" fill="#EDE9FE" stroke="none"/><path d="M46 108h28l5 46H66l-6-32-6 32H41z" fill="#DDD0FA"/><path d="M45 126h10M65 126h10" stroke-width="1.5" opacity=".6"/><path d="M51 153v8H32c0-6 5-9 12-9l7 1z" fill="#fff"/><path d="M32 161h19v3H32z" fill="#6D28D9"/><path d="M37 156l3 2M41 155l3 2" stroke-width="1.4"/><path d="M69 153v8h19c0-6-5-9-12-9l-7 1z" fill="#fff"/><path d="M69 161h19v3H69z" fill="#6D28D9"/><path d="M83 156l-3 2M79 155l-3 2" stroke-width="1.4"/><path d="M44 112q-4-32 6-38h20q10 6 6 38z" fill="#fff"/><path d="M50 96h20v12H50z" fill="#F5F3FF" stroke-width="1.6"/><path d="M49 74q11 16 22 0"/><path d="M55 82v12M65 82v12"/><path d="M46 82L34 100l3 14" stroke-width="10.5"/><path d="M46 82L34 100l3 14" stroke="#fff" stroke-width="7"/><path d="M34.5 113.5c-1.2 2.4-.2 5.4 2.2 6.2 2.2.7 4.4-.8 4.6-3.2.2-1.6-.6-3-1.8-3.6" fill="#fff" stroke="#6D28D9" stroke-width="2"/><path d="M37 115.5v2" stroke="#6D28D9" stroke-width="1.2"/><path d="M74 82l14 14 19-3" stroke-width="10.5" stroke="#6D28D9"/><path d="M74 82l14 14 19-3" stroke="#fff" stroke-width="7"/><path d="M106.5 90.5c2.2-.8 4.2-2.6 5.6-3.4 1.2-.7 2.6.2 2 1.5-.5 1-1.5 1.8-1.5 1.8h3.6c1.4 0 2.2.9 2.2 1.9 0 .9-.7 1.7-1.9 1.9.9.3 1.4 1 1.2 1.9-.2.9-1 1.4-2.2 1.5-2.2.2-5 .1-7.4-.4-1.2-.3-2-.9-2.4-1.8z" fill="#fff" stroke="#6D28D9" stroke-width="1.9"/><path d="M113.5 92.3h3.2M113.5 94.6h2.8" stroke="#6D28D9" stroke-width="1.1"/><path d="M55 60h10v14H55z" fill="#fff"/><circle cx="39" cy="45" r="4" fill="#fff"/><circle cx="81" cy="45" r="4" fill="#fff"/><circle cx="60" cy="43" r="21" fill="#fff"/><ellipse cx="47" cy="49" rx="3.2" ry="1.8" fill="#F9A8D4" stroke="none" opacity=".6"/><ellipse cx="73" cy="49" rx="3.2" ry="1.8" fill="#F9A8D4" stroke="none" opacity=".6"/><path d="M48 37q4-3 8 0M64 37q4-3 8 0"/><circle cx="52" cy="44" r="2.3" fill="#6D28D9" stroke="none"/><circle cx="52.8" cy="43.2" r=".7" fill="#fff" stroke="none"/><circle cx="68" cy="44" r="2.3" fill="#6D28D9" stroke="none"/><circle cx="68.8" cy="43.2" r=".7" fill="#fff" stroke="none"/><path d="M60 45l-2 6h3" stroke-width="1.5"/><path d="M53 55q7 6 14 0"/><path d="M39 40Q36 16 60 18q26-4 22 24-10-3-14-13-10 10-29 11z" fill="#DDD0FA"/><path d="M37 44C34 6 86 6 83 44"/><path d="M34 39h7v14h-7zM79 39h7v14h-7z" fill="#6D28D9"/></svg><div class="say"><b>Hi!</b> Tell me where to send your money. It takes about 2 minutes.</div></div><div class="row"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#12805C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6zM8 12l3 3 5-6"/></svg><span>Protected by <b>Google Firebase</b> &amp; Cloud Firewall. We never ask for your UPI PIN, OTP or card number.</span></div><div class="hero-progress" id="heroProgress"><span id="heroProgressText">0 of 4 required fields ready</span><span class="hero-dots" aria-hidden="true"><span class="hero-dot" id="dotName"></span><span class="hero-dot" id="dotUpi"></span><span class="hero-dot" id="dotIfsc"></span><span class="hero-dot" id="dotLast4"></span></span></div></section><section><h2><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#3563C9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-5 3.500-7 8-7s8 2 8 7"/></svg></span><span><small>Step 1 of 5</small>Account holder</span></h2><label>Full name (required)<span class="in"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#7D8AA5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-5 3.500-7 8-7s8 2 8 7"/></svg><input id="holderName" type="text" enterkeyhint="next" placeholder="e.g. Asha Sharma" autocomplete="name"></span></label><div class="scene"><svg class="guy" viewBox="12 2 118 170" aria-hidden="true" fill="none" stroke="#6D28D9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="62" cy="166" rx="44" ry="4" fill="#EDE9FE" stroke="none"/><circle cx="79" cy="28" r="11" fill="#DDD0FA"/><path d="M74 24q5-4 10 0" stroke-width="1.4"/><path d="M46 106h28l10 51H36z" fill="#DDD0FA"/><path d="M38 150h44M39 145h42" stroke-width="1.4"/><path d="M55 120l-4 37M63 120l-1 37" stroke-width="1.5"/><path d="M46 157v5H34c1-3 5-5 12-5zM74 157v5h12c-1-3-5-5-12-5z" fill="#fff"/><path d="M33 163h18M69 163h18" stroke-width="2.4"/><path d="M38 159l6 3M44 159l-4 3M82 159l-6 3M76 159l4 3" stroke-width="1.4"/><path d="M46 76q14-6 28 0l-1 32H47z" fill="#fff"/><path d="M46 82L34 100l3 14" stroke-width="10.5"/><path d="M46 82L34 100l3 14" stroke="#fff" stroke-width="7"/><path d="M34.5 113.5c-1.2 2.4-.2 5.4 2.2 6.2 2.2.7 4.4-.8 4.6-3.2.2-1.6-.6-3-1.8-3.6" fill="#fff" stroke="#6D28D9" stroke-width="2"/><path d="M37 115.5v2" stroke="#6D28D9" stroke-width="1.2"/><path d="M74 82l14 14 19-3" stroke-width="10.5" stroke="#6D28D9"/><path d="M74 82l14 14 19-3" stroke="#fff" stroke-width="7"/><path d="M106.5 90.5c2.2-.8 4.2-2.6 5.6-3.4 1.2-.7 2.6.2 2 1.5-.5 1-1.5 1.8-1.5 1.8h3.6c1.4 0 2.2.9 2.2 1.9 0 .9-.7 1.7-1.9 1.9.9.3 1.4 1 1.2 1.9-.2.9-1 1.4-2.2 1.5-2.2.2-5 .1-7.4-.4-1.2-.3-2-.9-2.4-1.8z" fill="#fff" stroke="#6D28D9" stroke-width="1.9"/><path d="M113.5 92.3h3.2M113.5 94.6h2.8" stroke="#6D28D9" stroke-width="1.1"/><path d="M46 76l12-2 18 36 4 34-14-6-6-28z" fill="#F1EBFD"/><path d="M52 76l20 40 3 24" stroke-width="1.5"/><path d="M55 60h10v14H55z" fill="#fff"/><circle cx="39" cy="45" r="4" fill="#fff"/><circle cx="81" cy="45" r="4" fill="#fff"/><circle cx="60" cy="43" r="21" fill="#fff"/><ellipse cx="47" cy="49" rx="3.2" ry="1.8" fill="#F9A8D4" stroke="none" opacity=".6"/><ellipse cx="73" cy="49" rx="3.2" ry="1.8" fill="#F9A8D4" stroke="none" opacity=".6"/><path d="M48 37q4-3 8 0M64 37q4-3 8 0"/><circle cx="52" cy="44" r="2.3" fill="#6D28D9" stroke="none"/><circle cx="52.8" cy="43.2" r=".7" fill="#fff" stroke="none"/><circle cx="68" cy="44" r="2.3" fill="#6D28D9" stroke="none"/><circle cx="68.8" cy="43.2" r=".7" fill="#fff" stroke="none"/><path d="M60 45l-2 6h3" stroke-width="1.5"/><path d="M53 55q7 6 14 0"/><circle cx="60" cy="33" r="2" fill="#6D28D9" stroke="none"/><circle cx="39" cy="53" r="3" fill="#DDD0FA" stroke-width="1.5"/><circle cx="81" cy="53" r="3" fill="#DDD0FA" stroke-width="1.5"/><path d="M39 45Q34 18 60 19q26-1 21 26-8-16-21-21-13 5-21 21z" fill="#DDD0FA"/></svg><div class="say">Type your name <b>exactly as in your bank passbook</b>.</div></div><div class="official-note"><b>KYC Standard:</b> Your name must match your bank passbook or PAN/KYC record for seamless IMPS, NEFT &amp; UPI settlement.</div></section><section><h2><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#3563C9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-6 9 6zM5 10v8M10 10v8M14 10v8M19 10v8M3 21h18"/></svg></span><span><small>Step 2 of 5</small>Bank and UPI ID</span></h2><div class="scene r"><svg class="guy" viewBox="12 2 118 170" aria-hidden="true" fill="none" stroke="#6D28D9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="62" cy="166" rx="44" ry="4" fill="#EDE9FE" stroke="none"/><path d="M46 108h28l5 47H66l-6-33-6 33H41z" fill="#fff"/><path d="M51 155v8H32q-2-5 2-8c3 3 7 0 11 0z" fill="#C4B5FD"/><path d="M69 155v8h19q2-5-2-8c-3 3-7 0-11 0z" fill="#C4B5FD"/><path d="M36 160h9M75 160h9" stroke-width="1.3"/><path d="M46 75q14-6 28 0l6 58H40z" fill="#DDD0FA"/><path d="M60 76v30"/><circle cx="60" cy="84" r="1.3" fill="#6D28D9" stroke="none"/><circle cx="60" cy="94" r="1.3" fill="#6D28D9" stroke="none"/><circle cx="60" cy="103" r="1.3" fill="#6D28D9" stroke="none"/><path d="M46 82L34 100l3 14" stroke-width="10.5"/><path d="M46 82L34 100l3 14" stroke="#DDD0FA" stroke-width="7"/><path d="M34.5 113.5c-1.2 2.4-.2 5.4 2.2 6.2 2.2.7 4.4-.8 4.6-3.2.2-1.6-.6-3-1.8-3.6" fill="#fff" stroke="#6D28D9" stroke-width="2"/><path d="M37 115.5v2" stroke="#6D28D9" stroke-width="1.2"/><path d="M74 82l14 14 19-3" stroke-width="10.5" stroke="#6D28D9"/><path d="M74 82l14 14 19-3" stroke="#DDD0FA" stroke-width="7"/><path d="M106.5 90.5c2.2-.8 4.2-2.6 5.6-3.4 1.2-.7 2.6.2 2 1.5-.5 1-1.5 1.8-1.5 1.8h3.6c1.4 0 2.2.9 2.2 1.9 0 .9-.7 1.7-1.9 1.9.9.3 1.4 1 1.2 1.9-.2.9-1 1.4-2.2 1.5-2.2.2-5 .1-7.4-.4-1.2-.3-2-.9-2.4-1.8z" fill="#fff" stroke="#6D28D9" stroke-width="1.9"/><path d="M113.5 92.3h3.2M113.5 94.6h2.8" stroke="#6D28D9" stroke-width="1.1"/><path d="M55 60h10v14H55z" fill="#fff"/><circle cx="39" cy="45" r="4" fill="#fff"/><circle cx="81" cy="45" r="4" fill="#fff"/><circle cx="60" cy="43" r="21" fill="#fff"/><path d="M48 37q4-3 8 0M64 37q4-3 8 0"/><circle cx="52" cy="44" r="2.3" fill="#6D28D9" stroke="none"/><circle cx="52.8" cy="43.2" r=".7" fill="#fff" stroke="none"/><circle cx="68" cy="44" r="2.3" fill="#6D28D9" stroke="none"/><circle cx="68.8" cy="43.2" r=".7" fill="#fff" stroke="none"/><path d="M60 45l-2 6h3" stroke-width="1.5"/><path d="M40 46q2 30 20 30t20-30q-5 10-12 6-8-4-16 0-7 4-12-6z" fill="#DDD0FA"/><path d="M52 57q8 5 16 0"/><path d="M38 36Q32 8 60 8t22 28q-22-12-44 0z" fill="#DDD0FA"/><path d="M41 29q16-16 38-4M48 16q16-1 30 12" stroke-width="1.5"/></svg><div class="say">Your money arrives here. Find your UPI ID in your UPI app profile.</div></div><label>UPI ID (required)<span class="in"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#7D8AA5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 12a4 4 0 10-4 4c2 0 4-1.500 4-4v1.500a2.500 2.500 0 005 0V12a9 9 0 10-4 7.500"/></svg><input id="upiId" type="text" enterkeyhint="next" placeholder="e.g. asha@oksbi" autocomplete="off" inputmode="email"></span></label><em id="upiHint" class="fixed-hint">Example: yourname@oksbi, yourname@ybl, or yourname@okicici.</em><label>Bank account<div class="bank-card" id="bankDisplayBox"><span class="bank-avatar" id="bankAvatar" aria-hidden="true"></span><span class="bank-name-text is-empty" id="bankNameText">Auto-detected from your UPI ID or IFSC</span><span class="status-pill" id="bankPill">AUTO</span></div></label><div class="rails-row" id="branchRailsRow"><span class="branch-meta" id="branchMeta">Branch &amp; rails appear after IFSC verification</span><span class="rail-chips" aria-label="Supported payment rails"><span class="rail-chip" id="railUpi">UPI</span><span class="rail-chip" id="railImps">IMPS</span><span class="rail-chip" id="railNeft">NEFT</span><span class="rail-chip" id="railRtgs">RTGS</span></span></div><em id="bankHint" class="fixed-hint">Your bank may be suggested automatically from your UPI ID.</em><label>Branch IFSC (required)<span class="in"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#7D8AA5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6 7-12a7 7 0 10-14 0c0 6 7 12 7 12zM12 11a2 2 0 100-4 2 2 0 000 4z"/></svg><input id="ifsc" type="text" enterkeyhint="next" placeholder="e.g. SBIN0001234" autocomplete="off"></span></label><em id="ifscHint" class="fixed-hint">Printed on passbook/cheque. Enter 11 chars for live bank check.</em><label>Account last 4 digits (required)<span class="in"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#7D8AA5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3L7 21M17 3l-2 18M4 8h17M3 16h17"/></svg><input id="accountLast4" type="text" enterkeyhint="done" placeholder="e.g. 4821" inputmode="numeric" maxlength="4"></span></label><em id="last4Hint" class="fixed-hint">Matches your payout to the right account safely—never enter your full account number.</em><div class="official-note"><b>Verification Scope:</b> Branch IFSC is verified live via the RBI/NPCI directory. Both IFSC and last 4 digits are required to unlock bank &amp; UPI app confirmation.</div></section><section><h2><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#3563C9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 2h10v20H7zM11 18h2"/></svg></span><span><small>Step 3 of 5</small>Your UPI app</span></h2><label>Detected UPI app<div class="bank-card" id="upiAppDisplayBox"><span class="bank-avatar" id="appAvatar" aria-hidden="true"></span><span class="bank-name-text is-empty" id="appNameText">Auto-detected from your UPI ID</span><span class="status-pill" id="appPill">AUTO</span></div></label><em id="appHint" class="fixed-hint">Your UPI app is automatically identified from your UPI ID.</em><div class="scene"><svg class="guy" viewBox="12 2 118 170" aria-hidden="true" fill="none" stroke="#6D28D9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="62" cy="166" rx="44" ry="4" fill="#EDE9FE" stroke="none"/><path d="M77 26q24 4 14 46-10-6-12-26z" fill="#DDD0FA"/><path d="M52 132l-1 24" stroke-width="10"/><path d="M52 132l-1 24" stroke="#fff" stroke-width="6"/><path d="M68 132l1 24" stroke-width="10"/><path d="M68 132l1 24" stroke="#fff" stroke-width="6"/><path d="M54 156v7H37c0-5 4-7 10-7h7zM66 156v7h17c0-5-4-7-10-7h-7z" fill="#6D28D9"/><path d="M48 154h6M66 154h6" stroke-width="2"/><circle cx="49" cy="154" r="1.2" fill="#fff" stroke="none"/><circle cx="71" cy="154" r="1.2" fill="#fff" stroke="none"/><path d="M46 102h28l10 34H36z" fill="#DDD0FA"/><path d="M52 106l-4 30M60 106v30M68 106l4 30" stroke-width="1.5"/><path d="M47 76q13-5 26 0l1 28H46z" fill="#fff"/><path d="M52 75l8 8 8-8"/><path d="M46 82L34 100l3 14" stroke-width="10.5"/><path d="M46 82L34 100l3 14" stroke="#fff" stroke-width="7"/><path d="M34.5 113.5c-1.2 2.4-.2 5.4 2.2 6.2 2.2.7 4.4-.8 4.6-3.2.2-1.6-.6-3-1.8-3.6" fill="#fff" stroke="#6D28D9" stroke-width="2"/><path d="M37 115.5v2" stroke="#6D28D9" stroke-width="1.2"/><path d="M74 82l14 14 19-3" stroke-width="10.5" stroke="#6D28D9"/><path d="M74 82l14 14 19-3" stroke="#fff" stroke-width="7"/><path d="M106.5 90.5c2.2-.8 4.2-2.6 5.6-3.4 1.2-.7 2.6.2 2 1.5-.5 1-1.5 1.8-1.5 1.8h3.6c1.4 0 2.2.9 2.2 1.9 0 .9-.7 1.7-1.9 1.9.9.3 1.4 1 1.2 1.9-.2.9-1 1.4-2.2 1.5-2.2.2-5 .1-7.4-.4-1.2-.3-2-.9-2.4-1.8z" fill="#fff" stroke="#6D28D9" stroke-width="1.9"/><path d="M113.5 92.3h3.2M113.5 94.6h2.8" stroke="#6D28D9" stroke-width="1.1"/><path d="M55 60h10v14H55z" fill="#fff"/><circle cx="39" cy="45" r="4" fill="#fff"/><circle cx="81" cy="45" r="4" fill="#fff"/><circle cx="60" cy="43" r="21" fill="#fff"/><ellipse cx="47" cy="50" rx="3" ry="1.7" fill="#F9A8D4" stroke="none" opacity=".55"/><ellipse cx="73" cy="50" rx="3" ry="1.7" fill="#F9A8D4" stroke="none" opacity=".55"/><path d="M48 37q4-3 8 0M64 37q4-3 8 0"/><circle cx="52" cy="44" r="2.2" fill="#6D28D9" stroke="none"/><circle cx="68" cy="44" r="2.2" fill="#6D28D9" stroke="none"/><path d="M60 45l-2 6h3" stroke-width="1.5"/><path d="M53 55q7 6 14 0"/><circle cx="52" cy="44" r="7" fill="none"/><circle cx="68" cy="44" r="7" fill="none"/><path d="M59 44h2"/><path d="M38 46Q32 14 60 19q28-4 22 27-8-6-11-17-13 11-33 17z" fill="#DDD0FA"/></svg><div class="say">Pick the app where your UPI ID above is active.</div></div></section><section><h2><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#3563C9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11h14v10H5zM8 11V7a4 4 0 018 0v4"/></svg></span><span><small>Step 4 of 5</small>App PIN lock</span></h2><div class="scene r"><svg class="guy" viewBox="12 2 118 170" aria-hidden="true" fill="none" stroke="#6D28D9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="62" cy="166" rx="44" ry="4" fill="#EDE9FE" stroke="none"/><path d="M46 108h28l5 47H66l-6-33-6 33H41z" fill="#DDD0FA"/><path d="M52 155v9h-5v-2h-4v2H33c0-5 5-8 12-8l7-1z" fill="#6D28D9"/><path d="M68 155v9h5v-2h4v2h10c0-5-5-8-12-8l-7-1z" fill="#6D28D9"/><path d="M38 158v4M82 158v4" stroke="#fff" stroke-width="1.3"/><path d="M44 75q16-5 32 0l-1 35H45z" fill="#fff"/><path d="M52 74l8 8 8-8"/><path d="M58 82h4l4 22-6 7-6-7z" fill="#DDD0FA"/><path d="M45 108h30" stroke-width="3"/><path d="M46 82L34 100l3 14" stroke-width="10.5"/><path d="M46 82L34 100l3 14" stroke="#fff" stroke-width="7"/><path d="M34.5 113.5c-1.2 2.4-.2 5.4 2.2 6.2 2.2.7 4.4-.8 4.6-3.2.2-1.6-.6-3-1.8-3.6" fill="#fff" stroke="#6D28D9" stroke-width="2"/><path d="M37 115.5v2" stroke="#6D28D9" stroke-width="1.2"/><path d="M74 82l14 14 19-3" stroke-width="10.5" stroke="#6D28D9"/><path d="M74 82l14 14 19-3" stroke="#fff" stroke-width="7"/><path d="M106.5 90.5c2.2-.8 4.2-2.6 5.6-3.4 1.2-.7 2.6.2 2 1.5-.5 1-1.5 1.8-1.5 1.8h3.6c1.4 0 2.2.9 2.2 1.9 0 .9-.7 1.7-1.9 1.9.9.3 1.4 1 1.2 1.9-.2.9-1 1.4-2.2 1.5-2.2.2-5 .1-7.4-.4-1.2-.3-2-.9-2.4-1.8z" fill="#fff" stroke="#6D28D9" stroke-width="1.9"/><path d="M113.5 92.3h3.2M113.5 94.6h2.8" stroke="#6D28D9" stroke-width="1.1"/><path d="M55 60h10v14H55z" fill="#fff"/><circle cx="39" cy="45" r="4" fill="#fff"/><circle cx="81" cy="45" r="4" fill="#fff"/><circle cx="60" cy="43" r="21" fill="#fff"/><path d="M48 37q4-3 8 0M64 37q4-3 8 0"/><circle cx="52" cy="44" r="2.3" fill="#6D28D9" stroke="none"/><circle cx="52.8" cy="43.2" r=".7" fill="#fff" stroke="none"/><circle cx="68" cy="44" r="2.3" fill="#6D28D9" stroke="none"/><circle cx="68.8" cy="43.2" r=".7" fill="#fff" stroke="none"/><path d="M60 45l-2 6h3" stroke-width="1.5"/><path d="M53 55q7 6 14 0"/><path d="M48 54q6-6 12 0 6-6 12 0-6 3-12 1-6 2-12-1z" fill="#DDD0FA"/><path d="M39 40q-1-18 14-20-5 7-9 9zM81 40q1-18-14-20 5 7 9 9z" fill="#DDD0FA"/><path d="M54 24q6-4 12 0" stroke-width="1.5"/></svg><div class="say">This 4-digit PIN guards your saved details. It is <b>not your UPI PIN</b>, so keep it different.</div></div><button type="button" id="changePinBtn"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#3563C9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11h14v10H5zM8 11V7a4 4 0 018 0v4"/></svg>Change app PIN</button><div class="official-note"><b>Local Device Lock:</b> Protects saved payout details on this browser. Always keep it different from your 4/6-digit UPI transaction PIN.</div></section><section><h2><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#3563C9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 6"/></svg></span><span><small>Step 5 of 5</small>Confirm and save</span></h2><div class="scene"><svg class="guy" viewBox="12 2 118 170" aria-hidden="true" fill="none" stroke="#6D28D9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="62" cy="166" rx="44" ry="4" fill="#EDE9FE" stroke="none"/><path d="M38 45Q30 14 60 16t22 29l3 20H71V40H49v25H35z" fill="#DDD0FA"/><path d="M46 108h28l5 47H66l-6-33-6 33H41z" fill="#fff"/><path d="M51 155v8H34c0-5 4-8 11-8h6z" fill="#EDE9FE"/><path d="M69 155v8h17c0-5-4-8-11-8h-6z" fill="#EDE9FE"/><path d="M41 156h8M71 156h8" stroke-width="2"/><path d="M35 163h16M69 163h16" stroke-width="2.2"/><path d="M47 75q13-5 26 0l9 60H38z" fill="#DDD0FA"/><path d="M42 126h36" stroke-width="1.5"/><path d="M46 82L34 100l3 14" stroke-width="10.5"/><path d="M46 82L34 100l3 14" stroke="#DDD0FA" stroke-width="7"/><path d="M34.5 113.5c-1.2 2.4-.2 5.4 2.2 6.2 2.2.7 4.4-.8 4.6-3.2.2-1.6-.6-3-1.8-3.6" fill="#fff" stroke="#6D28D9" stroke-width="2"/><path d="M37 115.5v2" stroke="#6D28D9" stroke-width="1.2"/><path d="M74 82l14 14 19-3" stroke-width="10.5" stroke="#6D28D9"/><path d="M74 82l14 14 19-3" stroke="#DDD0FA" stroke-width="7"/><path d="M106.5 90.5c2.2-.8 4.2-2.6 5.6-3.4 1.2-.7 2.6.2 2 1.5-.5 1-1.5 1.8-1.5 1.8h3.6c1.4 0 2.2.9 2.2 1.9 0 .9-.7 1.7-1.9 1.9.9.3 1.4 1 1.2 1.9-.2.9-1 1.4-2.2 1.5-2.2.2-5 .1-7.4-.4-1.2-.3-2-.9-2.4-1.8z" fill="#fff" stroke="#6D28D9" stroke-width="1.9"/><path d="M113.5 92.3h3.2M113.5 94.6h2.8" stroke="#6D28D9" stroke-width="1.1"/><path d="M49 75q11 20 22 0l5 3q-16 30-32 0z" fill="#fff"/><path d="M45 80l-3 40 9 2 2-36z" fill="#fff"/><path d="M55 60h10v14H55z" fill="#fff"/><circle cx="39" cy="45" r="4" fill="#fff"/><circle cx="81" cy="45" r="4" fill="#fff"/><circle cx="60" cy="43" r="21" fill="#fff"/><ellipse cx="47" cy="50" rx="3" ry="1.7" fill="#F9A8D4" stroke="none" opacity=".55"/><ellipse cx="73" cy="50" rx="3" ry="1.7" fill="#F9A8D4" stroke="none" opacity=".55"/><path d="M48 37q4-3 8 0M64 37q4-3 8 0"/><circle cx="52" cy="44" r="2.3" fill="#6D28D9" stroke="none"/><circle cx="52.8" cy="43.2" r=".7" fill="#fff" stroke="none"/><circle cx="68" cy="44" r="2.3" fill="#6D28D9" stroke="none"/><circle cx="68.8" cy="43.2" r=".7" fill="#fff" stroke="none"/><path d="M60 45l-2 6h3" stroke-width="1.5"/><path d="M53 55q7 6 14 0"/><circle cx="60" cy="32" r="2" fill="#6D28D9" stroke="none"/><path d="M39 42q-1-24 21-23t21 23q-18-2-27-15-3 11-15 15z" fill="#DDD0FA"/></svg><div class="say">Almost done! Check your details once more.</div></div><div class="summary-card" id="payoutSummaryBox"><div class="summary-title">Payout Verification Summary</div><div class="summary-row"><span class="summary-k">Account holder</span><span class="summary-v is-pending" id="sumName">Pending</span></div><div class="summary-row"><span class="summary-k">UPI ID &amp; app</span><span class="summary-v is-pending" id="sumUpi">Pending</span></div><div class="summary-row"><span class="summary-k">Bank &amp; IFSC</span><span class="summary-v is-pending" id="sumBank">Pending</span></div><div class="summary-row"><span class="summary-k">Account digits</span><span class="summary-v is-pending" id="sumLast4">Pending</span></div></div><label class="row"><input id="consentCheck" type="checkbox">These details are mine. I allow BeepBoop and Cashfree to verify them for payouts.</label><button type="button" class="go" id="verifyBtn" disabled><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6zM8 12l3 3 5-6"/></svg>Verify and save details</button><button type="button" class="del" id="removeDetailsBtn" disabled><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#B42318" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14"/></svg>Remove saved details</button></section><footer class="trust-footer"><b>BeepBoop Payouts</b> • Cashfree Verification Partner • Protected by Google Firebase &amp; Cloud Firewall<br>Live RBI/NPCI IFSC verification • Never share your UPI PIN, OTP, CVV, or full bank account number</footer></main>
+<div class="modal-shade" id="pinShade" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+  <div class="pin-modal">
+    <button class="close-modal" id="closePinModal" type="button" aria-label="Close">×</button>
+    <h3 id="pinTitle">Unlock your app PIN</h3>
+    <p id="pinIntro">Enter your current 4-digit PIN to unlock this setting.</p>
+    <div id="currentPinWrap"><label for="currentPin">Current PIN</label><input id="currentPin" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password" placeholder="••••"></div>
+    <div id="newPinWrap" hidden><label for="newPin">New 4-digit PIN</label><input id="newPin" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="••••"><label for="confirmPin">Confirm new PIN</label><input id="confirmPin" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="••••"></div>
+    <div id="modalForgotWrap" hidden><label for="modalForgotUpi">Saved UPI ID</label><input id="modalForgotUpi" type="text" autocomplete="off" placeholder="e.g. asha@oksbi" style="letter-spacing:normal;text-align:left"><label for="modalForgotIfsc">Saved Branch IFSC</label><input id="modalForgotIfsc" type="text" autocomplete="off" maxlength="11" placeholder="e.g. SBIN0001234" style="letter-spacing:normal;text-align:left;text-transform:uppercase"></div>
+    <div class="pin-error" id="pinError" aria-live="polite"></div>
+    <button type="button" class="pin-primary" id="pinContinue">Unlock</button>
+    <button type="button" class="forgot-link" id="modalForgotBtn" hidden>Forgot PIN?</button>
+  </div>
+</div>
+<div class="verify-shade" id="verifyShade" role="status" aria-live="polite">
+  <div class="verify-panel">
+    <div class="verify-ring" id="verifyRing"><div class="bank-placeholder" id="bankPlaceholder">₹</div></div>
+    <h2 id="verifyTitle" style="justify-content:center;color:#fff">Verifying your payout details</h2>
+    <div class="verify-progress"><span id="verifyBar"></span></div>
+    <div class="verify-status" id="verifyStatus">Please wait… 0%</div>
+    <button type="button" class="verify-close" id="verifyClose">Continue</button>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="net-alert offline" id="netAlert" role="status" aria-live="assertive" aria-hidden="true"></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const pinShade=$('pinShade'), pinContinue=$('pinContinue'), pinError=$('pinError');
+  const currentWrap=$('currentPinWrap'), newWrap=$('newPinWrap');
+  let pinStage='current', pinPurpose='change', unlocked=false, toastTimer=null;
+  const DEFAULT_PIN='1234';
+  const STORAGE_PIN_KEY='beepboop_app_pin';
+  const STORAGE_PAYOUT_KEY='beepboop_payout_details_v1';
+
+  const safeGet=(k)=>{try{return localStorage.getItem(k);}catch(e){return null;}};
+  const safeSet=(k,v)=>{try{localStorage.setItem(k,v);}catch(e){}};
+  const safeDel=(k)=>{try{localStorage.removeItem(k);}catch(e){}};
+
+  const hasPin=()=>/^\d{4}$/.test(safeGet(STORAGE_PIN_KEY)||'');
+  const getPin=()=>safeGet(STORAGE_PIN_KEY) || DEFAULT_PIN;
+  const setPin=v=>safeSet(STORAGE_PIN_KEY,v);
+
+  // --- App Entry Lock Gate (First-time 2x setup, Returning PIN unlock, 7x wrong -> Forgot PIN via UPI + IFSC) ---
+  const appLockShade=$('appLockShade'), mainApp=$('mainApp'), lockError=$('lockError');
+  const lockUnlockWrap=$('lockUnlockWrap'), lockSetupWrap=$('lockSetupWrap'), lockForgotWrap=$('lockForgotWrap'), lockResetWrap=$('lockResetWrap');
+  let wrongLockAttempts=0;
+
+  function showMainApp(){
+    wrongLockAttempts=0;
+    appLockShade.classList.remove('show');
+    mainApp.classList.remove('is-locked');
+  }
+
+  function showLockView(view){
+    lockUnlockWrap.hidden = view!=='unlock';
+    lockSetupWrap.hidden = view!=='setup';
+    lockForgotWrap.hidden = view!=='forgot';
+    lockResetWrap.hidden = view!=='reset';
+    lockError.textContent='';
+    if(view==='setup'){
+      $('lockTitle').textContent='Set your App PIN';
+      $('lockIntro').textContent='First-time setup: enter a 4-digit PIN twice to secure your payout details.';
+      $('lockNewPin').value=''; $('lockConfirmPin').value='';
+      setTimeout(()=>$('lockNewPin').focus(),60);
+    }else if(view==='unlock'){
+      $('lockTitle').textContent='Unlock Payout Details';
+      $('lockIntro').textContent='Enter your 4-digit app PIN to open this page.';
+      $('lockPinInput').value='';
+      $('lockForgotBtn').hidden = wrongLockAttempts < 7;
+      setTimeout(()=>$('lockPinInput').focus(),60);
+    }else if(view==='forgot'){
+      $('lockTitle').textContent='Verify Security Details';
+      $('lockIntro').textContent='Enter your saved UPI ID and Branch IFSC code to reset your PIN.';
+      $('forgotUpiInput').value=''; $('forgotIfscInput').value='';
+      setTimeout(()=>$('forgotUpiInput').focus(),60);
+    }else if(view==='reset'){
+      $('lockTitle').textContent='Set New App PIN';
+      $('lockIntro').textContent='Security check passed! Enter your new 4-digit PIN twice.';
+      $('resetNewPin').value=''; $('resetConfirmPin').value='';
+      setTimeout(()=>$('resetNewPin').focus(),60);
+    }
+  }
+
+  if(hasPin()){
+    showLockView('unlock');
+  }else{
+    showLockView('setup');
+  }
+
+  $('lockSaveBtn').addEventListener('click',()=>{
+    const a=$('lockNewPin').value.trim(), b=$('lockConfirmPin').value.trim();
+    if(!/^\d{4}$/.test(a)){lockError.textContent='Please enter a valid 4-digit PIN.';return;}
+    if(a!==b){lockError.textContent='PINs do not match. Enter the same 4-digit PIN twice.';return;}
+    setPin(a);
+    showMainApp();
+    toast('App PIN saved! Page unlocked.');
+  });
+
+  $('lockUnlockBtn').addEventListener('click',()=>{
+    const val=$('lockPinInput').value.trim();
+    if(!/^\d{4}$/.test(val)){lockError.textContent='Enter a valid 4-digit PIN.';return;}
+    if(val===getPin()){
+      showMainApp();
+      return;
+    }
+    wrongLockAttempts++;
+    $('lockPinInput').value='';
+    $('lockPinInput').focus();
+    if(wrongLockAttempts>=7){
+      $('lockForgotBtn').hidden=false;
+      lockError.textContent='Incorrect PIN ('+wrongLockAttempts+' wrong attempts). Use Forgot PIN below.';
+    }else{
+      lockError.textContent='Incorrect PIN ('+wrongLockAttempts+'/7). Try again.';
+    }
+  });
+
+  $('lockForgotBtn').addEventListener('click',()=>showLockView('forgot'));
+  $('forgotBackBtn').addEventListener('click',()=>showLockView('unlock'));
+  ['lockPinInput','lockNewPin','lockConfirmPin','resetNewPin','resetConfirmPin','currentPin','newPin','confirmPin'].forEach(id=>{
+    const el=$(id);
+    if(el)el.addEventListener('input',e=>{e.target.value=e.target.value.replace(/\D/g,'').slice(0,4);});
+  });
+  $('forgotIfscInput').addEventListener('input',e=>{e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,11);});
+
+  function verifySavedUpiAndIfsc(upiVal, ifscVal){
+    const raw=safeGet(STORAGE_PAYOUT_KEY);
+    if(!raw)return {ok:false, msg:'No saved UPI ID or IFSC found on this device to verify against.'};
+    try{
+      const saved=JSON.parse(raw);
+      const savedUpi=(saved.upiId||'').trim().toLowerCase();
+      const savedIfsc=(saved.ifsc||'').trim().toUpperCase();
+      if(!savedUpi || !savedIfsc)return {ok:false, msg:'Saved payout details are incomplete (UPI ID or IFSC missing).'};
+      if(upiVal.trim().toLowerCase()!==savedUpi || ifscVal.trim().toUpperCase()!==savedIfsc){
+        return {ok:false, msg:'UPI ID or IFSC code does not match your saved payout details.'};
+      }
+      return {ok:true};
+    }catch(e){
+      return {ok:false, msg:'Unable to read saved payout details.'};
+    }
+  }
+
+  $('forgotVerifyBtn').addEventListener('click',()=>{
+    const u=$('forgotUpiInput').value.trim();
+    const i=$('forgotIfscInput').value.trim().toUpperCase();
+    if(!u || !i){lockError.textContent='Please enter both your saved UPI ID and Branch IFSC code.';return;}
+    const res=verifySavedUpiAndIfsc(u,i);
+    if(!res.ok){lockError.textContent=res.msg;return;}
+    showLockView('reset');
+  });
+
+  $('resetSaveBtn').addEventListener('click',()=>{
+    const a=$('resetNewPin').value.trim(), b=$('resetConfirmPin').value.trim();
+    if(!/^\d{4}$/.test(a)){lockError.textContent='New PIN must be exactly 4 digits.';return;}
+    if(a!==b){lockError.textContent='PINs do not match. Please try again.';return;}
+    setPin(a);
+    showMainApp();
+    toast('New app PIN saved and page unlocked.');
+  });
+
+  ['lockPinInput'].forEach(id=>$(id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('lockUnlockBtn').click();}}));
+  ['lockNewPin','lockConfirmPin'].forEach(id=>$(id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('lockSaveBtn').click();}}));
+  ['forgotUpiInput','forgotIfscInput'].forEach(id=>$(id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('forgotVerifyBtn').click();}}));
+  ['resetNewPin','resetConfirmPin'].forEach(id=>$(id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('resetSaveBtn').click();}}));
+
+  const toast=message=>{
+    const el=$('toast'); el.textContent=message; el.classList.add('show');
+    clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.remove('show'),4200);
+  };
+
+  function setHint(id, text, tone=''){
+    const el=$(id);
+    if(!el)return;
+    el.textContent=text;
+    el.className='fixed-hint'+(tone ? ' '+tone : '');
+  }
+
+  const BANK_CODE_MAP={
+    'State Bank of India':'sbin',
+    'HDFC Bank':'hdfc',
+    'ICICI Bank':'icic',
+    'Axis Bank':'utib',
+    'Punjab National Bank':'punb',
+    'Bank of Baroda':'barb',
+    'Canara Bank':'cnrb',
+    'Kotak Mahindra Bank':'kkbk',
+    'Union Bank of India':'ubin',
+    'Yes Bank':'yesb',
+    'IndusInd Bank':'indb',
+    'Paytm Payments Bank':'pytm',
+    'IDFC FIRST Bank':'idfb',
+    'Federal Bank':'fdrl',
+    'RBL Bank':'ratn',
+    'Jio Payments Bank':'jiop',
+    'Airtel Payments Bank':'airp'
+  };
+
+
+  const APP_BRAND_META={
+    'Google Pay':{color:'#4285F4',slug:'googlepay'},
+    'PhonePe':{color:'#5F259F',slug:'phonepe'},
+    'Paytm':{color:'#00BAF2',slug:'paytm'},
+    'Amazon Pay':{color:'#232F3E',slug:'amazonpay'},
+    'BHIM':{color:'#F37021',lucide:'indian-rupee'},
+    'Bank UPI App':{color:'#3563C9',lucide:'smartphone'},
+    'Custom / Merchant UPI':{color:'#475569',lucide:'building-2'}
+  };
+
+  function resolveBankCode(bankName, explicitCode){
+    if(explicitCode && /^[A-Za-z]{4}$/.test(explicitCode))return explicitCode.toLowerCase();
+    if(!bankName)return '';
+    if(BANK_CODE_MAP[bankName])return BANK_CODE_MAP[bankName];
+    const low=bankName.toLowerCase();
+    for(const [k,v] of Object.entries(BANK_CODE_MAP)){
+      if(low.includes(k.toLowerCase()) || k.toLowerCase().includes(low))return v;
+    }
+    return '';
+  }
+
+  function renderBankBadge(containerEl, bankName, forRing=false, explicitCode=''){
+    const code=resolveBankCode(bankName, explicitCode);
+    const cls=forRing ? 'bank-ring-badge' : 'bank-avatar-inner';
+    const iconCls=forRing ? 'lucide-ring' : 'lucide-bank';
+    const fallbackBg=bankName ? '#3563C9' : '#64748B';
+    if(!forRing){
+      containerEl.style.background=code ? '#fff' : fallbackBg;
+      containerEl.style.borderColor=code ? '#D8E0EF' : 'transparent';
+    }
+    if(code){
+      const svgUrl='https://cdn.jsdelivr.net/gh/praveenpuglia/indian-banks@main/assets/logos/'+code+'/symbol.svg';
+      const pngUrl='https://cdn.jsdelivr.net/gh/praveenpuglia/indian-banks@main/assets/logos/'+code+'/symbol.png';
+      containerEl.innerHTML='<span class="'+cls+'" style="background:#fff"><img class="bank-sym" src="'+svgUrl+'" alt=""></span>';
+      const img=containerEl.querySelector('img');
+      if(img){
+        let triedPng=false;
+        img.addEventListener('error',()=>{
+          if(!triedPng){
+            triedPng=true;
+            img.src=pngUrl;
+          }else{
+            if(!forRing){containerEl.style.background=fallbackBg;containerEl.style.borderColor='transparent';}
+            containerEl.innerHTML='<span class="'+cls+'" style="background:'+fallbackBg+'"><i data-lucide="landmark" class="'+iconCls+'"></i></span>';
+            if(window.lucide)window.lucide.createIcons();
+          }
+        });
+      }
+    }else{
+      containerEl.innerHTML='<span class="'+cls+'" style="background:'+fallbackBg+'"><i data-lucide="landmark" class="'+iconCls+'"></i></span>';
+    }
+    if(window.lucide)window.lucide.createIcons();
+  }
+
+  function renderAppBadge(containerEl, appName){
+    const meta=APP_BRAND_META[appName] || {color:'#64748B',lucide:'smartphone'};
+    containerEl.style.background=meta.color;
+    containerEl.style.borderColor='transparent';
+    if(meta.slug){
+      const url='https://cdn.jsdelivr.net/npm/simple-icons@14.11.0/icons/'+meta.slug+'.svg';
+      containerEl.innerHTML='<img class="lib-ico" src="'+url+'" alt="">';
+      const img=containerEl.querySelector('img');
+      if(img){
+        img.addEventListener('error',()=>{
+          containerEl.innerHTML='<i data-lucide="smartphone" class="lucide-bank"></i>';
+          if(window.lucide)window.lucide.createIcons();
+        },{once:true});
+      }
+    }else{
+      containerEl.innerHTML='<i data-lucide="'+(meta.lucide||'smartphone')+'" class="lucide-bank"></i>';
+    }
+    if(window.lucide)window.lucide.createIcons();
+  }
+
+
+  
+
+  let lastVerifiedIfsc=null;
+  let selectedBank='';
+  let bankSource=''; // 'ifsc' | 'bank-handle' | ''
+  function updateBranchRails(ifscData){
+    const metaEl=$('branchMeta');
+    const map={railUpi:'UPI',railImps:'IMPS',railNeft:'NEFT',railRtgs:'RTGS'};
+    if(ifscData && ifscData.BANK){
+      const loc=[ifscData.BRANCH,ifscData.CITY||ifscData.STATE].filter(Boolean).join(', ');
+      if(metaEl)metaEl.textContent=loc || 'Verified RBI/NPCI branch';
+      for(const [id,key] of Object.entries(map)){
+        const el=$(id);
+        if(el)el.classList.toggle('on', Boolean(ifscData[key]));
+      }
+    }else{
+      if(metaEl)metaEl.textContent='Branch & rails appear after IFSC verification';
+      for(const id of Object.keys(map)){
+        const el=$(id);
+        if(el)el.classList.remove('on');
+      }
+    }
+  }
+
+  // Smart Keyboard Flow: Enter advances to next field; Escape closes active modal
+  const fieldOrder=['holderName','upiId','ifsc','accountLast4'];
+  fieldOrder.forEach((id,idx)=>{
+    const el=$(id);
+    if(!el)return;
+    el.addEventListener('keydown',e=>{
+      if(e.key!=='Enter')return;
+      e.preventDefault();
+      if(idx<fieldOrder.length-1){
+        const next=$(fieldOrder[idx+1]);
+        if(next){next.scrollIntoView({behavior:'smooth',block:'center'});next.focus({preventScroll:true});}
+      }else{
+        const c=$('consentCheck');
+        if(c){c.scrollIntoView({behavior:'smooth',block:'center'});c.focus({preventScroll:true});}
+      }
+    });
+  });
+  document.addEventListener('keydown',e=>{
+    if(e.key!=='Escape')return;
+    if($('pinShade').classList.contains('show'))$('pinShade').classList.remove('show');
+    if($('verifyShade').classList.contains('show') && $('verifyClose').style.display==='block')$('verifyShade').classList.remove('show');
+  });
+
+  function setBankDisplay(bankName, placeholderText){
+    selectedBank=bankName||'';
+    renderBankBadge($('bankAvatar'), selectedBank, false, (lastVerifiedIfsc && lastVerifiedIfsc.BANKCODE) || '');
+    const txt=$('bankNameText');
+    if(selectedBank){
+      txt.textContent=selectedBank;
+      txt.classList.remove('is-empty');
+      if($('bankPill')){$('bankPill').textContent=bankSource==='ifsc'?'VERIFIED':'BANK';$('bankPill').className='status-pill ok';}
+    }else{
+      txt.textContent=placeholderText || 'Auto-detected from your UPI ID or IFSC';
+      txt.classList.add('is-empty');
+      if($('bankPill')){$('bankPill').textContent='AUTO';$('bankPill').className='status-pill';}
+    }
+  }
+
+  let selectedApp='';
+  function setAppDisplay(appName, placeholderText){
+    selectedApp=appName||'';
+    renderAppBadge($('appAvatar'), selectedApp);
+    const txt=$('appNameText');
+    if(selectedApp){
+      txt.textContent=selectedApp;
+      txt.classList.remove('is-empty');
+      if($('appPill')){$('appPill').textContent='DETECTED';$('appPill').className='status-pill ok';}
+    }else{
+      txt.textContent=placeholderText || 'Auto-detected from your UPI ID';
+      txt.classList.add('is-empty');
+      if($('appPill')){$('appPill').textContent='AUTO';$('appPill').className='status-pill';}
+    }
+  }
+
+
+  function updateProgressTracker(){
+    const nameOk=!validateHolderName($('holderName').value);
+    const upiOk=/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/.test($('upiId').value.trim());
+    const ifscOk=/^[A-Z]{4}0[A-Z0-9]{6}$/.test($('ifsc').value.trim().toUpperCase()) && !!selectedBank;
+    const last4Ok=/^\d{4}$/.test($('accountLast4').value.trim());
+    const count=[nameOk,upiOk,ifscOk,last4Ok].filter(Boolean).length;
+    $('dotName').classList.toggle('ok',nameOk);
+    $('dotUpi').classList.toggle('ok',upiOk);
+    $('dotIfsc').classList.toggle('ok',ifscOk);
+    $('dotLast4').classList.toggle('ok',last4Ok);
+    $('heroProgressText').textContent=count===4 ? 'All 4 required fields ready for verification' : count+' of 4 required fields ready';
+    const sName=$('sumName'),sUpi=$('sumUpi'),sBank=$('sumBank'),sLast4=$('sumLast4');
+    if(sName){
+      const nv=$('holderName').value.trim();
+      sName.textContent=nv || 'Pending';
+      sName.classList.toggle('is-pending',!nv);
+    }
+    if(sUpi){
+      const uv=$('upiId').value.trim();
+      const txt=uv ? (selectedApp ? uv+' • '+selectedApp : uv) : 'Pending';
+      sUpi.textContent=txt;
+      sUpi.classList.toggle('is-pending',!uv);
+    }
+    if(sBank){
+      const iv=$('ifsc').value.trim().toUpperCase();
+      const txt=selectedBank ? (iv ? selectedBank+' • '+iv : selectedBank) : (iv || 'Pending');
+      sBank.textContent=txt;
+      sBank.classList.toggle('is-pending',!selectedBank && !iv);
+    }
+    if(sLast4){
+      const lv=$('accountLast4').value.trim();
+      sLast4.textContent=lv ? '•••• '+lv : 'Pending';
+      sLast4.classList.toggle('is-pending',!lv);
+    }
+  }
+  ['holderName','upiId','ifsc','accountLast4'].forEach(id=>{
+    const el=$(id);
+    if(el)el.addEventListener('input',updateProgressTracker);
+  });
+
+  setBankDisplay('');
+  setAppDisplay('');
+  if(window.lucide)window.lucide.createIcons();
+
+  let modalWrongAttempts=0;
+  function openPin(purpose='change'){
+    pinPurpose=purpose==='remove' ? 'remove' : 'change';
+    unlocked=false; pinStage='current'; modalWrongAttempts=0; pinError.textContent='';
+    pinContinue.classList.toggle('pin-danger', pinPurpose==='remove');
+    $('modalForgotBtn').hidden=true;
+    $('modalForgotWrap').hidden=true;
+    if(pinPurpose==='remove'){
+      $('pinTitle').textContent='Confirm with your app PIN';
+      $('pinIntro').textContent='Enter your 4-digit app PIN to remove saved payout details.';
+      pinContinue.textContent='Remove details';
+    }else{
+      $('pinTitle').textContent='Unlock your app PIN';
+      $('pinIntro').textContent='Enter your current 4-digit PIN to unlock PIN settings.';
+      pinContinue.textContent='Unlock';
+    }
+    currentWrap.hidden=false; newWrap.hidden=true;
+    $('currentPin').value=''; $('newPin').value=''; $('confirmPin').value='';
+    $('modalForgotUpi').value=''; $('modalForgotIfsc').value='';
+    pinShade.classList.add('show'); setTimeout(()=>$('currentPin').focus(),80);
+  }
+  function showNewPin(){
+    unlocked=true; pinStage='new'; currentWrap.hidden=true; $('modalForgotWrap').hidden=true; newWrap.hidden=false;
+    $('modalForgotBtn').hidden=true;
+    pinContinue.classList.remove('pin-danger');
+    $('pinTitle').textContent='Set your new app PIN';
+    $('pinIntro').textContent='Choose a new 4-digit PIN. Do not use your UPI PIN.';
+    pinContinue.textContent='Save new PIN'; pinError.textContent='';
+    $('newPin').focus();
+  }
+  $('changePinBtn').addEventListener('click',()=>openPin('change'));
+  $('closePinModal').addEventListener('click',()=>pinShade.classList.remove('show'));
+  pinShade.addEventListener('click',e=>{if(e.target===pinShade)pinShade.classList.remove('show')});
+  $('modalForgotIfsc').addEventListener('input',e=>{e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,11);});
+  $('modalForgotBtn').addEventListener('click',()=>{
+    pinStage='forgot';
+    currentWrap.hidden=true; newWrap.hidden=true; $('modalForgotWrap').hidden=false;
+    $('modalForgotBtn').hidden=true;
+    pinContinue.classList.remove('pin-danger');
+    $('pinTitle').textContent='Verify Security Details';
+    $('pinIntro').textContent='Enter your saved UPI ID and Branch IFSC code to reset your PIN.';
+    pinContinue.textContent='Verify UPI & IFSC';
+    pinError.textContent='';
+    $('modalForgotUpi').focus();
+  });
+  ['currentPin','newPin','confirmPin','modalForgotUpi','modalForgotIfsc'].forEach(id=>{
+    const el=$(id);
+    if(el)el.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();pinContinue.click();}});
+  });
+  pinContinue.addEventListener('click',()=>{
+    if(pinStage==='current'){
+      if(!/^\d{4}$/.test($('currentPin').value)){pinError.textContent='Enter a valid 4-digit PIN.';return;}
+      if($('currentPin').value!==getPin()){
+        modalWrongAttempts++;
+        $('currentPin').value='';
+        $('currentPin').focus();
+        if(modalWrongAttempts>=7){
+          $('modalForgotBtn').hidden=false;
+          pinError.textContent='Incorrect PIN ('+modalWrongAttempts+' wrong attempts). Use Forgot PIN below.';
+        }else{
+          pinError.textContent='That PIN is incorrect ('+modalWrongAttempts+'/7). Please try again.';
+        }
+        return;
+      }
+      modalWrongAttempts=0;
+      if(pinPurpose==='remove'){
+        pinShade.classList.remove('show');
+        performRemoveSavedDetails();
+        return;
+      }
+      showNewPin(); return;
+    }
+    if(pinStage==='forgot'){
+      const u=$('modalForgotUpi').value.trim();
+      const i=$('modalForgotIfsc').value.trim().toUpperCase();
+      if(!u || !i){pinError.textContent='Enter both your saved UPI ID and Branch IFSC code.';return;}
+      const res=verifySavedUpiAndIfsc(u,i);
+      if(!res.ok){pinError.textContent=res.msg;return;}
+      showNewPin();
+      return;
+    }
+    const a=$('newPin').value,b=$('confirmPin').value;
+    if(!/^\d{4}$/.test(a)){pinError.textContent='Your new PIN must contain exactly 4 digits.';return;}
+    if(a!==b){pinError.textContent='The PINs do not match. Please try again.';return;}
+    if(!unlocked)return;
+    setPin(a); pinShade.classList.remove('show');
+    toast('Your PIN is saved. Your new PIN is '+a+'.');
+  });
+
+  // Direct bank handles (where handle itself names the bank)
+  const directBankHandles={
+    sbi:'State Bank of India',
+    hdfcbank:'HDFC Bank',
+    icici:'ICICI Bank',
+    axisbank:'Axis Bank',
+    pnb:'Punjab National Bank',
+    punjabnationalbank:'Punjab National Bank',
+    barodampay:'Bank of Baroda',
+    bob:'Bank of Baroda',
+    cnrb:'Canara Bank',
+    canara:'Canara Bank',
+    kotak:'Kotak Mahindra Bank',
+    unionbank:'Union Bank of India',
+    federal:'Federal Bank',
+    idfc:'IDFC FIRST Bank',
+    indus:'IndusInd Bank',
+    jio:'Jio Payments Bank',
+    airtel:'Airtel Payments Bank'
+  };
+
+  // App / PSP aggregator handles (any bank can be linked behind these!)
+  const aggregatorAppHandles={
+    okaxis:'Google Pay',oksbi:'Google Pay',okhdfcbank:'Google Pay',okicici:'Google Pay',okkotak:'Google Pay',
+    ybl:'PhonePe',ibl:'PhonePe',axl:'PhonePe',
+    paytm:'Paytm',ptyes:'Paytm',ptsbi:'Paytm',pthdfc:'Paytm',ptaxis:'Paytm',
+    apl:'Amazon Pay',rapl:'Amazon Pay',yapl:'Amazon Pay',amazonpay:'Amazon Pay',
+    upi:'BHIM'
+  };
+
+  const bankPrefixMap={
+    'State Bank of India':'SBIN',
+    'HDFC Bank':'HDFC',
+    'ICICI Bank':'ICIC',
+    'Axis Bank':'UTIB',
+    'Punjab National Bank':'PUNB',
+    'Bank of Baroda':'BARB',
+    'Canara Bank':'CNRB',
+    'Kotak Mahindra Bank':'KKBK',
+    'Union Bank of India':'UBIN',
+    'Yes Bank':'YESB',
+    'IndusInd Bank':'INDB',
+    'Paytm Payments Bank':'PYTM',
+    'IDFC FIRST Bank':'IDFB',
+    'Federal Bank':'FDRL'
+  };
+
+  function checkUpiInputQuality(rawVal){
+    const value=rawVal.trim().toLowerCase();
+    const wrap=$('upiId').closest('.in');
+    if(wrap)wrap.classList.remove('is-err','is-warn','is-ok');
+    if(!value){
+      setHint('upiHint','Example: yourname@oksbi, yourname@ybl, or yourname@okicici.');
+      return {valid:false,empty:true};
+    }
+    if(/\s/.test(rawVal)){
+      if(wrap)wrap.classList.add('is-err');
+      setHint('upiHint','Alert: Spaces are not allowed in a UPI ID.','err');
+      return {valid:false,reason:'Spaces are not allowed in a UPI ID.'};
+    }
+    const emailDomains=['gmail.com','yahoo.com','outlook.com','hotmail.com','icloud.com','proton.me','rediffmail.com'];
+    const parts=value.split('@');
+    if(parts.length===2 && emailDomains.includes(parts[1])){
+      if(wrap)wrap.classList.add('is-err');
+      setHint('upiHint','Alert: That looks like an email (@'+parts[1]+'), not a UPI ID.','err');
+      return {valid:false,reason:'You entered an email address instead of a UPI ID.'};
+    }
+    const typoMap={
+      oksbii:'oksbi',oksbi1:'oksbi',okhdfc:'okhdfcbank',okicic:'okicici',okaxisbank:'okaxis',
+      gpay:'oksbi / @okicici',googlepay:'oksbi / @okicici',phonepe:'ybl / @ibl',paytmcom:'paytm'
+    };
+    if(parts.length===2){
+      const h=parts[1].split('.')[0];
+      if(typoMap[h]){
+        if(wrap)wrap.classList.add('is-warn');
+        setHint('upiHint','Alert: Possible typo @'+h+' — did you mean @'+typoMap[h]+'?','warn');
+        return {valid:false,reason:'Possible typo in UPI handle (@'+h+'). Did you mean @'+typoMap[h]+'?'};
+      }
+    }
+    const match=value.match(/^[a-z0-9._-]+@([a-z0-9.-]+)$/);
+    if(!match){
+      if(wrap)wrap.classList.add('is-warn');
+      setHint('upiHint','Alert: Enter a valid UPI ID format (example: name@oksbi).','warn');
+      return {valid:false,reason:'Enter a valid UPI ID format (example: name@oksbi).'};
+    }
+    const handle=match[1].split('.')[0];
+    if(!directBankHandles[handle] && !aggregatorAppHandles[handle]){
+      if(wrap)wrap.classList.add('is-warn');
+      setHint('upiHint','Notice: @'+handle+' is a custom/uncommon handle. Double-check spelling.','warn');
+      return {valid:true,handle,custom:true};
+    }
+    if(wrap)wrap.classList.add('is-ok');
+    setHint('upiHint','Valid UPI ID format (@'+handle+').','ok');
+    return {valid:true,handle,custom:false};
+  }
+
+  function refreshBankAndAppConfirmation(){
+    const upiCheck=checkUpiInputQuality($('upiId').value);
+    const ifscVal=$('ifsc').value.trim().toUpperCase();
+    const ifscReady=/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscVal) && !!(lastVerifiedIfsc && lastVerifiedIfsc.BANK);
+    const last4Ready=/^\d{4}$/.test($('accountLast4').value.trim());
+
+    if(!upiCheck.valid){
+      bankSource='';
+      setBankDisplay('','Enter UPI ID, IFSC & last 4 digits');
+      updateBranchRails(null);
+      setAppDisplay('','Enter UPI ID, IFSC & last 4 digits');
+      setHint('bankHint','Waiting for valid UPI ID, Branch IFSC and account last 4 digits.');
+      setHint('appHint','Your UPI app will confirm once IFSC and last 4 digits are entered.');
+      return;
+    }
+
+    const handle=upiCheck.handle;
+    const directBank=directBankHandles[handle];
+    const aggApp=aggregatorAppHandles[handle];
+
+    if(!ifscReady || !last4Ready){
+      bankSource='';
+      setBankDisplay('','Confirm with IFSC & last 4 digits');
+      updateBranchRails(lastVerifiedIfsc);
+      setAppDisplay('','Confirm with IFSC & last 4 digits');
+      if($('bankPill')){$('bankPill').textContent='LOCKED';$('bankPill').className='status-pill warn';}
+      if($('appPill')){$('appPill').textContent='LOCKED';$('appPill').className='status-pill warn';}
+      setHint('bankHint','Enter both Branch IFSC and account last 4 digits to confirm bank.','warn');
+      setHint('appHint','Enter both Branch IFSC and account last 4 digits to confirm UPI app.','warn');
+      return;
+    }
+
+    // Both IFSC (live verified) and Account last 4 digits are entered!
+    bankSource='ifsc';
+    setBankDisplay(lastVerifiedIfsc.BANK);
+    updateBranchRails(lastVerifiedIfsc);
+    setHint('bankHint','Confirmed via IFSC & account ••••'+$('accountLast4').value.trim()+': '+lastVerifiedIfsc.BANK+'.','ok');
+
+    if(aggApp){
+      setAppDisplay(aggApp);
+      setHint('appHint','Confirmed from @'+handle+': '+aggApp+'.','ok');
+    }else if(directBank){
+      setAppDisplay('Bank UPI App');
+      setHint('appHint','Confirmed bank-hosted UPI handle @'+handle+'.','ok');
+    }else{
+      setAppDisplay('Custom / Merchant UPI');
+      setHint('appHint','Confirmed custom/merchant handle @'+handle+'.','warn');
+    }
+  }
+
+  function detectUpi(){
+    refreshBankAndAppConfirmation();
+  }
+  $('upiId').addEventListener('input',detectUpi);
+  $('upiId').addEventListener('change',detectUpi);
+
+  function validateHolderName(rawName){
+    const name=rawName.trim().replace(/\s+/g,' ');
+    if(name.length<3)return 'Invalid account holder name. Please enter your full name (at least 3 characters).';
+    if(/[^a-zA-Z.\s'-]/.test(name))return 'Invalid account holder name. Numbers and special symbols are not allowed.';
+    const parts=name.split(' ').filter(p=>p.replace(/\./g,'').length>0);
+    if(parts.length<2)return 'Invalid account holder name. Enter both your first and last name as on your bank passbook.';
+    const banned=new Set(['test','demo','fake','abcd','asdf','qwer','xyz','user','name','unknown','none','admin','sample','null','abc','qwerty','wrong']);
+    for(const p of parts){
+      const clean=p.toLowerCase().replace(/[^a-z]/g,'');
+      if(clean.length<2 && !p.endsWith('.'))return 'Invalid account holder name. Each name part must be at least 2 letters.';
+      if(banned.has(clean))return 'Invalid account holder name ("'+p+'"). Please enter your real bank passbook name.';
+      if(/(.)\1{2,}/.test(clean))return 'Invalid account holder name. Repeated gibberish characters are not allowed.';
+    }
+    return '';
+  }
+
+  function checkNameUpiConsistency(fullName, upiId){
+    const local=(upiId.split('@')[0]||'').toLowerCase();
+    const alphaOnly=local.replace(/[^a-z]/g,'');
+    if(alphaOnly.length<3 || /^\d{8,}/.test(local))return '';
+    const upiWords=local.split(/[^a-z]+/).filter(w=>w.length>=3);
+    if(!upiWords.length)return '';
+    const nameWords=fullName.toLowerCase().split(/[^a-z]+/).filter(w=>w.length>=2);
+    const joinedName=nameWords.join('');
+    // Every substantial alphabetic word in the UPI ID (e.g. "asha", "sharma") should match the entered full name
+    const allWordsMatch=upiWords.every(uw=>
+      nameWords.some(nw=>nw===uw || nw.startsWith(uw) || uw.startsWith(nw)) || joinedName.includes(uw)
+    );
+    if(!allWordsMatch){
+      return 'Name and UPI ID mismatch: Your entered name does not match this UPI ID. Please check either your full name or your UPI ID.';
+    }
+    return '';
+  }
+
+  const ifscCache=new Map();
+  let ifscController=null;
+
+  async function lookupIfscLive(code){
+    if(ifscCache.has(code))return ifscCache.get(code);
+    if(ifscController)ifscController.abort();
+    ifscController=new AbortController();
+    const timer=setTimeout(()=>ifscController.abort(),6500);
+    try{
+      const res=await fetch('https://ifsc.razorpay.com/'+encodeURIComponent(code),{
+        method:'GET',
+        headers:{'Accept':'application/json'},
+        signal:ifscController.signal
+      });
+      clearTimeout(timer);
+      if(res.status===404){
+        const out={ok:false,notFound:true,code};
+        ifscCache.set(code,out);
+        return out;
+      }
+      if(!res.ok)throw new Error('HTTP '+res.status);
+      const data=await res.json();
+      const out={ok:true,data,code};
+      ifscCache.set(code,out);
+      return out;
+    }catch(err){
+      clearTimeout(timer);
+      if(err && err.name==='AbortError')return {ok:false,aborted:true,code};
+      return {ok:false,networkError:true,code};
+    }
+  }
+
+  async function handleIfscInput(){
+    const raw=$('ifsc').value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,11);
+    $('ifsc').value=raw;
+    lastVerifiedIfsc=null;
+    if(!raw){
+      setHint('ifscHint','Printed on passbook/cheque. Enter 11 chars for live bank check.');
+      detectUpi();
+      return;
+    }
+    if(raw.length<11){
+      setHint('ifscHint','Typing IFSC ('+raw.length+'/11)… 5th character must be 0.');
+      return;
+    }
+    if(!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(raw)){
+      setHint('ifscHint','Invalid IFSC format. Example: SBIN0001234.','err');
+      return;
+    }
+    if(typeof navigator!=='undefined' && navigator.onLine===false){
+      setHint('ifscHint','You are offline. Reconnect to verify IFSC with live bank directory.','warn');
+      return;
+    }
+    setHint('ifscHint','Checking '+raw+' with live RBI/NPCI bank directory…');
+    const result=await lookupIfscLive(raw);
+    if($('ifsc').value!==raw)return;
+    if(result.ok){
+      lastVerifiedIfsc=result.data;
+      const d=result.data;
+      const rails=['UPI','IMPS','NEFT','RTGS'].filter(r=>d[r]).join('/');
+      refreshBankAndAppConfirmation();updateProgressTracker();
+      const place=[d.BRANCH,d.CITY||d.STATE].filter(Boolean).join(', ');
+      setHint('ifscHint','Verified: '+(d.BANK||'Bank')+' ('+place+') • '+(rails||'Active'),'ok');
+    }else if(result.notFound){
+      setHint('ifscHint','IFSC '+raw+' not found in live RBI/NPCI directory.','err');
+    }else if(!result.aborted){
+      setHint('ifscHint','Format valid ('+raw+'). Live directory unreachable right now.','warn');
+    }
+  }
+
+  $('ifsc').addEventListener('input',handleIfscInput);
+
+  const consent=$('consentCheck'), verifyBtn=$('verifyBtn'), removeBtn=$('removeDetailsBtn');
+
+  function updateRemoveBtnState(){
+    const raw=safeGet(STORAGE_PAYOUT_KEY);
+    removeBtn.disabled=!raw;
+  }
+  updateRemoveBtnState();updateProgressTracker();
+
+  function focusAndScrollTo(el, msg){
+    toast(msg);
+    if(el){
+      el.scrollIntoView({behavior:'smooth',block:'center'});
+      setTimeout(()=>{try{el.focus({preventScroll:true});}catch(e){}},320);
+    }
+  }
+
+  consent.addEventListener('click',e=>{
+    if(!consent.checked)return;
+    const nameErr=validateHolderName($('holderName').value);
+    if(nameErr){
+      e.preventDefault();
+      consent.checked=false;
+      verifyBtn.disabled=true;
+      focusAndScrollTo($('holderName'),nameErr);
+      return;
+    }
+    const upiCheck=checkUpiInputQuality($('upiId').value);
+    if(!upiCheck.valid){
+      e.preventDefault();
+      consent.checked=false;
+      verifyBtn.disabled=true;
+      focusAndScrollTo($('upiId'),upiCheck.reason || 'Please enter a valid UPI ID (e.g. name@oksbi) before confirming.');
+      return;
+    }
+    const ifsc=$('ifsc').value.trim().toUpperCase();
+    if(!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)){
+      e.preventDefault();
+      consent.checked=false;
+      verifyBtn.disabled=true;
+      focusAndScrollTo($('ifsc'),'Please enter your 11-character Branch IFSC code (e.g. SBIN0001234).');
+      return;
+    }
+    const last4=$('accountLast4').value.trim();
+    if(!/^\d{4}$/.test(last4)){
+      e.preventDefault();
+      consent.checked=false;
+      verifyBtn.disabled=true;
+      focusAndScrollTo($('accountLast4'),'Please enter the last 4 digits of your bank account.');
+      return;
+    }
+    if(!selectedBank){
+      e.preventDefault();
+      consent.checked=false;
+      verifyBtn.disabled=true;
+      focusAndScrollTo($('ifsc'),'Waiting for live bank detection from your Branch IFSC.');
+      return;
+    }
+    verifyBtn.disabled=false;
+  });
+
+  consent.addEventListener('change',()=>{verifyBtn.disabled=!consent.checked;});
+    $('accountLast4').addEventListener('input',e=>{e.target.value=e.target.value.replace(/\D/g,'').slice(0,4);refreshBankAndAppConfirmation();updateProgressTracker();});
+
+  let sharedAudioCtx=null;
+  function unlockAudio(){
+    try{
+      const C=window.AudioContext||window.webkitAudioContext;
+      if(!C)return null;
+      if(!sharedAudioCtx || sharedAudioCtx.state==='closed')sharedAudioCtx=new C();
+      if(sharedAudioCtx.state==='suspended')sharedAudioCtx.resume();
+      return sharedAudioCtx;
+    }catch(e){return null;}
+  }
+
+  function tone(success){
+    try{
+      const ctx=unlockAudio();
+      if(!ctx)return;
+      const now=ctx.currentTime;
+      if(success){
+        // Bright UPI-payment-style harmonic bell chime (G5 -> B5 -> D6 -> G6 shimmer)
+        const notes=[
+          {f:783.99,t:0,d:.22,g:.12},
+          {f:987.77,t:.085,d:.24,g:.12},
+          {f:1174.66,t:.17,d:.28,g:.13},
+          {f:1567.98,t:.255,d:.55,g:.15}
+        ];
+        notes.forEach(n=>{
+          const osc=ctx.createOscillator(), over=ctx.createOscillator(), gain=ctx.createGain();
+          osc.type='sine'; osc.frequency.setValueAtTime(n.f, now+n.t);
+          over.type='triangle'; over.frequency.setValueAtTime(n.f*2, now+n.t);
+          const overGain=ctx.createGain(); overGain.gain.value=.18;
+          gain.gain.setValueAtTime(.0001, now+n.t);
+          gain.gain.exponentialRampToValueAtTime(n.g, now+n.t+.015);
+          gain.gain.exponentialRampToValueAtTime(.0001, now+n.t+n.d);
+          osc.connect(gain); over.connect(overGain); overGain.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now+n.t); over.start(now+n.t);
+          osc.stop(now+n.t+n.d+.03); over.stop(now+n.t+n.d+.03);
+        });
+      }else{
+        // Premium soft descending error chime (warm filtered low double-tone)
+        const notes=[
+          {f:311.13,t:0,d:.22,g:.13},
+          {f:233.08,t:.15,d:.38,g:.14}
+        ];
+        notes.forEach(n=>{
+          const osc=ctx.createOscillator(), filter=ctx.createBiquadFilter(), gain=ctx.createGain();
+          osc.type='triangle'; osc.frequency.setValueAtTime(n.f, now+n.t);
+          filter.type='lowpass'; filter.frequency.setValueAtTime(900, now+n.t);
+          gain.gain.setValueAtTime(.0001, now+n.t);
+          gain.gain.exponentialRampToValueAtTime(n.g, now+n.t+.018);
+          gain.gain.exponentialRampToValueAtTime(.0001, now+n.t+n.d);
+          osc.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+          osc.start(now+n.t); osc.stop(now+n.t+n.d+.03);
+        });
+      }
+    }catch(e){}
+  }
+
+  function showResult(success,message,titleText){
+    const shade=$('verifyShade'),ring=$('verifyRing');
+    shade.classList.toggle('failed',!success);
+    ring.classList.toggle('failed',!success);
+    ring.classList.toggle('done',success);
+    $('bankPlaceholder').innerHTML=success?'<span class="verify-symbol">✓</span>':'<span class="verify-symbol">×</span>';
+    $('verifyTitle').textContent=titleText || (success?'Bank verification complete':'Verification failed');
+    $('verifyStatus').textContent=message;
+    $('verifyClose').style.display='block';
+    tone(success);
+      }
+
+  $('verifyClose').addEventListener('click',()=>{$('verifyShade').classList.remove('show');});
+
+  function performRemoveSavedDetails(){
+    safeDel(STORAGE_PAYOUT_KEY);
+    $('holderName').value='';
+    $('upiId').value='';
+    $('ifsc').value='';
+    $('accountLast4').value='';
+    lastVerifiedIfsc=null;
+    bankSource='';
+    updateBranchRails(null);
+    setBankDisplay('');
+    setAppDisplay('');
+    setHint('bankHint','Your bank will be auto-detected from your UPI ID or IFSC.');
+    setHint('ifscHint','Printed on passbook/cheque. Enter 11 chars for live bank check.');
+    setHint('appHint','Your UPI app is automatically identified from your UPI ID.');
+    consent.checked=false;
+    verifyBtn.disabled=true;
+    updateRemoveBtnState();updateProgressTracker();
+    toast('PIN verified. Saved payout details have been removed.');
+  }
+
+  removeBtn.addEventListener('click',()=>{
+    if(removeBtn.disabled)return;
+    openPin('remove');
+  });
+
+  // Live Offline / Network Alert
+  let wasOffline=false, netHideTimer=null;
+  function updateNetworkAlert(showOnlineRecovery){
+    const el=$('netAlert');
+    if(!el)return;
+    clearTimeout(netHideTimer);
+    const offline=(typeof navigator!=='undefined' && navigator.onLine===false);
+    if(offline){
+      wasOffline=true;
+      el.className='net-alert offline show';
+      el.setAttribute('aria-hidden','false');
+      el.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l20 20M8.5 16.5a5 5 0 017 0M5 12.86a10 10 0 015.17-2.62M19 12.86a10 10 0 00-2.05-1.58M1.42 9a15.9 15.9 0 014.7-2.88M22.58 9a15.9 15.9 0 00-9.7-3.83M12 20h.01"/></svg><span>You are offline — Live IFSC &amp; bank lookup paused</span>';
+    }else if(showOnlineRecovery && wasOffline){
+      wasOffline=false;
+      el.className='net-alert online show';
+      el.setAttribute('aria-hidden','false');
+      el.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0114.08 0M1.42 9a16 16 0 0121.16 0M8.53 16.11a6 6 0 016.95 0M12 20h.01"/></svg><span>Back online — Live IFSC &amp; bank lookup ready</span>';
+      netHideTimer=setTimeout(()=>{
+        el.classList.remove('show');
+        el.setAttribute('aria-hidden','true');
+      },3500);
+      const curIfsc=$('ifsc').value.trim().toUpperCase();
+      if(/^[A-Z]{4}0[A-Z0-9]{6}$/.test(curIfsc) && !lastVerifiedIfsc){
+        handleIfscInput();
+      }
+    }else{
+      wasOffline=false;
+      el.classList.remove('show');
+      el.setAttribute('aria-hidden','true');
+    }
+  }
+  window.addEventListener('offline',()=>updateNetworkAlert(false));
+  window.addEventListener('online',()=>updateNetworkAlert(true));
+  updateNetworkAlert(false);
+
+  (function restoreSaved(){
+    const raw=safeGet(STORAGE_PAYOUT_KEY);
+    if(!raw)return;
+    try{
+      const saved=JSON.parse(raw);
+      if(saved.holderName)$('holderName').value=saved.holderName;
+      if(saved.upiId)$('upiId').value=saved.upiId;
+      if(saved.ifsc)$('ifsc').value=saved.ifsc;
+      if(saved.accountLast4)$('accountLast4').value=saved.accountLast4;
+      if(saved.upiId)detectUpi();
+      if(saved.bank && !selectedBank)setBankDisplay(saved.bank);
+      if(saved.upiApp && !selectedApp)setAppDisplay(saved.upiApp);
+      if(saved.ifsc)handleIfscInput();
+      updateRemoveBtnState();updateProgressTracker();
+    }catch(e){}
+  })();
+
+
+  // =========================================================================
+  // PRODUCTION BACKEND HOOK: Firebase Cloud Function + Cashfree VPA Validation
+  // On your live website, set window.BEEPBOOP_VPA_API = 'https://<region>-<project>.cloudfunctions.net/verifyUpiVpa'
+  // Expected JSON response: { valid: boolean, nameAtBank?: string, message?: string }
+  // =========================================================================
+  const BACKEND_VPA_ENDPOINT = (typeof window !== 'undefined' && window.BEEPBOOP_VPA_API) ? String(window.BEEPBOOP_VPA_API).trim() : '';
+
+  function normalizeCompareName(s){
+    return String(s||'').toLowerCase().replace(/[^a-z\s]/g,' ').replace(/\s+/g,' ').trim();
+  }
+
+  function namesMatchAtBank(enteredName, bankName){
+    const a=normalizeCompareName(enteredName).split(' ').filter(Boolean);
+    const b=normalizeCompareName(bankName).split(' ').filter(Boolean);
+    if(!a.length || !b.length)return false;
+    const bJoined=b.join('');
+    return a.every(w=>b.some(bw=>bw===w || bw.startsWith(w) || w.startsWith(bw)) || bJoined.includes(w));
+  }
+
+  async function verifyVpaWithBackend(upi, name, ifsc, last4){
+    if(!BACKEND_VPA_ENDPOINT || !/^https:\/\//i.test(BACKEND_VPA_ENDPOINT)){
+      return {configured:false};
+    }
+    const ctrl=new AbortController();
+    const timer=setTimeout(()=>ctrl.abort(),8000);
+    try{
+      const res=await fetch(BACKEND_VPA_ENDPOINT,{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Accept':'application/json'},
+        body:JSON.stringify({vpa:upi,holderName:name,ifsc,accountLast4:last4}),
+        signal:ctrl.signal
+      });
+      clearTimeout(timer);
+      if(!res.ok)return {configured:true,ok:false,error:'Live VPA verification service returned HTTP '+res.status+'.'};
+      const data=await res.json();
+      if(!data || data.valid!==true){
+        return {configured:true,ok:false,error:(data && data.message) || ('UPI ID '+upi+' does not exist or is inactive on NPCI.')};
+      }
+      if(data.nameAtBank && !namesMatchAtBank(name, data.nameAtBank)){
+        return {configured:true,ok:false,error:'Name mismatch: Bank record shows "'+data.nameAtBank+'", which does not match "'+name+'".'};
+      }
+      return {configured:true,ok:true,nameAtBank:data.nameAtBank || name};
+    }catch(err){
+      clearTimeout(timer);
+      return {configured:true,ok:false,error:'Could not reach live VPA verification server. Please check your connection.'};
+    }
+  }
+
+  verifyBtn.addEventListener('click',async ()=>{
+    if(!consent.checked)return;
+    unlockAudio();
+    const name=$('holderName').value.trim();
+    const upi=$('upiId').value.trim();
+    const bank=selectedBank;
+    const app=selectedApp;
+    const ifsc=$('ifsc').value.trim().toUpperCase();
+    const last4=$('accountLast4').value.trim();
+
+    const shade=$('verifyShade'),ring=$('verifyRing');
+    shade.classList.add('show');shade.classList.remove('failed');ring.classList.remove('done','failed');
+    renderBankBadge($('bankPlaceholder'), bank, true, (lastVerifiedIfsc && lastVerifiedIfsc.BANKCODE) || '');
+    $('verifyTitle').textContent='Verifying your payout details';
+    $('verifyClose').style.display='none';$('verifyBar').style.width='0%';
+    $('verifyStatus').textContent=ifsc ? 'Verifying Branch IFSC, bank, UPI ID and name…' : 'Verifying bank, UPI ID and account holder name…';
+
+    let progress=0;
+    const ifscPromise=ifsc && /^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc) ? lookupIfscLive(ifsc) : Promise.resolve(null);
+
+    const timer=setInterval(async ()=>{
+      progress=Math.min(88,progress+8);
+      $('verifyBar').style.width=progress+'%';
+      if(progress>=88){
+        clearInterval(timer);
+
+        // Stage 1: Individual existence & format checks
+        if(typeof navigator!=='undefined' && navigator.onLine===false){
+          $('verifyBar').style.width='100%';
+          showResult(false,'No internet connection. Please check your network and try again.','Connection failed');
+          return;
+        }
+        if(!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)){
+          $('verifyBar').style.width='100%';
+          showResult(false,'Branch IFSC is required. Enter an 11-character IFSC code (e.g. SBIN0001234).','Branch IFSC required');
+          return;
+        }
+        if(!/^\d{4}$/.test(last4)){
+          $('verifyBar').style.width='100%';
+          showResult(false,'Account last 4 digits are required. Please enter exactly 4 digits.','Account digits required');
+          return;
+        }
+        if(!/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/.test(upi)){
+          $('verifyBar').style.width='100%';
+          showResult(false,'Invalid UPI ID format. Please check your UPI ID (e.g. name@oksbi).','Invalid UPI ID');
+          return;
+        }
+        const nameErr=validateHolderName(name);
+        if(nameErr){
+          $('verifyBar').style.width='100%';
+          showResult(false,nameErr,'Invalid holder name');
+          return;
+        }
+
+        const handle=(upi.split('@')[1]||'').split('.')[0].toLowerCase();
+        const directBank=directBankHandles[handle];
+        const aggApp=aggregatorAppHandles[handle];
+
+        if(!ifsc && !directBank){
+          $('verifyBar').style.width='100%';
+          showResult(false,'Your UPI handle (@'+handle+') can link to any bank. Please enter your 11-character Branch IFSC so we can verify your bank.','Branch IFSC required');
+          return;
+        }
+
+        // Live IFSC registry check
+        const ifscResult=await ifscPromise;
+        $('verifyBar').style.width='100%';
+
+        let resolvedBank=bank;
+        if(ifsc){
+          if(ifscResult && ifscResult.notFound){
+            showResult(false,'Branch IFSC '+ifsc+' was not found in the live RBI/NPCI bank directory.','IFSC not found');
+            return;
+          }
+          if(!ifscResult || !ifscResult.ok){
+            showResult(false,'Unable to verify Branch IFSC '+ifsc+' due to an internet or registry connection issue.','Network error');
+            return;
+          }
+          const d=ifscResult.data;
+          lastVerifiedIfsc=d;
+          resolvedBank=d.BANK || bank;
+          // Stage 2a: Only cross-check IFSC bank vs UPI handle when handle itself is a direct bank handle
+          if(directBank){
+            const expectedPrefix=bankPrefixMap[directBank];
+            if(expectedPrefix && d.BANKCODE && d.BANKCODE!==expectedPrefix && !d.BANK.toLowerCase().includes(directBank.toLowerCase())){
+              showResult(false,'Bank mismatch: Your bank handle @'+handle+' belongs to '+directBank+', whereas IFSC '+ifsc+' belongs to '+(d.BANK||d.BANKCODE)+'.','Bank mismatch');
+              return;
+            }
+          }
+        }
+
+        // Stage 2b: Cross-check account holder name vs UPI ID
+        const mismatchErr=checkNameUpiConsistency(name, upi);
+        if(mismatchErr){
+          showResult(false,mismatchErr,'Name & UPI mismatch');
+          return;
+        }
+
+        // Stage 3 (Live Website Backend): Verify real VPA existence & registered bank name if Firebase/Cashfree endpoint is configured
+        const vpaBackend=await verifyVpaWithBackend(upi, name, ifsc, last4);
+        if(vpaBackend.configured && !vpaBackend.ok){
+          showResult(false, vpaBackend.error, 'Live VPA check failed');
+          return;
+        }
+
+        // Passed all active checks
+        const bankNameNote=(vpaBackend.configured && vpaBackend.nameAtBank)
+          ? 'Live NPCI VPA & passbook name verified ('+vpaBackend.nameAtBank+'). '
+          : 'Note: Live bank-server passbook name matching activates automatically once Firebase VPA API is linked. ';
+        const branchNote=lastVerifiedIfsc
+          ? 'Live branch verified: '+(lastVerifiedIfsc.BANK||resolvedBank)+', '+(lastVerifiedIfsc.BRANCH||'Branch')+' ('+(lastVerifiedIfsc.CITY||lastVerifiedIfsc.STATE||'India')+'). '
+          : '';
+        safeSet(STORAGE_PAYOUT_KEY,JSON.stringify({holderName:name,upiId:upi,bank:resolvedBank,ifsc,accountLast4:last4,upiApp:app,verifiedBank:resolvedBank,savedAt:new Date().toISOString()}));
+        updateRemoveBtnState();updateProgressTracker();
+        showResult(true,branchNote+'Details saved ('+resolvedBank+' via '+(app||'UPI')+'). '+bankNameNote,'Verified & saved');
+      }
+    },60);
+  });
+})();
+</script>
+</body></html>

@@ -61,7 +61,7 @@ export const NoteOrbitAvatar: React.FC<NoteOrbitAvatarProps> = ({
 
   const pathD = useMemo(() => {
     if (isSnakeCrawl) {
-      return buildSnakeOrbitPathD(center, center, radius, isSm ? 1.85 : 2.1, 7);
+      return buildSnakeOrbitPathD(center, center, radius, isSm ? 2.3 : 2.6, 6, 3);
     }
     return `M ${center}, ${center} m -${radius}, 0 a ${radius},${radius} 0 1,1 ${
       radius * 2
@@ -139,6 +139,15 @@ export const NoteOrbitAvatar: React.FC<NoteOrbitAvatarProps> = ({
             }}
           >
             <textPath href={`#${pathId}`} startOffset="0%">
+              {isSnakeCrawl && (
+                <animate
+                  attributeName="startOffset"
+                  from="0%"
+                  to="33.3333%"
+                  dur="7.5s"
+                  repeatCount="indefinite"
+                />
+              )}
               {tokens.map((tok, idx) => (
                 <tspan
                   key={idx}

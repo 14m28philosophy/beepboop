@@ -84,21 +84,23 @@ export function unlockCueAudio(): void {
   }
 }
 
-// Plays a clean 3.0-second celebratory chime sequence upon verified Firebase payment save
+// Plays a clean harmonic arpeggio (G5 -> B5 -> D6 -> G6) upon verified Firebase payment save
 export function playPaymentSavedSuccessSound(): void {
-  // Phase 1 (0.0s - 0.9s): crisp upward arpeggio C5 -> E5 -> G5 -> C6
-  playSoftTone(523.25, 0.0, 0.28, 0.055);
-  playSoftTone(659.25, 0.14, 0.28, 0.055);
-  playSoftTone(783.99, 0.28, 0.32, 0.06);
-  playSoftTone(1046.5, 0.44, 0.45, 0.065);
+  // Phase 1: crisp upward harmonic arpeggio G5 -> B5 -> D6 -> G6
+  playSoftTone(783.99, 0.0, 0.28, 0.055);
+  playSoftTone(987.77, 0.1, 0.3, 0.055);
+  playSoftTone(1174.66, 0.2, 0.34, 0.06);
+  playSoftTone(1567.98, 0.32, 0.52, 0.065);
 
-  // Phase 2 (1.05s - 1.95s): warm confirmation shimmer E5 -> G5 -> B5
-  playSoftTone(659.25, 1.05, 0.36, 0.045);
-  playSoftTone(783.99, 1.2, 0.4, 0.05);
-  playSoftTone(987.77, 1.38, 0.55, 0.045);
+  // Phase 2: warm confirmation shimmer
+  playSoftTone(987.77, 0.95, 0.38, 0.042);
+  playSoftTone(1174.66, 1.1, 0.42, 0.048);
+  playSoftTone(1567.98, 1.26, 0.58, 0.045);
+}
 
-  // Phase 3 (2.05s - 3.0s): final resolved tonic chord C6 + G5 sustain
-  playSoftTone(783.99, 2.05, 0.92, 0.042);
-  playSoftTone(1046.5, 2.08, 0.92, 0.055);
+// Plays a soft descending double tone when payout verification fails
+export function playPaymentErrorSound(): void {
+  playSoftTone(340, 0.0, 0.16, 0.045);
+  playSoftTone(260, 0.12, 0.24, 0.045);
 }
 

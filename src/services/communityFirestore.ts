@@ -22,6 +22,7 @@ import {
   db,
   handleFirestoreError,
   isTransientFirestoreError,
+  logFirestoreListenerError,
 } from '../firebase';
 import type {
   AlienEventMetadata,
@@ -36,6 +37,8 @@ import type {
   ChatMessage,
   CommunityChatState,
   DirectChatThread,
+  EphemeralMessageMetadata,
+  EphemeralMessageMode,
   GameVsBattleData,
   HiddenMessagesState,
   LiveLinkMetadata,
@@ -420,6 +423,36 @@ function mapMessageDoc(
       msg.pinnedByName = raw.pinnedByName;
     }
   }
+  if (raw.ephemeral && typeof raw.ephemeral === 'object' && !Array.isArray(raw.ephemeral)) {
+    const eph = raw.ephemeral as Record<string, unknown>;
+    const rawMode = eph.mode;
+    const validMode: EphemeralMessageMode | null =
+      rawMode === 'picture' || rawMode === 'video' || rawMode === 'message'
+        ? rawMode
+        : null;
+    const rawTtl =
+      typeof eph.ttlSec === 'number' && Number.isFinite(eph.ttlSec)
+        ? Math.max(1, Math.min(3600, Math.round(eph.ttlSec)))
+        : null;
+    if (validMode && rawTtl !== null) {
+      msg.ephemeral = {
+        mode: validMode,
+        ttlSec: rawTtl,
+        ...(typeof eph.viewedByPeerAtMs === 'number' && eph.viewedByPeerAtMs > 0
+          ? { viewedByPeerAtMs: Math.round(eph.viewedByPeerAtMs) }
+          : {}),
+        ...(typeof eph.expiresAtMs === 'number' && eph.expiresAtMs > 0
+          ? { expiresAtMs: Math.round(eph.expiresAtMs) }
+          : {}),
+        ...(typeof eph.openedByPeer === 'boolean'
+          ? { openedByPeer: eph.openedByPeer }
+          : {}),
+        ...(typeof eph.videoDurationSec === 'number' && eph.videoDurationSec > 0
+          ? { videoDurationSec: Math.round(eph.videoDurationSec) }
+          : {}),
+      };
+    }
+  }
   return msg;
 }
 
@@ -590,7 +623,7 @@ export function subscribeOwnBanStatus(
         onBanChange(null);
         return;
       }
-      handleFirestoreError(err, OperationType.GET, path);
+      logFirestoreListenerError(err, OperationType.GET, path);
     }
   );
 }
@@ -2496,6 +2529,7 @@ export async function saveUserChatMessage(params: {
   payment?: PaymentMetadata;
   location?: LocationMetadata;
   poll?: PollMetadata;
+  ephemeral?: EphemeralMessageMetadata;
 }): Promise<void> {
   const path = `messages/${params.id}`;
   const cleanContent = params.content.trim().slice(0, 4000);
@@ -2516,6 +2550,21 @@ export async function saveUserChatMessage(params: {
   });
 
   const cleanAttachments = stripUndefinedDeep(sanitizedAttachments);
+  const sanitizedEphemeral =
+    params.ephemeral && (params.ephemeral.mode === 'picture' || params.ephemeral.mode === 'video')
+      ? stripUndefinedDeep({
+          mode: params.ephemeral.mode,
+          ttlSec: Math.max(1, Math.min(3600, Math.round(params.ephemeral.ttlSec || 5))),
+          ...(typeof params.ephemeral.videoDurationSec === 'number' &&
+          Number.isFinite(params.ephemeral.videoDurationSec) &&
+          params.ephemeral.videoDurationSec > 0
+            ? { videoDurationSec: Math.max(1, Math.min(3600, Math.round(params.ephemeral.videoDurationSec))) }
+            : {}),
+          viewedByPeerAtMs: 0,
+          expiresAtMs: 0,
+          openedByPeer: false,
+        })
+      : undefined;
 
   // Guard Firestore 1MB document limit cleanly
   const estimatedBytes = JSON.stringify({
@@ -2525,6 +2574,7 @@ export async function saveUserChatMessage(params: {
     payment: params.payment,
     location: params.location,
     poll: params.poll,
+    ephemeral: sanitizedEphemeral,
   }).length;
   if (estimatedBytes > 850_000) {
     throw new Error(
@@ -2562,11 +2612,80 @@ export async function saveUserChatMessage(params: {
   if (params.poll) {
     payload.poll = stripUndefinedDeep(params.poll);
   }
+  if (sanitizedEphemeral) {
+    payload.ephemeral = sanitizedEphemeral;
+  }
 
   try {
     await setDoc(doc(db, 'messages', params.id), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function markCommunityEphemeralViewed(params: {
+  messageId: string;
+  myUid: string;
+}): Promise<{ viewedByPeerAtMs: number; expiresAtMs: number } | null> {
+  const path = `messages/${params.messageId}`;
+  const msgRef = doc(db, 'messages', params.messageId);
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(msgRef);
+      if (!snap.exists()) return null;
+      const data = snap.data() as Record<string, unknown>;
+      if (data.senderId === params.myUid) return null;
+      const rawEph =
+        data.ephemeral && typeof data.ephemeral === 'object' && !Array.isArray(data.ephemeral)
+          ? (data.ephemeral as Record<string, unknown>)
+          : null;
+      if (!rawEph) return null;
+
+      const mode = rawEph.mode;
+      const ttlSec =
+        typeof rawEph.ttlSec === 'number' && Number.isFinite(rawEph.ttlSec)
+          ? Math.max(1, Math.min(3600, Math.round(rawEph.ttlSec)))
+          : 5;
+      if (mode !== 'picture' && mode !== 'video') return null;
+
+      const existingViewed =
+        typeof rawEph.viewedByPeerAtMs === 'number' && rawEph.viewedByPeerAtMs > 0
+          ? Math.round(rawEph.viewedByPeerAtMs)
+          : 0;
+      const existingExpires =
+        typeof rawEph.expiresAtMs === 'number' && rawEph.expiresAtMs > 0
+          ? Math.round(rawEph.expiresAtMs)
+          : 0;
+      if (existingViewed > 0 && existingExpires > 0 && rawEph.openedByPeer === true) {
+        return { viewedByPeerAtMs: existingViewed, expiresAtMs: existingExpires };
+      }
+
+      const now = Date.now();
+      const nextViewed = existingViewed || now;
+      const nextExpires = existingExpires || now + ttlSec * 1000;
+
+      const nextEphemeral: Record<string, unknown> = {
+        mode,
+        ttlSec,
+        ...(typeof rawEph.videoDurationSec === 'number' &&
+        Number.isFinite(rawEph.videoDurationSec) &&
+        rawEph.videoDurationSec > 0
+          ? { videoDurationSec: Math.round(rawEph.videoDurationSec) }
+          : {}),
+        viewedByPeerAtMs: nextViewed,
+        expiresAtMs: nextExpires,
+        openedByPeer: true,
+      };
+
+      tx.update(msgRef, {
+        ephemeral: nextEphemeral,
+        updatedAt: serverTimestamp(),
+      });
+      return { viewedByPeerAtMs: nextViewed, expiresAtMs: nextExpires };
+    });
+  } catch (err) {
+    logFirestoreListenerError(err, OperationType.UPDATE, path);
+    return null;
   }
 }
 
@@ -2956,8 +3075,10 @@ export function subscribeOwnMember(
       onMember(mapMemberDoc(snap.data() as Record<string, unknown>));
     },
     (err) => {
-      if (!auth.currentUser || isTransientFirestoreError(err)) return;
-      handleFirestoreError(err, OperationType.GET, path);
+      if (!auth.currentUser || isTransientFirestoreError(err) || isPermissionDeniedError(err)) {
+        return;
+      }
+      logFirestoreListenerError(err, OperationType.GET, path);
     }
   );
 }
@@ -3012,7 +3133,7 @@ export function subscribeMembers(
         });
         return;
       }
-      handleFirestoreError(err, OperationType.LIST, path);
+      logFirestoreListenerError(err, OperationType.LIST, path);
     }
   );
 }
@@ -3044,7 +3165,7 @@ export function subscribeMessages(
         });
         return;
       }
-      handleFirestoreError(err, OperationType.LIST, path);
+      logFirestoreListenerError(err, OperationType.LIST, path);
     }
   );
 }
@@ -3074,7 +3195,7 @@ export function subscribeCommunityInvite(
         });
         return;
       }
-      handleFirestoreError(err, OperationType.GET, path);
+      logFirestoreListenerError(err, OperationType.GET, path);
     }
   );
 }
@@ -3109,7 +3230,7 @@ export function subscribeCommunityChatState(
     (err) => {
       if (!auth.currentUser || isTransientFirestoreError(err)) return;
       if (isPermissionDeniedError(err)) return;
-      handleFirestoreError(err, OperationType.GET, path);
+      logFirestoreListenerError(err, OperationType.GET, path);
     }
   );
 }
@@ -3262,7 +3383,7 @@ export function subscribeDirectChatThread(
       if (!auth.currentUser || isPermissionDeniedError(err) || isTransientFirestoreError(err)) {
         return;
       }
-      handleFirestoreError(err, OperationType.GET, path);
+      logFirestoreListenerError(err, OperationType.GET, path);
     }
   );
 }
@@ -3287,7 +3408,7 @@ export function subscribeUserDirectChats(
       if (!auth.currentUser || isPermissionDeniedError(err) || isTransientFirestoreError(err)) {
         return;
       }
-      handleFirestoreError(err, OperationType.LIST, path);
+      logFirestoreListenerError(err, OperationType.LIST, path);
     }
   );
 }
@@ -3317,7 +3438,7 @@ export function subscribeDirectChatMessages(
       if (!auth.currentUser || isPermissionDeniedError(err) || isTransientFirestoreError(err)) {
         return;
       }
-      handleFirestoreError(err, OperationType.LIST, path);
+      logFirestoreListenerError(err, OperationType.LIST, path);
     }
   );
 }
@@ -3335,6 +3456,7 @@ export async function sendDirectMessage(params: {
   location?: LocationMetadata;
   poll?: PollMetadata;
   gameVs?: GameVsBattleData;
+  ephemeral?: EphemeralMessageMetadata;
 }): Promise<void> {
   await ensureDirectChatThread(params.myUid, params.peerUid);
   const path = `directChats/${params.threadId}/messages/${params.id}`;
@@ -3356,6 +3478,21 @@ export async function sendDirectMessage(params: {
   });
   const cleanAttachments = stripUndefinedDeep(sanitizedAttachments);
 
+  const sanitizedEphemeral = params.ephemeral
+    ? {
+        mode: params.ephemeral.mode,
+        ttlSec: Math.max(1, Math.min(3600, Math.round(params.ephemeral.ttlSec))),
+        ...(typeof params.ephemeral.videoDurationSec === 'number' &&
+        Number.isFinite(params.ephemeral.videoDurationSec) &&
+        params.ephemeral.videoDurationSec > 0
+          ? { videoDurationSec: Math.round(params.ephemeral.videoDurationSec) }
+          : {}),
+        viewedByPeerAtMs: 0,
+        expiresAtMs: 0,
+        openedByPeer: false,
+      }
+    : undefined;
+
   const estimatedBytes = JSON.stringify({
     content: cleanContent,
     attachments: cleanAttachments,
@@ -3363,6 +3500,7 @@ export async function sendDirectMessage(params: {
     location: params.location,
     poll: params.poll,
     gameVs: params.gameVs,
+    ephemeral: sanitizedEphemeral,
   }).length;
   if (estimatedBytes > 850_000) {
     throw new Error(
@@ -3389,11 +3527,79 @@ export async function sendDirectMessage(params: {
   if (params.location) payload.location = stripUndefinedDeep(params.location);
   if (params.poll) payload.poll = stripUndefinedDeep(params.poll);
   if (params.gameVs) payload.gameVs = stripUndefinedDeep(params.gameVs);
+  if (sanitizedEphemeral) payload.ephemeral = sanitizedEphemeral;
 
   try {
     await setDoc(doc(db, 'directChats', params.threadId, 'messages', params.id), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function markDirectEphemeralViewed(params: {
+  threadId: string;
+  messageId: string;
+  myUid: string;
+}): Promise<{ viewedByPeerAtMs: number; expiresAtMs: number } | null> {
+  const path = `directChats/${params.threadId}/messages/${params.messageId}`;
+  const msgRef = doc(db, 'directChats', params.threadId, 'messages', params.messageId);
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(msgRef);
+      if (!snap.exists()) return null;
+      const data = snap.data() as Record<string, unknown>;
+      if (data.senderId === params.myUid) return null;
+      const rawEph =
+        data.ephemeral && typeof data.ephemeral === 'object' && !Array.isArray(data.ephemeral)
+          ? (data.ephemeral as Record<string, unknown>)
+          : null;
+      if (!rawEph) return null;
+
+      const mode = rawEph.mode;
+      const ttlSec =
+        typeof rawEph.ttlSec === 'number' && Number.isFinite(rawEph.ttlSec)
+          ? Math.max(1, Math.min(3600, Math.round(rawEph.ttlSec)))
+          : 12;
+      if (mode !== 'message' && mode !== 'picture' && mode !== 'video') return null;
+
+      const existingViewed =
+        typeof rawEph.viewedByPeerAtMs === 'number' && rawEph.viewedByPeerAtMs > 0
+          ? Math.round(rawEph.viewedByPeerAtMs)
+          : 0;
+      const existingExpires =
+        typeof rawEph.expiresAtMs === 'number' && rawEph.expiresAtMs > 0
+          ? Math.round(rawEph.expiresAtMs)
+          : 0;
+      if (existingViewed > 0 && existingExpires > 0 && rawEph.openedByPeer === true) {
+        return { viewedByPeerAtMs: existingViewed, expiresAtMs: existingExpires };
+      }
+
+      const now = Date.now();
+      const nextViewed = existingViewed || now;
+      const nextExpires = existingExpires || now + ttlSec * 1000;
+
+      const nextEphemeral: Record<string, unknown> = {
+        mode,
+        ttlSec,
+        ...(typeof rawEph.videoDurationSec === 'number' &&
+        Number.isFinite(rawEph.videoDurationSec) &&
+        rawEph.videoDurationSec > 0
+          ? { videoDurationSec: Math.round(rawEph.videoDurationSec) }
+          : {}),
+        viewedByPeerAtMs: nextViewed,
+        expiresAtMs: nextExpires,
+        openedByPeer: true,
+      };
+
+      tx.update(msgRef, {
+        ephemeral: nextEphemeral,
+        updatedAt: serverTimestamp(),
+      });
+      return { viewedByPeerAtMs: nextViewed, expiresAtMs: nextExpires };
+    });
+  } catch (err) {
+    logFirestoreListenerError(err, OperationType.UPDATE, path);
+    return null;
   }
 }
 
@@ -3888,7 +4094,7 @@ export function subscribeBotConfig(
     (err) => {
       if (!auth.currentUser || isTransientFirestoreError(err)) return;
       if (isPermissionDeniedError(err)) return;
-      handleFirestoreError(err, OperationType.GET, path);
+      logFirestoreListenerError(err, OperationType.GET, path);
     }
   );
 }
@@ -4035,7 +4241,7 @@ export function subscribeNotifications(
     (err) => {
       if (!auth.currentUser || isTransientFirestoreError(err)) return;
       if (isPermissionDeniedError(err)) return;
-      handleFirestoreError(err, OperationType.LIST, path);
+      logFirestoreListenerError(err, OperationType.LIST, path);
     }
   );
 }
@@ -4060,7 +4266,7 @@ export function subscribeNameRequests(
     (err) => {
       if (!auth.currentUser || isTransientFirestoreError(err)) return;
       if (isPermissionDeniedError(err)) return;
-      handleFirestoreError(err, OperationType.LIST, path);
+      logFirestoreListenerError(err, OperationType.LIST, path);
     }
   );
 }
@@ -4080,8 +4286,10 @@ export function subscribeOwnUnbanRequests(
       onRequests(list);
     },
     (err) => {
-      if (!auth.currentUser || isTransientFirestoreError(err)) return;
-      handleFirestoreError(err, OperationType.LIST, path);
+      if (!auth.currentUser || isTransientFirestoreError(err) || isPermissionDeniedError(err)) {
+        return;
+      }
+      logFirestoreListenerError(err, OperationType.LIST, path);
     }
   );
 }
@@ -4102,7 +4310,7 @@ export function subscribeFounderUnbanRequests(
     (err) => {
       if (!auth.currentUser || isTransientFirestoreError(err)) return;
       if (isPermissionDeniedError(err)) return;
-      handleFirestoreError(err, OperationType.LIST, path);
+      logFirestoreListenerError(err, OperationType.LIST, path);
     }
   );
 }
@@ -4169,7 +4377,7 @@ export function subscribeHiddenMessagesState(
     (err) => {
       if (!auth.currentUser || isTransientFirestoreError(err)) return;
       if (isPermissionDeniedError(err)) return;
-      handleFirestoreError(err, OperationType.GET, path);
+      logFirestoreListenerError(err, OperationType.GET, path);
     }
   );
 }

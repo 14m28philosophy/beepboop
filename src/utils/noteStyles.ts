@@ -284,21 +284,25 @@ export function stripNoteEmojis(raw: string): string {
 }
 
 /**
- * Generates a single-revolution smooth sinusoidal wavy closed spline around (cx, cy)
- * so rotating via GPU CSS transform: rotate(...) glides smoothly like a snake at 60fps.
+ * Generates a multi-turn smooth sinusoidal open spline around (cx, cy) with integer lobes
+ * so animating <textPath startOffset="0%" -> "33.3333%"> glides letters smoothly up and
+ * down across every wave crest like a slithering snake with zero seam jump.
  */
 export function buildSnakeOrbitPathD(
   cx: number,
   cy: number,
   radius: number,
   waveAmplitude: number,
-  lobes: number = 7
+  lobes: number = 6,
+  turns: number = 3
 ): string {
-  const totalSteps = 72;
+  const stepsPerTurn = 72;
+  const totalSteps = Math.max(stepsPerTurn, Math.round(stepsPerTurn * turns));
+  const safeLobes = Math.max(2, Math.round(lobes));
   const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i < totalSteps; i++) {
-    const theta = (i / totalSteps) * Math.PI * 2;
-    const r = radius + waveAmplitude * Math.sin(lobes * theta);
+  for (let i = 0; i <= totalSteps; i++) {
+    const theta = (i / stepsPerTurn) * Math.PI * 2;
+    const r = radius + waveAmplitude * Math.sin(safeLobes * theta);
     pts.push({
       x: cx + r * Math.cos(theta),
       y: cy + r * Math.sin(theta),
@@ -308,15 +312,13 @@ export function buildSnakeOrbitPathD(
     x: (a.x + b.x) / 2,
     y: (a.y + b.y) / 2,
   });
-  const start = mid(pts[totalSteps - 1], pts[0]);
-  const parts: string[] = [`M ${start.x.toFixed(2)},${start.y.toFixed(2)}`];
-  for (let i = 0; i < totalSteps; i++) {
-    const curr = pts[i];
-    const next = pts[(i + 1) % totalSteps];
-    const m = mid(curr, next);
-    parts.push(`Q ${curr.x.toFixed(2)},${curr.y.toFixed(2)} ${m.x.toFixed(2)},${m.y.toFixed(2)}`);
+  const parts: string[] = [`M ${pts[0].x.toFixed(2)},${pts[0].y.toFixed(2)}`];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const m = mid(pts[i], pts[i + 1]);
+    parts.push(`Q ${pts[i].x.toFixed(2)},${pts[i].y.toFixed(2)} ${m.x.toFixed(2)},${m.y.toFixed(2)}`);
   }
-  parts.push('Z');
+  const last = pts[pts.length - 1];
+  parts.push(`L ${last.x.toFixed(2)},${last.y.toFixed(2)}`);
   return parts.join(' ');
 }
 

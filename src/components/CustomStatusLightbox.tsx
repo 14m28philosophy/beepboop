@@ -22,7 +22,9 @@ export const CustomStatusLightbox: React.FC<CustomStatusLightboxProps> = ({
   member,
   onClose,
 }) => {
-  const gradId = `lightboxNoteGrad-${useId().replace(/:/g, '')}`;
+  const rawUid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const gradId = `lightboxNoteGrad-${rawUid}`;
+  const orbitPathId = `lightboxOrbitPath-${rawUid}`;
 
   const colorSpec = resolveNoteColorSpec(member?.customStatusColor);
   const fontSpec = resolveNoteFontSpec(member?.customStatusFont);
@@ -31,7 +33,7 @@ export const CustomStatusLightbox: React.FC<CustomStatusLightboxProps> = ({
 
   const pathD = useMemo(() => {
     if (isSnakeCrawl) {
-      return buildSnakeOrbitPathD(160, 160, 125, 8.5, 7);
+      return buildSnakeOrbitPathD(160, 160, 125, 11.5, 6, 3);
     }
     return 'M 160, 160 m -125, 0 a 125,125 0 1,1 250,0 a 125,125 0 1,1 -250,0';
   }, [isSnakeCrawl]);
@@ -130,7 +132,7 @@ export const CustomStatusLightbox: React.FC<CustomStatusLightboxProps> = ({
                       ))}
                     </linearGradient>
 
-                    <path id="lightboxOrbitPath" d={pathD} />
+                    <path id={orbitPathId} d={pathD} />
                   </defs>
 
                   <text
@@ -143,7 +145,16 @@ export const CustomStatusLightbox: React.FC<CustomStatusLightboxProps> = ({
                       textTransform: fontSpec.textTransform || 'none',
                     }}
                   >
-                    <textPath href="#lightboxOrbitPath" startOffset="0%">
+                    <textPath href={`#${orbitPathId}`} startOffset="0%">
+                    {isSnakeCrawl && (
+                      <animate
+                        attributeName="startOffset"
+                        from="0%"
+                        to="33.3333%"
+                        dur="8.5s"
+                        repeatCount="indefinite"
+                      />
+                    )}
                     {statusTokens.map((token, index) => (
                       <tspan
                         key={index}

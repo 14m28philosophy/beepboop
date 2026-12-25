@@ -972,7 +972,7 @@ html.theme-switching *::after {
     transform: scale(1) translateZ(0);
   }
   50% {
-    transform: scale(1.028) translateZ(0);
+    transform: scale(1.022) translateZ(0);
   }
 }
 
@@ -981,13 +981,13 @@ html.theme-switching *::after {
     transform: translate3d(0, 0, 0) rotate(0deg);
   }
   25% {
-    transform: translate3d(0, -2.2px, 0) rotate(-2.5deg);
+    transform: translate3d(0, -4px, 0) rotate(-5deg);
   }
   50% {
     transform: translate3d(0, 0, 0) rotate(0deg);
   }
   75% {
-    transform: translate3d(0, 2px, 0) rotate(2.5deg);
+    transform: translate3d(0, 4px, 0) rotate(5deg);
   }
 }
 
@@ -1039,7 +1039,7 @@ html.theme-switching *::after {
 }
 
 .note-orbit-spin-snake {
-  animation: badgeSpinSlow 16s linear infinite;
+  animation: noteSnakeWave 4.2s ease-in-out infinite;
   will-change: transform;
   transform: translateZ(0);
 }
@@ -1058,13 +1058,13 @@ html.theme-switching *::after {
 }
 
 .note-snake-crawl-fx {
-  animation: noteSnakeCrawlGlow 3s ease-in-out infinite;
+  animation: noteSnakeCrawlGlow 2.4s ease-in-out infinite;
   will-change: opacity;
 }
 
 .note-snake-char {
   display: inline-block;
-  animation: noteSnakeChar 1.8s ease-in-out infinite;
+  animation: noteSnakeChar 1.5s ease-in-out infinite;
   will-change: transform;
 }
 
@@ -1619,8 +1619,57 @@ html.theme-switching *::after {
 @media (prefers-reduced-motion: reduce) {
   .alien-holo-ring,
   .alien-holo-sheen,
-  .alien-holo-svg-sheen {
+  .alien-holo-svg-sheen,
+  .vaporize-exit,
+  .vapor-mist-cloud {
     animation: none !important;
   }
 }
+
+/* Water-vapor mist dissolve animation for Alien Mode & View-Once messages */
+@keyframes vaporizeDissolve {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+  38% {
+    opacity: 0.72;
+    transform: translate3d(0, -6px, 0) scale(0.985);
+    filter: blur(1.5px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -22px, 0) scale(0.92);
+    filter: blur(10px);
+  }
+}
+
+@keyframes vaporMistRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.85);
+  }
+  35% {
+    opacity: 0.85;
+    transform: translate3d(0, -8px, 0) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -28px, 0) scale(1.22);
+  }
+}
+
+.vaporize-exit {
+  animation: vaporizeDissolve 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  pointer-events: none;
+  will-change: transform, opacity, filter;
+}
+
+.vapor-mist-cloud {
+  animation: vaporMistRise 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
 

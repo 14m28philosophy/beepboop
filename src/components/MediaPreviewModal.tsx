@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ChevronLeft,
@@ -15,10 +15,20 @@ import {
 import { Attachment } from '../types/chat';
 import { formatVideoDuration, useResolvedMediaUrl } from '../utils/localVideoVault';
 
+export interface EphemeralMediaSession {
+  messageId: string;
+  mode: 'picture' | 'video';
+  ttlSec: number;
+  videoDurationSec?: number;
+  expiresAtMs?: number;
+}
+
 interface MediaPreviewModalProps {
   mediaItems: Attachment[] | null;
   initialIndex?: number;
   onClose: () => void;
+  ephemeralSession?: EphemeralMediaSession | null;
+  onEphemeralVaporized?: (messageId: string) => void;
 }
 
 const MIN_ZOOM = 50;
@@ -77,6 +87,8 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
   mediaItems,
   initialIndex = 0,
   onClose,
+  ephemeralSession = null,
+  onEphemeralVaporized,
 }) => {
   const items = mediaItems && mediaItems.length > 0 ? mediaItems : null;
   const [currentIndex, setCurrentIndex] = useState<number>(initialIndex);
@@ -87,12 +99,21 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
   );
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [videoFailed, setVideoFailed] = useState(false);
+  const [vaporizing, setVaporizing] = useState(false);
+  const [ephemeralRemainingSec, setEphemeralRemainingSec] = useState<number | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const vaporizeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!items) return;
     const safeIdx = Math.max(0, Math.min(items.length - 1, initialIndex));
     setCurrentIndex(safeIdx);
     setSlideDirection(0);
+    setVaporizing(false);
+    if (vaporizeTimerRef.current) {
+      window.clearTimeout(vaporizeTimerRef.current);
+      vaporizeTimerRef.current = null;
+    }
   }, [items, initialIndex]);
 
   const attachment = items ? items[Math.max(0, Math.min(items.length - 1, currentIndex))] : null;
@@ -104,6 +125,89 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
     setBaseSize(null);
     setVideoFailed(false);
   }, [attachment?.id]);
+
+  const triggerVaporizeClose = useCallback(() => {
+    if (vaporizeTimerRef.current) return;
+    setVaporizing(true);
+    const msgId = ephemeralSession?.messageId;
+    vaporizeTimerRef.current = window.setTimeout(() => {
+      vaporizeTimerRef.current = null;
+      if (msgId) {
+        onEphemeralVaporized?.(msgId);
+      }
+      setVaporizing(false);
+      onClose();
+    }, 700);
+  }, [ephemeralSession?.messageId, onClose, onEphemeralVaporized]);
+
+  useEffect(() => {
+    return () => {
+      if (vaporizeTimerRef.current) {
+        window.clearTimeout(vaporizeTimerRef.current);
+        vaporizeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // View-Once timed playback controller:
+  // - Picture: 5s timer then vaporizes
+  // - Video: plays full duration (tracked via video element + fallback deadline) then vaporizes
+  useEffect(() => {
+    if (!attachment || !ephemeralSession) {
+      setEphemeralRemainingSec(null);
+      return;
+    }
+
+    if (attachment.kind === 'image' || ephemeralSession.mode === 'picture') {
+      const picTtl = ephemeralSession.mode === 'picture' ? Math.max(5, Math.min(10, ephemeralSession.ttlSec || 5)) : 5;
+      const targetDeadline =
+        ephemeralSession.expiresAtMs && ephemeralSession.expiresAtMs > Date.now()
+          ? Math.min(Date.now() + picTtl * 1000, ephemeralSession.expiresAtMs)
+          : Date.now() + picTtl * 1000;
+
+      const updatePicTick = () => {
+        const left = Math.max(0, Math.ceil((targetDeadline - Date.now()) / 1000));
+        setEphemeralRemainingSec(left);
+        if (left <= 0) {
+          triggerVaporizeClose();
+        }
+      };
+
+      updatePicTick();
+      const id = window.setInterval(updatePicTick, 250);
+      return () => window.clearInterval(id);
+    }
+
+    // Video view-once mode: track actual video playback time + safe upper duration bound
+    const fallbackSec = Math.max(
+      5,
+      ephemeralSession.videoDurationSec ||
+        attachment.durationSec ||
+        ephemeralSession.ttlSec ||
+        30
+    );
+    const hardDeadline = Date.now() + (fallbackSec + 8) * 1000;
+    setEphemeralRemainingSec(Math.ceil(fallbackSec));
+
+    const id = window.setInterval(() => {
+      const vid = videoRef.current;
+      if (vid && Number.isFinite(vid.duration) && vid.duration > 0) {
+        const left = Math.max(0, Math.ceil(vid.duration - vid.currentTime));
+        setEphemeralRemainingSec(left);
+        if (vid.ended || (vid.duration > 0 && vid.currentTime >= vid.duration - 0.15)) {
+          triggerVaporizeClose();
+        }
+        return;
+      }
+      const left = Math.max(0, Math.ceil((hardDeadline - Date.now()) / 1000));
+      setEphemeralRemainingSec(left);
+      if (left <= 0 || videoFailed) {
+        triggerVaporizeClose();
+      }
+    }, 300);
+
+    return () => window.clearInterval(id);
+  }, [attachment, ephemeralSession, triggerVaporizeClose, videoFailed]);
 
   useEffect(() => {
     if (!resolvedMediaSource) {
@@ -275,15 +379,31 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close fullscreen media preview"
-              title="Close (Esc)"
-              className="w-10 h-10 rounded-full border border-purple-300/20 bg-[#251742]/80 hover:bg-[#36225F] text-purple-100 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-2.5 shrink-0">
+              {ephemeralSession && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-purple-600/85 border border-purple-300/40 text-white text-xs font-bold tabular-nums shadow-md">
+                  <span className="w-4 h-4 rounded-full bg-white text-purple-900 text-[10px] font-extrabold flex items-center justify-center">
+                    1
+                  </span>
+                  <span>
+                    {vaporizing
+                      ? 'Vaporizing…'
+                      : ephemeralRemainingSec !== null
+                        ? `Vaporizes in ${formatVideoDuration(ephemeralRemainingSec)}`
+                        : 'View-Once'}
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close fullscreen media preview"
+                title="Close (Esc)"
+                className="w-10 h-10 rounded-full border border-purple-300/20 bg-[#251742]/80 hover:bg-[#36225F] text-purple-100 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </header>
 
           {/* Spacious Fullscreen Slideshow Canvas */}
@@ -340,7 +460,9 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
                   scale: 0.98,
                 }}
                 transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                className="m-auto flex items-center justify-center"
+                className={`m-auto flex items-center justify-center ${
+                  vaporizing ? 'vaporize-exit' : ''
+                }`}
               >
                 {attachment.kind === 'video' ? (
                   <div
@@ -354,12 +476,19 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
                   >
                     {mediaHref && !videoFailed ? (
                       <video
+                        ref={videoRef}
                         key={mediaHref}
                         src={mediaHref}
                         poster={attachment.posterDataUrl || undefined}
                         controls
+                        controlsList={ephemeralSession ? 'nodownload' : undefined}
                         autoPlay
                         playsInline
+                        onEnded={() => {
+                          if (ephemeralSession) {
+                            triggerVaporizeClose();
+                          }
+                        }}
                         onError={() => setVideoFailed(true)}
                         className="w-full max-h-[70vh] rounded-2xl border border-purple-300/20 bg-black shadow-2xl"
                       />
@@ -474,30 +603,28 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
 
-              <span aria-hidden="true" className="w-px h-5 bg-purple-300/20 mx-0.5" />
-
-              {mediaHref && (
-                <a
-                  href={mediaHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-purple-600 hover:bg-purple-500 text-white transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Open</span>
-                </a>
-              )}
-
-              {mediaHref && (
-                <a
-                  href={mediaHref}
-                  download={attachment.name || 'media'}
-                  aria-label="Download media"
-                  title="Download"
-                  className="p-2 rounded-xl text-purple-100 hover:bg-purple-400/20 transition-colors shrink-0"
-                >
-                  <Download className="w-4 h-4" />
-                </a>
+              {mediaHref && !ephemeralSession && (
+                <>
+                  <span aria-hidden="true" className="w-px h-5 bg-purple-300/20 mx-0.5" />
+                  <a
+                    href={mediaHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-purple-600 hover:bg-purple-500 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open</span>
+                  </a>
+                  <a
+                    href={mediaHref}
+                    download={attachment.name || 'media'}
+                    aria-label="Download media"
+                    title="Download"
+                    className="p-2 rounded-xl text-purple-100 hover:bg-purple-400/20 transition-colors shrink-0"
+                  >
+                    <Download className="w-4 h-4" />
+                  </a>
+                </>
               )}
             </div>
           </div>

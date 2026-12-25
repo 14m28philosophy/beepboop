@@ -295,6 +295,8 @@ export interface DirectChatThread {
   clearedBeforeBy: Record<string, number>;
   lastReadAtMsBy: Record<string, number>;
   themeBy: Record<string, string>;
+  alienMode?: boolean;
+  alienModeUpdatedBy?: string;
   updatedAt: number;
 }
 
@@ -307,6 +309,18 @@ export interface DirectCallAlert {
   fromAvatarColor?: AvatarColorId;
   mode: DirectCallMode;
   startedAt: number;
+}
+
+export type EphemeralMessageMode = 'message' | 'picture' | 'video';
+
+export interface EphemeralMessageMetadata {
+  mode: EphemeralMessageMode;
+  ttlSec: number;
+  viewedByPeerAtMs?: number;
+  expiresAtMs?: number;
+  openedByPeer?: boolean;
+  videoDurationSec?: number;
+  vaporizeOnExpire?: boolean;
 }
 
 export interface ChatMessage {
@@ -330,6 +344,7 @@ export interface ChatMessage {
   poll?: PollMetadata;
   gameVs?: GameVsBattleData;
   alienEvent?: AlienEventMetadata;
+  ephemeral?: EphemeralMessageMetadata;
   reactions?: Record<string, string[]>;
   botStyle?: BotMessageStyle;
   botProposal?: BotProposalData;

@@ -407,7 +407,7 @@ service cloud.firestore {
           'id', 'role', 'content', 'senderId', 'senderName',
           'senderRoleTitle', 'senderAvatarColor', 'senderVerified',
           'attachments', 'replyTo', 'callLog', 'chart', 'payment', 'location', 'liveLink', 'poll',
-          'botStyle', 'botProposal', 'alienEvent',
+          'botStyle', 'botProposal', 'alienEvent', 'ephemeral',
           'reactions', 'pinned', 'pinnedAtMs', 'pinnedBy', 'pinnedByName',
           'editedAtMs', 'createdAt', 'updatedAt'
         ])
@@ -430,6 +430,7 @@ service cloud.firestore {
         && (!('botStyle' in data) || isValidBotStyleMap(data.botStyle))
         && (!('botProposal' in data) || isValidBotProposalMap(data.botProposal))
         && (!('alienEvent' in data) || isValidAlienEventMap(data.alienEvent))
+        && (!('ephemeral' in data) || isValidEphemeralMap(data.ephemeral))
         && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 24))
         && (!('pinned' in data) || data.pinned is bool)
         && (!('pinnedAtMs' in data) || ((data.pinnedAtMs is int || data.pinnedAtMs is float) && data.pinnedAtMs >= 0))
@@ -473,13 +474,14 @@ service cloud.firestore {
     function isValidEphemeralMap(e) {
       return e is map
         && e.keys().hasAll(['mode', 'ttlSec'])
-        && e.keys().hasOnly(['mode', 'ttlSec', 'viewedByPeerAtMs', 'expiresAtMs', 'openedByPeer', 'videoDurationSec'])
+        && e.keys().hasOnly(['mode', 'ttlSec', 'viewedByPeerAtMs', 'expiresAtMs', 'openedByPeer', 'videoDurationSec', 'vaporizeOnExpire'])
         && e.mode in ['message', 'picture', 'video']
         && (e.ttlSec is int || e.ttlSec is float) && e.ttlSec >= 1 && e.ttlSec <= 3600
         && (!('viewedByPeerAtMs' in e) || ((e.viewedByPeerAtMs is int || e.viewedByPeerAtMs is float) && e.viewedByPeerAtMs >= 0))
         && (!('expiresAtMs' in e) || ((e.expiresAtMs is int || e.expiresAtMs is float) && e.expiresAtMs >= 0))
         && (!('openedByPeer' in e) || e.openedByPeer is bool)
-        && (!('videoDurationSec' in e) || ((e.videoDurationSec is int || e.videoDurationSec is float) && e.videoDurationSec >= 1 && e.videoDurationSec <= 3600));
+        && (!('videoDurationSec' in e) || ((e.videoDurationSec is int || e.videoDurationSec is float) && e.videoDurationSec >= 1 && e.videoDurationSec <= 3600))
+        && (!('vaporizeOnExpire' in e) || e.vaporizeOnExpire is bool);
     }
 
     function isValidDirectMessage(data) {
@@ -490,8 +492,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'role', 'content', 'senderId', 'senderName',
           'senderRoleTitle', 'senderAvatarColor', 'senderVerified',
-          'attachments', 'replyTo', 'callLog', 'location', 'liveLink', 'poll', 'gameVs', 'ephemeral',
+          'attachments', 'replyTo', 'callLog', 'chart', 'payment', 'location', 'liveLink', 'poll', 'gameVs', 'ephemeral',
           'reactions', 'pinned', 'pinnedAtMs', 'pinnedBy', 'pinnedByName',
+          'botStyle', 'botProposal', 'alienEvent',
           'editedAtMs', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -505,6 +508,8 @@ service cloud.firestore {
         && (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 10 && (data.attachments.size() == 0 || data.attachments[0] is map)))
         && (!('replyTo' in data) || data.replyTo is map)
         && (!('callLog' in data) || data.callLog is map)
+        && (!('chart' in data) || data.chart is map)
+        && (!('payment' in data) || data.payment is map)
         && (!('location' in data) || data.location is map)
         && (!('liveLink' in data) || data.liveLink is map)
         && (!('poll' in data) || isValidPollMap(data.poll))
@@ -515,6 +520,9 @@ service cloud.firestore {
         && (!('pinnedAtMs' in data) || ((data.pinnedAtMs is int || data.pinnedAtMs is float) && data.pinnedAtMs >= 0))
         && (!('pinnedBy' in data) || (data.pinnedBy is string && data.pinnedBy.size() <= 128))
         && (!('pinnedByName' in data) || (data.pinnedByName is string && data.pinnedByName.size() <= 60))
+        && (!('botStyle' in data) || isValidBotStyleMap(data.botStyle))
+        && (!('botProposal' in data) || isValidBotProposalMap(data.botProposal))
+        && (!('alienEvent' in data) || isValidAlienEventMap(data.alienEvent))
         && (!('editedAtMs' in data) || ((data.editedAtMs is int || data.editedAtMs is float) && data.editedAtMs >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -1301,11 +1309,18 @@ service cloud.firestore {
             && !('botStyle' in incoming())
             && !('botProposal' in incoming())
             && !('alienEvent' in incoming())
+            && (!('ephemeral' in incoming()) || (
+              incoming().ephemeral.mode in ['picture', 'video']
+              && (!('viewedByPeerAtMs' in incoming().ephemeral) || incoming().ephemeral.viewedByPeerAtMs == 0)
+              && (!('expiresAtMs' in incoming().ephemeral) || incoming().ephemeral.expiresAtMs == 0)
+              && (!('openedByPeer' in incoming().ephemeral) || incoming().ephemeral.openedByPeer == false)
+            ))
           )
           ||
           (
             incoming().role == 'assistant'
             && !('poll' in incoming())
+            && !('ephemeral' in incoming())
             && (!('botProposal' in incoming()) || (incoming().senderId == '__mrbot__' && incoming().botProposal.status == 'pending'))
             && (
               (incoming().senderId == '__system__' && ('callLog' in incoming() || isFounder())) ||
@@ -1328,6 +1343,7 @@ service cloud.firestore {
           (
             existing().role == 'user'
             && (existing().senderId == request.auth.uid || isFounder())
+            && !('ephemeral' in existing())
             && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'editedAtMs', 'updatedAt'])
           )
           ||
@@ -1405,6 +1421,20 @@ service cloud.firestore {
             && (!('content' in existing()) || incoming().content == existing().content)
             && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
             && incoming().diff(existing()).affectedKeys().hasOnly(['botProposal', 'updatedAt'])
+          )
+          ||
+          (
+            isActiveMember()
+            && existing().role == 'user'
+            && ('ephemeral' in existing()) && existing().ephemeral is map
+            && ('ephemeral' in incoming()) && incoming().ephemeral is map
+            && request.auth.uid != existing().senderId
+            && incoming().ephemeral.mode == existing().ephemeral.mode
+            && incoming().ephemeral.ttlSec == existing().ephemeral.ttlSec
+            && (!('videoDurationSec' in existing().ephemeral) || incoming().ephemeral.videoDurationSec == existing().ephemeral.videoDurationSec)
+            && (!('content' in existing()) || incoming().content == existing().content)
+            && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ephemeral', 'updatedAt'])
           )
           ||
           (
@@ -1535,14 +1565,11 @@ service cloud.firestore {
           && (!exists(/databases/$(database)/documents/directChats/$(threadId)) || request.auth.uid in dmThreadDoc(threadId).participants);
         allow list: if isActiveMember()
           && isThreadIdForCaller(threadId)
-          && exists(/databases/$(database)/documents/directChats/$(threadId))
-          && request.auth.uid in dmThreadDoc(threadId).participants;
+          && (!exists(/databases/$(database)/documents/directChats/$(threadId)) || request.auth.uid in dmThreadDoc(threadId).participants);
         allow create: if isActiveMember()
           && isThreadIdForCaller(threadId)
           && isValidId(messageId)
-          && exists(/databases/$(database)/documents/directChats/$(threadId))
-          && request.auth.uid in dmThreadDoc(threadId).participants
-          && !isDmThreadBlocked(threadId)
+          && (!exists(/databases/$(database)/documents/directChats/$(threadId)) || (!isDmThreadBlocked(threadId) && request.auth.uid in dmThreadDoc(threadId).participants))
           && isValidDirectMessage(incoming())
           && incoming().id == messageId
           && (!('editedAtMs' in incoming()) || incoming().editedAtMs == 0)
@@ -1565,14 +1592,18 @@ service cloud.firestore {
               incoming().role == 'assistant'
               && incoming().senderId == '__system__'
               && 'callLog' in incoming()
-              && !('ephemeral' in incoming())
+            )
+            ||
+            (
+              incoming().role == 'assistant'
+              && incoming().senderId == '__mrbot__'
+              && 'content' in incoming()
             )
           );
         allow update: if isActiveMember()
           && isThreadIdForCaller(threadId)
           && isValidId(messageId)
-          && exists(/databases/$(database)/documents/directChats/$(threadId))
-          && request.auth.uid in dmThreadDoc(threadId).participants
+          && (!exists(/databases/$(database)/documents/directChats/$(threadId)) || request.auth.uid in dmThreadDoc(threadId).participants)
           && isValidDirectMessage(incoming())
           && incoming().id == existing().id
           && incoming().role == existing().role
@@ -1583,7 +1614,6 @@ service cloud.firestore {
             (
               existing().role == 'user'
               && existing().senderId == request.auth.uid
-              && !('ephemeral' in existing())
               && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'editedAtMs', 'updatedAt'])
             )
             ||
@@ -1635,10 +1665,10 @@ service cloud.firestore {
               existing().role == 'user'
               && ('ephemeral' in existing()) && existing().ephemeral is map
               && ('ephemeral' in incoming()) && incoming().ephemeral is map
-              && request.auth.uid != existing().senderId
               && incoming().ephemeral.mode == existing().ephemeral.mode
-              && incoming().ephemeral.ttlSec == existing().ephemeral.ttlSec
-              && (!('videoDurationSec' in existing().ephemeral) || incoming().ephemeral.videoDurationSec == existing().ephemeral.videoDurationSec)
+              && (!('videoDurationSec' in existing().ephemeral) || (
+                ('videoDurationSec' in incoming().ephemeral) && incoming().ephemeral.videoDurationSec == existing().ephemeral.videoDurationSec
+              ))
               && (!('content' in existing()) || incoming().content == existing().content)
               && (!('editedAtMs' in existing()) || incoming().editedAtMs == existing().editedAtMs)
               && incoming().diff(existing()).affectedKeys().hasOnly(['ephemeral', 'updatedAt'])
@@ -1647,8 +1677,7 @@ service cloud.firestore {
         allow delete: if isActiveMember()
           && isThreadIdForCaller(threadId)
           && isValidId(messageId)
-          && exists(/databases/$(database)/documents/directChats/$(threadId))
-          && request.auth.uid in dmThreadDoc(threadId).participants
+          && (!exists(/databases/$(database)/documents/directChats/$(threadId)) || request.auth.uid in dmThreadDoc(threadId).participants)
           && (
             (existing().role == 'user' && existing().senderId == request.auth.uid) ||
             (
@@ -1660,7 +1689,8 @@ service cloud.firestore {
                 (('openedByPeer' in existing().ephemeral) && existing().ephemeral.openedByPeer == true)
               )
             ) ||
-            (existing().role == 'assistant' && existing().senderId == '__system__')
+            (existing().role == 'user' && existing().content.matches('^\\[ALIEN_MODE_NOTICE\\].*')) ||
+            (existing().role == 'assistant' && existing().senderId in ['__system__', '__mrbot__'])
           );
       }
     }

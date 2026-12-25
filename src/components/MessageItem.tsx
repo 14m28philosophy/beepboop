@@ -36,7 +36,6 @@ import {
 } from 'lucide-react';
 import { getAvatarColorClass, getFirstLetter } from '../data/communityProfiles';
 import {
-  AlienTabId,
   Attachment,
   ChatMessage,
   DirectMessageDeliveryStatus,
@@ -45,7 +44,6 @@ import {
 } from '../types/chat';
 import { getBotBubbleThemeClasses } from '../utils/botStyles';
 import { getChatThemeComposerPalette } from '../utils/chatThemes';
-import { AlienAvatar } from './AlienAvatar';
 import { BeepBoopIcon } from './BeepBoopIcon';
 import { BotChartCard } from './BotChartCard';
 import { MrBotAvatar } from './MrBotAvatar';
@@ -124,7 +122,8 @@ interface MessageItemProps {
   dmDeliveryStatus?: DirectMessageDeliveryStatus;
   onJoinGameVs?: (message: ChatMessage) => void;
   onResolveGameVs?: (message: ChatMessage) => void;
-  onOpenAlienMode?: (tab?: AlienTabId) => void;
+  ephemeralNowMs?: number;
+  onOpenEphemeralMedia?: (message: ChatMessage, mediaAttachments: Attachment[]) => void;
 }
 
 const DEFAULT_QUICK_REACTION_EMOJIS = DEFAULT_QUICK_PLUSH_EMOJIS;
@@ -915,7 +914,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   dmDeliveryStatus,
   onJoinGameVs,
   onResolveGameVs,
-  onOpenAlienMode,
+  ephemeralNowMs,
+  onOpenEphemeralMedia,
 }) => {
   const [copied, setCopied] = useState(false);
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
@@ -978,23 +978,42 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     message.location && /^Shared (?:Google Maps )?location\b/i.test(trimmedMessageText)
   );
   const isAutoGameVsText = Boolean(
-    message.gameVs && /^(?:⚔️\s*)?Game VS Challenge\b/i.test(trimmedMessageText)
+    message.gameVs &&
+      /^(?:(?:⚔️\s*)?Game VS Challenge\b|Challenged\b.+\bNeon World VS Battle!?$)/i.test(
+        trimmedMessageText
+      )
   );
   const hideTextBubble = Boolean(
     message.payment ||
     message.liveLink ||
     message.poll ||
     message.alienEvent ||
+    message.gameVs ||
     isPureUrlMessage ||
     isAutoLocationText ||
     isAutoGameVsText ||
-    (message.gameVs && !trimmedMessageText) ||
     (message.location && !trimmedMessageText) ||
     (message.attachments && message.attachments.length > 0 && !trimmedMessageText)
   );
+  const isAlienNoticeMessage =
+    message.role === 'user' && trimmedMessageText.startsWith('[ALIEN_MODE_NOTICE]');
+  const ephemeralMeta = message.ephemeral;
+  const effectiveNowMs = ephemeralNowMs ?? Date.now();
+  const isVaporizingMessage = Boolean(
+    ephemeralMeta?.mode === 'message' &&
+      ephemeralMeta.expiresAtMs &&
+      ephemeralMeta.expiresAtMs > 0 &&
+      effectiveNowMs >= ephemeralMeta.expiresAtMs
+  );
+  const ephemeralRemainingSec =
+    ephemeralMeta?.expiresAtMs && ephemeralMeta.expiresAtMs > effectiveNowMs
+      ? Math.max(1, Math.ceil((ephemeralMeta.expiresAtMs - effectiveNowMs) / 1000))
+      : 0;
   const canEditMessage =
     isOwn &&
     !isVoiceOnly &&
+    !ephemeralMeta &&
+    !isAlienNoticeMessage &&
     !message.payment &&
     !message.location &&
     !message.liveLink &&
@@ -1233,11 +1252,106 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     );
 
     const hasMultiMedia = mediaAttachments.length >= 2;
+    const isViewOnceMedia = Boolean(
+      ephemeralMeta && (ephemeralMeta.mode === 'picture' || ephemeralMeta.mode === 'video')
+    );
+    const viewOnceHasVideo = mediaAttachments.some((a) => a.kind === 'video') || ephemeralMeta?.mode === 'video';
+    const viewOnceExpired = Boolean(
+      isViewOnceMedia &&
+        ((ephemeralMeta?.expiresAtMs &&
+          ephemeralMeta.expiresAtMs > 0 &&
+          effectiveNowMs >= ephemeralMeta.expiresAtMs) ||
+          (ephemeralMeta?.openedByPeer && (!ephemeralMeta.expiresAtMs || ephemeralMeta.expiresAtMs === 0)))
+    );
+    const viewOnceViewingNow = Boolean(
+      isViewOnceMedia &&
+        !viewOnceExpired &&
+        ephemeralMeta?.openedByPeer &&
+        ephemeralMeta.expiresAtMs &&
+        effectiveNowMs < ephemeralMeta.expiresAtMs
+    );
+    const firstVideoDur =
+      ephemeralMeta?.videoDurationSec ||
+      mediaAttachments.find((a) => a.kind === 'video' && a.durationSec)?.durationSec ||
+      0;
 
     return (
       <div className={`flex flex-col ${alignEnd ? 'items-end' : 'items-start'} gap-2.5`}>
-        {/* If multiple photos or videos are sent together, render the fanned card deck */}
-        {hasMultiMedia ? (
+        {mediaAttachments.length > 0 && isViewOnceMedia ? (
+          viewOnceExpired ? (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                backgroundColor: isOwn ? uiPalette.ownBubbleBg : uiPalette.peerBubbleBg,
+                borderColor: isOwn ? uiPalette.ownBubbleBorder : uiPalette.peerBubbleBorder,
+                color: uiPalette.metaMutedText,
+              }}
+              className="px-3.5 py-2.5 rounded-2xl border backdrop-blur-md text-xs italic flex items-center gap-2 max-w-[300px]"
+            >
+              <span className="w-5 h-5 rounded-full border border-dashed border-current flex items-center justify-center text-[10px] font-bold not-italic shrink-0 opacity-75">
+                1
+              </span>
+              <span>
+                {viewOnceHasVideo
+                  ? 'This one-time video expired and vaporized after its timer ended.'
+                  : 'This one-time photo expired and vaporized after viewing.'}
+              </span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={isOwn || !onOpenEphemeralMedia}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!isOwn) {
+                  onOpenEphemeralMedia?.(message, mediaAttachments);
+                }
+              }}
+              style={{
+                backgroundColor: isOwn ? uiPalette.ownBubbleBg : uiPalette.peerBubbleBg,
+                borderColor: isOwn ? uiPalette.ownBubbleBorder : uiPalette.peerBubbleBorder,
+                color: isOwn ? uiPalette.ownBubbleText : uiPalette.peerBubbleText,
+              }}
+              className={`px-3.5 py-2.5 rounded-2xl border backdrop-blur-xl flex items-center gap-3 max-w-[290px] text-left transition-all ${
+                isOwn
+                  ? 'cursor-default opacity-90'
+                  : 'cursor-pointer hover:brightness-105 active:scale-[0.98] shadow-sm'
+              }`}
+            >
+              <span
+                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 ${
+                  viewOnceViewingNow
+                    ? 'bg-amber-500 text-white'
+                    : 'border-2 border-dashed border-purple-500 dark:border-purple-300 text-purple-700 dark:text-purple-200'
+                }`}
+              >
+                1
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-bold truncate">
+                  {mediaAttachments.length > 1
+                    ? `View-Once Media (${mediaAttachments.length})`
+                    : viewOnceHasVideo
+                      ? `View-Once Video${firstVideoDur ? ` · ${formatAudioTime(firstVideoDur)}` : ''}`
+                      : 'View-Once Photo'}
+                </div>
+                <div className="text-[11px] opacity-75 truncate">
+                  {isOwn
+                    ? viewOnceViewingNow
+                      ? 'Being viewed now…'
+                      : viewOnceHasVideo
+                        ? 'Sent · Vanishes after playback'
+                        : 'Sent · Vanishes 5s after opened'
+                    : viewOnceViewingNow
+                      ? `Active · ${ephemeralRemainingSec}s left`
+                      : viewOnceHasVideo
+                        ? 'Tap to watch once · Auto-vaporizes after video'
+                        : 'Tap to view · Vaporizes in 5s'}
+                </div>
+              </div>
+            </button>
+          )
+        ) : hasMultiMedia ? (
           <StackedMediaDeckCard
             mediaAttachments={mediaAttachments}
             senderName={message.senderName || 'Member'}
@@ -1768,36 +1882,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     return (
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-[280px] sm:w-[324px] rounded-2xl border border-purple-400/50 bg-[linear-gradient(135deg,rgba(46,16,101,0.96),rgba(76,29,149,0.94)_55%,rgba(30,27,75,0.96))] backdrop-blur-xl p-4 text-white shadow-[0_14px_34px_-10px_rgba(124,58,237,0.5)] space-y-3"
+        className="w-[280px] sm:w-[324px] rounded-2xl border border-purple-400/40 bg-white/80 dark:bg-[#23143F]/85 backdrop-blur-xl p-3.5 text-[#210F3F] dark:text-purple-100 shadow-sm space-y-1.5"
       >
-        <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold tracking-wide text-purple-200 tabular-nums">
-          <span className="inline-flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-fuchsia-300" />
-            <span>{ev.dayWindowLabel}</span>
-          </span>
-          <span className="text-sky-200">{ev.scheduleLabel}</span>
-        </div>
-
-        <div className="flex items-start gap-3">
-          <AlienAvatar size={34} />
-          <div className="min-w-0 flex-1 space-y-1">
-            <h4 className="text-sm sm:text-base font-extrabold tracking-tight text-white leading-snug">
-              {ev.title}
-            </h4>
-            <p className="text-xs text-purple-100/90 leading-relaxed">
-              {ev.subtitle}
-            </p>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => onOpenAlienMode?.(ev.targetTab)}
-          className="w-full min-h-[42px] px-4 rounded-xl bg-gradient-to-r from-purple-500 via-fuchsia-500 to-indigo-500 hover:brightness-110 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
-        >
-          <Sparkles className="w-4 h-4 shrink-0" />
-          <span>{ev.ctaLabel || 'Open Alien Mode'}</span>
-        </button>
+        <div className="text-[11px] font-bold">{ev.title}</div>
+        {ev.subtitle && <p className="text-xs opacity-80 leading-relaxed">{ev.subtitle}</p>}
       </div>
     );
   };
@@ -1829,89 +1917,108 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       return (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-[280px] sm:w-[324px] rounded-2xl border border-cyan-400/50 bg-gradient-to-br from-[#120729]/95 via-[#1C0B3F]/95 to-[#0C1D3A]/95 backdrop-blur-xl p-4 text-white shadow-[0_14px_36px_-10px_rgba(34,211,238,0.42)] space-y-3"
+          className="w-[276px] sm:w-[312px] rounded-2xl border border-cyan-500/45 dark:border-cyan-400/35 bg-cyan-500/18 dark:bg-cyan-500/20 backdrop-blur-md p-3.5 sm:p-4 text-[#121633] dark:text-white shadow-sm space-y-2.5 text-left"
         >
-          <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-widest">
-            <span className="inline-flex items-center gap-1.5 text-cyan-300 font-bold">
-              <Trophy className="w-3.5 h-3.5 text-amber-300" />
-              <span>14M28 VS RESULT</span>
-            </span>
-            <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold">
-              FINISHED
+          {/* Top micro-brand strip */}
+          <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+            <div className="flex items-center gap-1.5 font-bold min-w-0">
+              <span className="w-5 h-5 rounded-md bg-[#111111] text-amber-300 flex items-center justify-center shrink-0">
+                <Trophy className="w-3 h-3" />
+              </span>
+              <span className="truncate whitespace-nowrap">14m28.arena</span>
+            </div>
+            <span className="uppercase tracking-wider font-semibold text-emerald-700 dark:text-emerald-300 shrink-0 whitespace-nowrap">
+              MATCH RESULT
             </span>
           </div>
 
-          {/* Neon Winner Showcase */}
-          <div className="relative overflow-hidden rounded-xl border border-amber-300/45 bg-gradient-to-r from-amber-500/18 via-fuchsia-500/18 to-cyan-500/18 p-3 flex items-center gap-3">
-            <div className="relative shrink-0">
-              <div className="w-12 h-12 rounded-full overflow-hidden ring-2 ring-amber-300 shadow-[0_0_18px_rgba(251,191,36,0.55)] bg-purple-700 flex items-center justify-center font-bold text-base">
-                {winnerMember?.avatarUrl ? (
-                  <img
-                    src={winnerMember.avatarUrl}
-                    alt={winnerName}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  getFirstLetter(winnerName)
-                )}
-              </div>
-              <span className="absolute -top-2 -right-1 w-5 h-5 rounded-full bg-amber-400 text-[#1D0F38] flex items-center justify-center shadow-md">
-                <Crown className="w-3 h-3 stroke-[2.5]" />
-              </span>
+          {/* Editorial headline + italic subline */}
+          <div className="space-y-0.5">
+            <div className="text-[17px] font-black tracking-tight leading-none uppercase truncate">
+              VICTORY CLAIMED.
             </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300 font-bold">
-                Neon Arena Winner
-              </div>
-              <div className="text-sm font-black text-white truncate flex items-center gap-1.5">
-                <span className="truncate">{winnerName}</span>
-                {winnerMember?.verified && (
-                  <VerifiedBadge
-                    variant={winnerMember.subscriptionVerified ? 'app' : 'verified'}
-                    size={14}
-                  />
-                )}
-              </div>
-              <div className="text-[11px] text-cyan-200/90 tabular-nums">
-                Top Score:{' '}
-                <span className="font-extrabold text-white">
-                  {Math.max(vs.challengerScore, vs.opponentScore).toLocaleString()} pts
+            <div className="font-display italic text-[13.5px] leading-snug underline decoration-1 underline-offset-2 opacity-90 truncate">
+              {winnerName} takes the Neon World crown.
+            </div>
+          </div>
+
+          {/* Crisp Arena Score Ticket */}
+          <div className="rounded-xl bg-[#13072B] text-white border border-white/10 p-3 shadow-[0_12px_22px_-8px_rgba(0,0,0,0.32)] space-y-2.5">
+            <div className="rounded-lg border border-amber-300/40 bg-gradient-to-r from-amber-500/18 via-fuchsia-500/15 to-cyan-500/18 p-2.5 flex items-center gap-2.5">
+              <div className="relative shrink-0">
+                <div className="w-10 h-10 rounded-full overflow-hidden ring-2 ring-amber-300 bg-purple-700 flex items-center justify-center font-bold text-sm">
+                  {winnerMember?.avatarUrl ? (
+                    <img
+                      src={winnerMember.avatarUrl}
+                      alt={winnerName}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    getFirstLetter(winnerName)
+                  )}
+                </div>
+                <span className="absolute -top-1.5 -right-1 w-4 h-4 rounded-full bg-amber-400 text-[#1D0F38] flex items-center justify-center shadow-sm">
+                  <Crown className="w-2.5 h-2.5 stroke-[2.5]" />
                 </span>
               </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[9.5px] font-mono uppercase tracking-wider text-amber-300 font-bold">
+                  Neon Arena Winner
+                </div>
+                <div className="text-xs font-black text-white truncate flex items-center gap-1">
+                  <span className="truncate">{winnerName}</span>
+                  {winnerMember?.verified && (
+                    <VerifiedBadge
+                      variant={winnerMember.subscriptionVerified ? 'app' : 'verified'}
+                      size={13}
+                    />
+                  )}
+                </div>
+                <div className="text-[11px] text-cyan-200/90 tabular-nums">
+                  Top Score:{' '}
+                  <span className="font-extrabold text-white">
+                    {Math.max(vs.challengerScore, vs.opponentScore).toLocaleString()} pts
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div
+                className={`rounded-lg border px-2.5 py-1.5 ${
+                  winnerId === vs.challengerId
+                    ? 'border-cyan-400/50 bg-cyan-500/12'
+                    : 'border-white/12 bg-white/5'
+                }`}
+              >
+                <div className="text-[10px] font-semibold text-purple-200/85 truncate">
+                  {vs.challengerName}
+                </div>
+                <div className="text-sm font-black tabular-nums text-white mt-0.5">
+                  {vs.challengerScore.toLocaleString()}
+                </div>
+              </div>
+              <div
+                className={`rounded-lg border px-2.5 py-1.5 ${
+                  winnerId === vs.opponentId
+                    ? 'border-cyan-400/50 bg-cyan-500/12'
+                    : 'border-white/12 bg-white/5'
+                }`}
+              >
+                <div className="text-[10px] font-semibold text-purple-200/85 truncate">
+                  {vs.opponentName}
+                </div>
+                <div className="text-sm font-black tabular-nums text-white mt-0.5">
+                  {vs.opponentScore.toLocaleString()}
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Final Head-to-Head Scoreboard */}
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div
-              className={`rounded-xl border px-2.5 py-2 ${
-                winnerId === vs.challengerId
-                  ? 'border-cyan-400/50 bg-cyan-500/12'
-                  : 'border-white/15 bg-white/5'
-              }`}
-            >
-              <div className="text-[10.5px] font-semibold text-purple-200/85 truncate">
-                {vs.challengerName}
-              </div>
-              <div className="text-sm font-black tabular-nums text-white mt-0.5">
-                {vs.challengerScore.toLocaleString()}
-              </div>
-            </div>
-            <div
-              className={`rounded-xl border px-2.5 py-2 ${
-                winnerId === vs.opponentId
-                  ? 'border-cyan-400/50 bg-cyan-500/12'
-                  : 'border-white/15 bg-white/5'
-              }`}
-            >
-              <div className="text-[10.5px] font-semibold text-purple-200/85 truncate">
-                {vs.opponentName}
-              </div>
-              <div className="text-sm font-black tabular-nums text-white mt-0.5">
-                {vs.opponentScore.toLocaleString()}
-              </div>
-            </div>
+          <div className="flex items-center justify-between text-[10.5px] font-medium opacity-80">
+            <span>14M28 Neon World Duel</span>
+            <span className="font-mono uppercase tracking-wider">Final Score</span>
           </div>
         </div>
       );
@@ -1920,98 +2027,118 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     return (
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-[280px] sm:w-[324px] rounded-2xl border border-fuchsia-400/45 bg-gradient-to-br from-[#170933]/95 via-[#240D4C]/95 to-[#12163D]/95 backdrop-blur-xl p-4 text-white shadow-[0_14px_36px_-10px_rgba(192,132,252,0.45)] space-y-3"
+        className="w-[276px] sm:w-[312px] rounded-2xl border border-fuchsia-500/40 dark:border-fuchsia-400/35 bg-fuchsia-500/16 dark:bg-fuchsia-500/20 backdrop-blur-md p-3.5 sm:p-4 text-[#1B0B35] dark:text-white shadow-sm space-y-2.5 text-left"
       >
-        <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-widest">
-          <span className="inline-flex items-center gap-1.5 text-fuchsia-300 font-bold">
-            <Swords className="w-3.5 h-3.5 text-cyan-300" />
-            <span>14M28 NEON WORLD VS</span>
-          </span>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/20 border border-cyan-400/35 text-cyan-200 font-bold">
-            <span className="w-1.5 h-1.5 rounded-full bg-cyan-300 animate-pulse" />
+        {/* Top micro-brand strip */}
+        <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+          <div className="flex items-center gap-1.5 font-bold min-w-0">
+            <span className="w-5 h-5 rounded-md bg-[#111111] text-cyan-300 flex items-center justify-center shrink-0">
+              <Swords className="w-3 h-3" />
+            </span>
+            <span className="truncate whitespace-nowrap">14m28.arena</span>
+          </div>
+          <span className="inline-flex items-center gap-1 uppercase tracking-wider font-semibold text-fuchsia-700 dark:text-cyan-300 shrink-0 whitespace-nowrap">
+            <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 dark:bg-cyan-300 animate-pulse" />
             LIVE BATTLE
           </span>
         </div>
 
-        {/* VS Combatants Row */}
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/6 px-3 py-2.5">
-          <div className="min-w-0 flex-1 flex flex-col items-center text-center gap-1">
-            <div className="w-9 h-9 rounded-full overflow-hidden ring-2 ring-fuchsia-400/80 bg-purple-700 flex items-center justify-center text-xs font-bold">
-              {challenger?.avatarUrl ? (
-                <img
-                  src={challenger.avatarUrl}
-                  alt={vs.challengerName}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                getFirstLetter(vs.challengerName)
-              )}
-            </div>
-            <span className="text-[11px] font-bold truncate max-w-full">
-              {vs.challengerName}
-            </span>
-            <span className="font-mono text-xs font-black text-cyan-300 tabular-nums">
-              {vs.challengerScore.toLocaleString()}
-            </span>
+        {/* Bold editorial headline + italic subline */}
+        <div className="space-y-0.5">
+          <div className="text-[17px] font-black tracking-tight leading-none uppercase truncate">
+            VS CHALLENGE.
           </div>
-
-          <div className="shrink-0 flex flex-col items-center px-1">
-            <span className="text-xs font-black italic tracking-wider bg-gradient-to-r from-cyan-300 to-fuchsia-300 bg-clip-text text-transparent">
-              VS
-            </span>
-          </div>
-
-          <div className="min-w-0 flex-1 flex flex-col items-center text-center gap-1">
-            <div className="w-9 h-9 rounded-full overflow-hidden ring-2 ring-cyan-400/80 bg-purple-700 flex items-center justify-center text-xs font-bold">
-              {opponent?.avatarUrl ? (
-                <img
-                  src={opponent.avatarUrl}
-                  alt={vs.opponentName}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                getFirstLetter(vs.opponentName)
-              )}
-            </div>
-            <span className="text-[11px] font-bold truncate max-w-full">
-              {vs.opponentName}
-            </span>
-            <span className="font-mono text-xs font-black text-fuchsia-300 tabular-nums">
-              {vs.opponentScore.toLocaleString()}
-            </span>
+          <div className="font-display italic text-[13.5px] leading-snug underline decoration-1 underline-offset-2 opacity-90 truncate">
+            14M28 Neon World · Tap Play VS Now.
           </div>
         </div>
 
-        {isParticipant && (
-          <div className="flex items-center gap-2">
-            {onJoinGameVs && (
-              <button
-                type="button"
-                onClick={() => onJoinGameVs(message)}
-                className="flex-1 h-9 px-3 rounded-xl bg-gradient-to-r from-fuchsia-600 to-cyan-500 hover:brightness-110 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-md transition-all cursor-pointer"
-              >
-                <Swords className="w-3.5 h-3.5" />
-                <span>{myFinished ? 'Replay / View' : 'Play VS Now'}</span>
-              </button>
-            )}
-            {onResolveGameVs &&
-              (vs.challengerScore > 0 ||
-                vs.opponentScore > 0 ||
-                vs.challengerFinished ||
-                vs.opponentFinished) && (
+        {/* Crisp Dark Arena Matchup Pass */}
+        <div className="rounded-xl bg-[#13072B] text-white border border-white/10 p-3 shadow-[0_12px_22px_-8px_rgba(0,0,0,0.32)] space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1 flex flex-col items-center text-center gap-1">
+              <div className="w-10 h-10 rounded-full overflow-hidden ring-2 ring-fuchsia-400/85 bg-purple-700 flex items-center justify-center text-xs font-bold">
+                {challenger?.avatarUrl ? (
+                  <img
+                    src={challenger.avatarUrl}
+                    alt={vs.challengerName}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  getFirstLetter(vs.challengerName)
+                )}
+              </div>
+              <span className="text-[11px] font-bold truncate max-w-full">
+                {vs.challengerName}
+              </span>
+              <span className="font-mono text-xs font-black text-cyan-300 tabular-nums">
+                {vs.challengerScore.toLocaleString()}
+              </span>
+            </div>
+
+            <div className="shrink-0 flex flex-col items-center px-1.5">
+              <span className="text-sm font-black italic tracking-wider bg-gradient-to-r from-cyan-300 to-fuchsia-300 bg-clip-text text-transparent">
+                VS
+              </span>
+            </div>
+
+            <div className="min-w-0 flex-1 flex flex-col items-center text-center gap-1">
+              <div className="w-10 h-10 rounded-full overflow-hidden ring-2 ring-cyan-400/85 bg-purple-700 flex items-center justify-center text-xs font-bold">
+                {opponent?.avatarUrl ? (
+                  <img
+                    src={opponent.avatarUrl}
+                    alt={vs.opponentName}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  getFirstLetter(vs.opponentName)
+                )}
+              </div>
+              <span className="text-[11px] font-bold truncate max-w-full">
+                {vs.opponentName}
+              </span>
+              <span className="font-mono text-xs font-black text-fuchsia-300 tabular-nums">
+                {vs.opponentScore.toLocaleString()}
+              </span>
+            </div>
+          </div>
+
+          {isParticipant && (
+            <div className="flex items-center gap-2 pt-0.5">
+              {onJoinGameVs && (
                 <button
                   type="button"
-                  onClick={() => onResolveGameVs(message)}
-                  className="h-9 px-3 rounded-xl border border-amber-300/45 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer shrink-0"
+                  onClick={() => onJoinGameVs(message)}
+                  className="flex-1 h-9 px-3 rounded-lg bg-gradient-to-r from-fuchsia-600 to-cyan-500 hover:brightness-110 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-md transition-all cursor-pointer whitespace-nowrap"
                 >
-                  <Trophy className="w-3.5 h-3.5" />
-                  <span>Finish</span>
+                  <Swords className="w-3.5 h-3.5 shrink-0" />
+                  <span>{myFinished ? 'Replay / View' : 'Play VS Now'}</span>
                 </button>
               )}
-          </div>
-        )}
+              {onResolveGameVs &&
+                (vs.challengerScore > 0 ||
+                  vs.opponentScore > 0 ||
+                  vs.challengerFinished ||
+                  vs.opponentFinished) && (
+                  <button
+                    type="button"
+                    onClick={() => onResolveGameVs(message)}
+                    className="h-9 px-3 rounded-lg border border-amber-300/45 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    <Trophy className="w-3.5 h-3.5 shrink-0" />
+                    <span>Finish</span>
+                  </button>
+                )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between text-[10.5px] font-medium opacity-80">
+          <span className="truncate">{vs.challengerName} challenged {vs.opponentName}</span>
+          <span className="font-mono uppercase tracking-wider shrink-0">Neon World</span>
+        </div>
       </div>
     );
   };
@@ -2449,7 +2576,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   };
 
   const hasDownloadableAttachments = Boolean(
-    message.attachments?.some((att) => Boolean(att.dataUrl || typeof att.textContent === 'string'))
+    !ephemeralMeta &&
+      message.attachments?.some((att) => Boolean(att.dataUrl || typeof att.textContent === 'string'))
   );
 
   const handleDownloadMessageAttachments = () => {
@@ -2799,6 +2927,47 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     );
   }
 
+  if (isAlienNoticeMessage) {
+    const cleanNotice = trimmedMessageText.replace('[ALIEN_MODE_NOTICE]', '').trim();
+    return (
+      <motion.div
+        id={`msg-${message.id}`}
+        initial={{ opacity: 0, y: 6, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        className="flex items-center justify-center py-1"
+      >
+        <div
+          style={{
+            backgroundColor: uiPalette.glassMenuBg,
+            borderColor: uiPalette.glassMenuBorder,
+            color: uiPalette.metaMutedText,
+          }}
+          className="inline-flex items-center justify-center gap-2 text-xs px-3.5 py-1.5 rounded-xl border backdrop-blur-xl shadow-xs"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.85}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="w-3.5 h-3.5 text-purple-600 dark:text-purple-300 shrink-0"
+            aria-hidden="true"
+          >
+            <path d="M12 2.5C7.3 2.5 4.2 6.1 4.2 10.6c0 4.8 3.6 9.9 7.8 9.9s7.8-5.1 7.8-9.9C19.8 6.1 16.7 2.5 12 2.5Z" />
+            <ellipse cx="8.8" cy="11.5" rx="1.9" ry="1.3" transform="rotate(-18 8.8 11.5)" />
+            <ellipse cx="15.2" cy="11.5" rx="1.9" ry="1.3" transform="rotate(18 15.2 11.5)" />
+            <path d="M10.2 16.1c.6.45 1.2.65 1.8.65s1.2-.2 1.8-.65" />
+          </svg>
+          <span className="font-medium">{cleanNotice}</span>
+          <span aria-hidden="true">·</span>
+          <span className="tabular-nums">{formattedTime}</span>
+        </div>
+      </motion.div>
+    );
+  }
+
   if (isOwn) {
     return (
       <motion.article
@@ -2822,6 +2991,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           selectionMode ? 'justify-between gap-3' : 'justify-end'
         } w-full group touch-pan-y select-none rounded-2xl transition-colors ${
           swipeOffsetX === 0 ? 'transition-transform duration-200' : ''
+        } ${
+          isVaporizingMessage ? 'vaporize-exit' : ''
         } ${
           isSelected
             ? 'bg-purple-600/14 dark:bg-purple-400/18 px-2.5 py-1.5 -mx-2.5 ring-1 ring-purple-500/45 dark:ring-purple-300/40'
@@ -2870,6 +3041,18 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             <span aria-hidden="true">·</span>
             <span>{formattedTime}</span>
             {renderDmDeliveryTicks()}
+            {ephemeralMeta?.mode === 'message' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-[11px] font-semibold text-purple-600 dark:text-purple-300">
+                  {ephemeralRemainingSec > 0
+                    ? `Vaporizes in ${ephemeralRemainingSec}s`
+                    : isVaporizingMessage
+                      ? 'Vaporizing…'
+                      : `Seen timer ${ephemeralMeta.ttlSec}s`}
+                </span>
+              </>
+            )}
             {message.editedAt && (
               <>
                 <span aria-hidden="true">·</span>
@@ -2979,6 +3162,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       className={`relative flex items-start gap-3 w-full group touch-pan-y select-none rounded-2xl transition-colors ${
         swipeOffsetX === 0 ? 'transition-transform duration-200' : ''
       } ${
+        isVaporizingMessage ? 'vaporize-exit' : ''
+      } ${
         isSelected
           ? 'bg-purple-600/14 dark:bg-purple-400/18 px-2.5 py-1.5 -mx-2.5 ring-1 ring-purple-500/45 dark:ring-purple-300/40'
           : ''
@@ -3016,16 +3201,6 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               className="rounded-full transition-transform hover:scale-105 cursor-pointer"
             >
               <MrBotAvatar size={34} />
-            </button>
-          ) : isAlienMessage ? (
-            <button
-              type="button"
-              onClick={() => onOpenAlienMode?.(message.alienEvent?.targetTab || 'games')}
-              aria-label="Open Alien Mode"
-              title="Open Alien Mode"
-              className="cursor-pointer"
-            >
-              <AlienAvatar size={32} />
             </button>
           ) : (
             <BeepBoopIcon
@@ -3133,6 +3308,18 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           )}
           <span aria-hidden="true">·</span>
           <span>{formattedTime}</span>
+          {ephemeralMeta?.mode === 'message' && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-[11px] font-semibold text-purple-600 dark:text-purple-300">
+                {ephemeralRemainingSec > 0
+                  ? `Vaporizes in ${ephemeralRemainingSec}s`
+                  : isVaporizingMessage
+                    ? 'Vaporizing…'
+                    : `Seen timer ${ephemeralMeta.ttlSec}s`}
+              </span>
+            </>
+          )}
           {message.editedAt && (
             <>
               <span aria-hidden="true">·</span>

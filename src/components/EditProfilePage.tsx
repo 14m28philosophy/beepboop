@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Award,
   Camera,
   Check,
   ChevronRight,
@@ -29,17 +28,15 @@ import {
 } from '../services/communityFirestore';
 import { MemberProfile } from '../types/chat';
 import { getAvatarColorClass, getFirstLetter } from '../data/communityProfiles';
-import { GAME_BADGES, getGameBadgeById } from '../data/gameBadges';
-import { GameBadgeCrest } from './GameBadgeCrest';
 import { VerifiedBadge } from './VerifiedBadge';
 import { PoweredByEcoFooter } from './PoweredByEcoFooter';
+import { extractFriendlyFirestoreMessage } from '../firebase';
 
 interface EditProfilePageProps {
   member: MemberProfile;
   onMemberUpdated: (member: MemberProfile) => void;
   onProfileSaved: (member: MemberProfile) => void;
   onOpenPaymentSetup: () => void;
-  onUpdateGameBadge?: (badgeId: string) => void;
   onBackToChat: () => void;
 }
 
@@ -48,7 +45,6 @@ export const EditProfilePage: React.FC<EditProfilePageProps> = ({
   onMemberUpdated,
   onProfileSaved,
   onOpenPaymentSetup,
-  onUpdateGameBadge,
   onBackToChat,
 }) => {
   const { firebaseUser } = useFirebase();
@@ -63,9 +59,6 @@ export const EditProfilePage: React.FC<EditProfilePageProps> = ({
   const [showNameRequestPanel, setShowNameRequestPanel] = useState(false);
   const [requestingNameChange, setRequestingNameChange] = useState(false);
   const [requestNotice, setRequestNotice] = useState<string | null>(null);
-  const [showGameBadgePicker, setShowGameBadgePicker] = useState(false);
-
-  const activeGameBadge = getGameBadgeById(member.gameBadgeId);
 
   // Inline Camera & Gallery Photo Studio
   const [showAvatarStudio, setShowAvatarStudio] = useState(false);
@@ -256,9 +249,7 @@ export const EditProfilePage: React.FC<EditProfilePageProps> = ({
       setShowNameRequestPanel(false);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Could not submit your name change request.'
+        extractFriendlyFirestoreMessage(err, 'Could not submit your name change request.')
       );
       setShowNameRequestPanel(false);
     } finally {
@@ -290,7 +281,7 @@ export const EditProfilePage: React.FC<EditProfilePageProps> = ({
       onProfileSaved(updated);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Could not update your profile.'
+        extractFriendlyFirestoreMessage(err, 'Could not update your profile.')
       );
     } finally {
       setSubmitting(false);
@@ -381,14 +372,6 @@ export const EditProfilePage: React.FC<EditProfilePageProps> = ({
                 >
                   <Pencil className="w-4 h-4" />
                 </motion.button>
-
-                {member.gameBadgeId && (
-                  <GameBadgeCrest
-                    badgeId={member.gameBadgeId}
-                    size="sm"
-                    className="absolute -top-1 -right-1 z-20 pointer-events-none"
-                  />
-                )}
               </div>
 
               <div className="space-y-1 max-w-full">
@@ -757,108 +740,6 @@ export const EditProfilePage: React.FC<EditProfilePageProps> = ({
                 />
               </div>
             </div>
-
-            {/* 14M28 Neon World Profile Badge Sync */}
-            {onUpdateGameBadge && (
-              <div className="pt-1 space-y-2.5">
-                <button
-                  type="button"
-                  onClick={() => setShowGameBadgePicker((prev) => !prev)}
-                  aria-expanded={showGameBadgePicker}
-                  className="w-full p-4 rounded-2xl border border-purple-500/35 dark:border-fuchsia-400/25 bg-purple-500/10 dark:bg-[#1D1038]/80 hover:bg-purple-500/16 dark:hover:bg-[#26164A] transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <span className="w-11 h-11 rounded-2xl bg-purple-500/20 text-purple-700 dark:text-fuchsia-300 flex items-center justify-center shrink-0">
-                      {activeGameBadge ? (
-                        <GameBadgeCrest badge={activeGameBadge} size="sm" />
-                      ) : (
-                        <Award className="w-5 h-5" />
-                      )}
-                    </span>
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#180A33] dark:text-white">
-                        <span>14M28 Neon World Badge</span>
-                        <span
-                          aria-hidden="true"
-                          className="text-neutral-400 dark:text-purple-400 font-normal"
-                        >
-                          ·
-                        </span>
-                        <span className="text-xs font-semibold text-purple-700 dark:text-fuchsia-300">
-                          {activeGameBadge ? activeGameBadge.titleTag : 'None Selected'}
-                        </span>
-                      </div>
-                      <p className="text-xs text-[#442874] dark:text-purple-200/80 truncate">
-                        Sync your earned Reward Vault crest to your Menu &amp; Chat avatar
-                      </p>
-                    </div>
-                  </div>
-                  <ChevronRight
-                    className={`w-5 h-5 text-purple-700 dark:text-fuchsia-300 transition-transform shrink-0 ${
-                      showGameBadgePicker ? 'rotate-90' : 'group-hover:translate-x-1'
-                    }`}
-                  />
-                </button>
-
-                <AnimatePresence initial={false}>
-                  {showGameBadgePicker && (
-                    <motion.div
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      exit={{ opacity: 0, height: 0 }}
-                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                      className="overflow-hidden"
-                    >
-                      <div className="p-3.5 rounded-2xl border border-purple-400/35 dark:border-purple-300/20 bg-[#EFE8FD] dark:bg-[#1A0E34] space-y-3">
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[260px] overflow-y-auto pr-1">
-                          {GAME_BADGES.map((badge) => {
-                            const isSelected = member.gameBadgeId === badge.id;
-                            return (
-                              <button
-                                key={badge.id}
-                                type="button"
-                                onClick={() => onUpdateGameBadge(isSelected ? '' : badge.id)}
-                                className={`relative rounded-xl overflow-hidden border text-left transition-all cursor-pointer flex flex-col ${
-                                  isSelected
-                                    ? 'border-fuchsia-500 ring-2 ring-fuchsia-400/50'
-                                    : 'border-purple-400/30 hover:border-purple-400'
-                                }`}
-                              >
-                                <div className="h-14 w-full relative">
-                                  <GameBadgeCrest badge={badge} size="preview" />
-                                  {isSelected && (
-                                    <span className="absolute top-1 right-1 z-30 w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow">
-                                      <Check className="w-2.5 h-2.5" />
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="p-1.5 bg-[#1B0B36] text-white">
-                                  <div className="text-[10px] font-bold truncate">
-                                    {badge.titleTag}
-                                  </div>
-                                  <div className="text-[9px] text-purple-300/80 truncate">
-                                    {badge.rarity} · T{badge.tier}
-                                  </div>
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                        {member.gameBadgeId && (
-                          <button
-                            type="button"
-                            onClick={() => onUpdateGameBadge('')}
-                            className="w-full py-2 rounded-xl border border-purple-400/30 text-xs font-semibold text-purple-800 dark:text-purple-200 hover:bg-purple-500/15 transition-colors cursor-pointer"
-                          >
-                            Remove Game Badge
-                          </button>
-                        )}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-            )}
 
             {/* Payment Method (UPI & Banking) Full-Page Navigation */}
             <div className="pt-1">

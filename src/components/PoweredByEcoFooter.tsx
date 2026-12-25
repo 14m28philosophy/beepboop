@@ -2,7 +2,7 @@ import React from 'react';
 
 interface PoweredByEcoFooterProps {
   className?: string;
-  tone?: 'auto' | 'on-dark' | 'on-light';
+  tone?: 'auto' | 'on-dark' | 'on-light' | 'mono-dark';
   style?: React.CSSProperties;
 }
 
@@ -79,11 +79,13 @@ export const PoweredByEcoFooter: React.FC<PoweredByEcoFooterProps> = ({
   style,
 }) => {
   const toneClass =
-    tone === 'on-dark'
-      ? 'text-purple-200/60'
-      : tone === 'on-light'
-        ? 'text-neutral-700/70'
-        : 'text-neutral-700/70 dark:text-neutral-300/60';
+    tone === 'mono-dark'
+      ? 'text-white/80'
+      : tone === 'on-dark'
+        ? 'text-purple-200/60'
+        : tone === 'on-light'
+          ? 'text-neutral-700/70'
+          : 'text-neutral-700/70 dark:text-neutral-300/60';
 
   return (
     <footer
